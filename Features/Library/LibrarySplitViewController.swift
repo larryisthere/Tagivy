@@ -1538,6 +1538,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         item.animator().isCollapsed = collapse
     }
 
+    /// Opens Settings on the Formats pane, from a video that needs a media extension.
+    var onShowFormatsSettings: (() -> Void)? {
+        get { inspectorViewController.onShowFormatsSettings }
+        set { inspectorViewController.onShowFormatsSettings = newValue }
+    }
+
     /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)? {
         get { videoGridViewController.sharpThumbnail }

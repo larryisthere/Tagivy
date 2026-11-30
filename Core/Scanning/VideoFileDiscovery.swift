@@ -36,8 +36,10 @@ struct VideoDiscoveryResult: Equatable, Sendable {
 }
 
 struct VideoFileDiscovery: VideoFileDiscovering {
+    /// MXF is listed even when no installed extension can read it yet: such videos are still
+    /// indexed and tagged, and get their thumbnails once an extension can read them.
     static let supportedExtensions: Set<String> = [
-        "avi", "m4v", "mkv", "mov", "mp4", "webm",
+        "avi", "m4v", "mkv", "mov", "mp4", "mxf", "webm",
     ]
 
     static func isSupportedVideoURL(_ url: URL) -> Bool {

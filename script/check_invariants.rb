@@ -46,17 +46,17 @@ def offenders(pattern, allowed: [])
 end
 
 # Sandbox: user-selected files (read-write, for exports the user saves) and app-scoped bookmarks, plus
-# Sparkle's installer mach services. The app process has no network access; Sparkle's own Downloader
-# XPC service fetches the appcast and updates.
+# Sparkle's installer mach services, and outgoing connections for Apple services only (see the network
+# check below). Sparkle's own Downloader XPC service fetches the appcast and updates.
 SPARKLE_MACH_SERVICES = %w[$(PRODUCT_BUNDLE_IDENTIFIER)-spks $(PRODUCT_BUNDLE_IDENTIFIER)-spki].freeze
 
-check("App entitlements are only sandbox, user-selected read-write files, app-scoped bookmarks and Sparkle's installer; no network") do
+check("App entitlements are only sandbox, user-selected read-write files, app-scoped bookmarks, outgoing connections and Sparkle's installer") do
   entitlements = read("Config/VideoTagManager.entitlements")
   mach_lookup = "com.apple.security.temporary-exception.mach-lookup.global-name"
   services = entitlements[%r{<key>#{Regexp.escape(mach_lookup)}</key>\s*<array>(.*?)</array>}m, 1].to_s.scan(%r{<string>([^<]+)</string>}).flatten
   enabled = entitlements.scan(%r{<key>([^<]+)</key>\s*<true/>}).flatten.sort + (services.empty? ? [] : [mach_lookup])
   declared = entitlements.scan(%r{<key>([^<]+)</key>}).flatten.sort
-  base = %w[com.apple.security.app-sandbox com.apple.security.files.bookmarks.app-scope com.apple.security.files.user-selected.read-write] + [mach_lookup]
+  base = %w[com.apple.security.app-sandbox com.apple.security.files.bookmarks.app-scope com.apple.security.files.user-selected.read-write com.apple.security.network.client] + [mach_lookup]
   extra = declared - base
   problems = []
   problems << "missing #{base - enabled}" unless (base - enabled).empty?
@@ -66,8 +66,20 @@ check("App entitlements are only sandbox, user-selected read-write files, app-sc
   problems
 end
 
-check("App code makes no network requests") do
-  offenders(/\b(URLSession|NWConnection|NWListener|NWBrowser|WKWebView|CFSocket|CFStream|URLConnection)\b|^\s*import\s+(Network|WebKit)\b/)
+# The app itself connects only to Apple: to download Apple Pro Video Formats when the user clicks Install.
+NETWORK_CLIENTS = ["Core/Media/ProVideoFormatsInstaller.swift"].freeze
+
+check("App code connects only to Apple services, from the listed files") do
+  problems = offenders(
+    /\b(URLSession|NWConnection|NWListener|NWBrowser|WKWebView|CFSocket|CFStream|URLConnection)\b|^\s*import\s+(Network|WebKit)\b/,
+    allowed: NETWORK_CLIENTS
+  )
+  NETWORK_CLIENTS.each do |path|
+    read(path).scan(%r{https?://([A-Za-z0-9.-]+)}).flatten.each do |host|
+      problems << "#{path}: #{host} is not an Apple host" unless host.match?(/\A([a-z0-9-]+\.)*(apple\.com|cdn-apple\.com)\z/)
+    end
+  end
+  problems
 end
 
 # Original videos are never modified. Code that writes, moves or deletes files must be listed here,
@@ -75,7 +87,8 @@ end
 FILE_WRITERS = [
   "App/EditorExportPresenter.swift", # export file at the location the user chose
   "Core/Database/DatabaseStore.swift", # library database directory
-  "Core/Media/MediaProcessingService.swift" # thumbnail cache
+  "Core/Media/MediaProcessingService.swift", # thumbnail cache
+  "Core/Media/ProVideoFormatsInstaller.swift" # Apple's installer, downloaded into the app's temporary folder
 ].freeze
 
 check("Only listed writers touch the file system; nothing writes to original videos or Finder metadata") do
@@ -123,6 +136,19 @@ check("Logs never make paths, names, tags or error descriptions public") do
       "#{path}: \\(#{expression}, privacy: .public)" if leaks_description || leaks_user_data
     end
   end
+end
+
+# MXF and other professional formats are read by extensions the user installs (Apple Pro Video Formats,
+# Media Extensions such as QuickLook Video). Tagivy only opts in to them, once, before any media work.
+check("Professional video extensions are registered at launch, only from FormatExtensions.swift") do
+  delegate = read("App/AppDelegate.swift")
+  will_finish = delegate[/func applicationWillFinishLaunching\(.*?\n    \}/m].to_s
+  problems = []
+  problems << "AppDelegate.applicationWillFinishLaunching does not register them" unless will_finish.include?("FormatExtensionSupport.registerProfessionalVideoExtensions()")
+  problems + offenders(
+    /\b(MTRegisterProfessionalVideoWorkflowFormatReaders|VTRegisterProfessionalVideoWorkflowVideoDecoders)\b/,
+    allowed: ["Core/Media/FormatExtensions.swift"]
+  )
 end
 
 # The only third-party dependency is Sparkle, pinned to an exact version and used by the updater alone.

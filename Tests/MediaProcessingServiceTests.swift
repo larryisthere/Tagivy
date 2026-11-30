@@ -18,6 +18,157 @@ final class MediaProcessingServiceTests: XCTestCase {
         XCTAssertEqual(video.id, "broken-video")
     }
 
+    // Without an installed format extension AVFoundation can't open MXF; the video keeps its record
+    // and shows its container, with media information and thumbnail marked as not read.
+    func testUnreadableMXFKeepsVideoWithContainerAndUnreadMedia() async throws {
+        let fixture = try MediaFixture()
+        defer { fixture.remove() }
+        let fileURL = fixture.rootURL.appendingPathComponent("CLIP0001.MXF")
+        let headerPartitionKey: [UInt8] = [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02, 0x01, 0x01, 0x02, 0x04, 0x00]
+        try Data(headerPartitionKey + Array(repeating: 0, count: 512)).write(to: fileURL)
+        let service = try MediaProcessingService(cacheDirectory: fixture.rootURL)
+
+        let result = await service.process(video: makeVideo(id: "mxf-video"), fileURL: fileURL)
+
+        XCTAssertEqual(result.metadataStatus, .failed)
+        XCTAssertEqual(result.thumbnailStatus, .failed)
+        XCTAssertNil(result.thumbnailID)
+        XCTAssertNil(result.duration)
+        XCTAssertEqual(result.mediaSourceInfo?.containerFormat, "MXF")
+        XCTAssertNotNil(result.contentFingerprint)
+    }
+
+    // A format's unread videos are read again once, when the format becomes readable: at launch,
+    // or when a media extension starts working.
+    func testUnreadMediaIsRetriedOnlyForFormatsThatBecomeReadable() {
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: nil, current: ["mxf"]), ["mxf"])
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: [], current: ["mxf", "mkv"]), ["mxf", "mkv"])
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: ["mxf"], current: ["mxf", "mkv"]), ["mkv"])
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: ["mxf"], current: ["mxf"]), [])
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: ["mxf"], current: []), [])
+    }
+
+    // Which formats were readable is kept across launches, so a launch retries only formats that
+    // became readable since the previous run.
+    func testReadableFormatsAreRememberedAcrossLaunches() throws {
+        let suite = "FormatExtensionMonitorTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf"], in: defaults), ["mxf"])
+        // Next launch, nothing changed: nothing to retry.
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf"], in: defaults), [])
+        // QuickLook Video turned on later: only MKV and WebM are new.
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf", "mkv", "webm"], in: defaults), ["mkv", "webm"])
+        // Turned off and on again: retried again.
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf"], in: defaults), [])
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf", "mkv"], in: defaults), ["mkv"])
+    }
+
+    // Details names the extensions that add the video's format, while no installed one reads it.
+    func testUnreadableFormatNamesTheExtensionsThatAddIt() {
+        let none = FormatExtensionState(readableFileExtensions: [], installedExtensions: [])
+        XCTAssertEqual(none.missingProviders(forFileExtension: "MXF"), [.proVideoFormats, .quickLookVideo])
+        XCTAssertEqual(none.missingProviders(forFileExtension: "mkv"), [.quickLookVideo])
+        XCTAssertEqual(none.missingProviders(forFileExtension: "mp4"), [])
+        let mxfReadable = FormatExtensionState(readableFileExtensions: ["mxf"], installedExtensions: [.proVideoFormats])
+        XCTAssertEqual(mxfReadable.missingProviders(forFileExtension: "mxf"), [])
+    }
+
+    // Pro Video Formats counts as installed when MXF is readable without QuickLook Video, even if its
+    // plug-in folder isn't visible.
+    func testExtensionStateInfersProVideoFormatsWhenMXFIsReadableWithoutQuickLookVideo() {
+        let inferred = FormatExtensionState(readableFileExtensions: ["mxf"], detectedExtensions: [])
+        XCTAssertEqual(inferred.installedExtensions, [.proVideoFormats])
+        let viaQuickLook = FormatExtensionState(readableFileExtensions: ["mxf", "mkv", "webm"], detectedExtensions: [.quickLookVideo])
+        XCTAssertEqual(viaQuickLook.installedExtensions, [.quickLookVideo])
+        let nothing = FormatExtensionState(readableFileExtensions: [], detectedExtensions: [])
+        XCTAssertEqual(nothing.installedExtensions, [])
+    }
+
+    // QuickLook Video installed but none of the formats only it adds readable: it is turned off.
+    func testInstalledMediaExtensionIsOffUntilItsFormatsAreReadable() {
+        let off = FormatExtensionState(readableFileExtensions: ["mxf"], installedExtensions: [.proVideoFormats, .quickLookVideo])
+        XCTAssertTrue(off.isTurnedOff(.quickLookVideo))
+        XCTAssertFalse(off.isTurnedOff(.proVideoFormats))
+        let on = FormatExtensionState(readableFileExtensions: ["mxf", "mkv", "webm"], installedExtensions: [.quickLookVideo])
+        XCTAssertFalse(on.isTurnedOff(.quickLookVideo))
+        let notInstalled = FormatExtensionState(readableFileExtensions: [], installedExtensions: [])
+        XCTAssertFalse(notInstalled.isTurnedOff(.quickLookVideo))
+        // Pro Video Formats installed while Tagivy runs is used after Tagivy reopens.
+        let justInstalled = FormatExtensionState(readableFileExtensions: [], installedExtensions: [.proVideoFormats])
+        XCTAssertTrue(justInstalled.needsReopen(.proVideoFormats))
+        XCTAssertFalse(off.needsReopen(.proVideoFormats))
+    }
+
+    // Tagivy downloads Pro Video Formats only over HTTPS from apple.com or cdn-apple.com.
+    func testProVideoFormatsDownloadAcceptsOnlyAppleHTTPSURLs() {
+        let allowed = [
+            "https://updates.cdn-apple.com/2026/macos/x/ProVideoFormats.dmg",
+            "https://support.apple.com/106396",
+            "https://apple.com/a.dmg",
+        ]
+        for string in allowed { XCTAssertTrue(ProVideoFormatsDownload.isAppleURL(URL(string: string)!), string) }
+        let refused = [
+            "http://updates.cdn-apple.com/ProVideoFormats.dmg",
+            "https://apple.com.example.net/ProVideoFormats.dmg",
+            "https://notapple.com/ProVideoFormats.dmg",
+            "https://example.com/apple.com/ProVideoFormats.dmg",
+        ]
+        for string in refused { XCTAssertFalse(ProVideoFormatsDownload.isAppleURL(URL(string: string)!), string) }
+        XCTAssertTrue(ProVideoFormatsDownload.isAppleURL(ProVideoFormatsDownload.knownInstallerURL))
+    }
+
+    // After the download, Open Installer opens the same disk image again, for example after Installer
+    // was quit; when the file is gone, Install is offered again.
+    @MainActor
+    func testOpenInstallerReopensTheDownloadOrOffersInstallAgain() throws {
+        let fixture = try MediaFixture()
+        defer { fixture.remove() }
+        let diskImage = fixture.rootURL.appendingPathComponent("ProVideoFormats.dmg")
+        try Data([0]).write(to: diskImage)
+        let suite = "ProVideoFormatsInstallerTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let installer = ProVideoFormatsInstaller(defaults: defaults)
+        XCTAssertEqual(installer.phase, .idle)
+        installer.noteDownloaded(diskImage)
+        XCTAssertEqual(installer.phase, .openedInstaller)
+
+        var opened: [URL] = []
+        installer.openInstaller { opened.append($0) }
+        installer.openInstaller { opened.append($0) }
+        XCTAssertEqual(opened, [diskImage, diskImage])
+        XCTAssertEqual(installer.phase, .openedInstaller)
+
+        // Quitting Tagivy without installing: the next launch offers the same download.
+        let relaunched = ProVideoFormatsInstaller(defaults: defaults)
+        XCTAssertEqual(relaunched.phase, .openedInstaller)
+        relaunched.openInstaller { opened.append($0) }
+        XCTAssertEqual(opened.last, diskImage)
+
+        try FileManager.default.removeItem(at: diskImage)
+        installer.openInstaller { opened.append($0) }
+        XCTAssertEqual(opened.count, 3)
+        XCTAssertEqual(installer.phase, .idle)
+        // The download is gone, so the next launch offers Install again.
+        XCTAssertEqual(ProVideoFormatsInstaller(defaults: defaults).phase, .idle)
+    }
+
+    // The installer link comes from Apple's support page; links elsewhere are ignored, and a page
+    // without one leaves the known installer.
+    func testProVideoFormatsInstallerIsFoundOnTheSupportPage() {
+        let page = """
+        <a href="https://evil.example.com/ProVideoFormats.dmg">Mirror</a>
+        <a class="button" href="https://updates.cdn-apple.com/2027/macos/001-new/ProVideoFormats.dmg">Download</a>
+        """
+        XCTAssertEqual(
+            ProVideoFormatsDownload.installerURL(inSupportPage: page),
+            URL(string: "https://updates.cdn-apple.com/2027/macos/001-new/ProVideoFormats.dmg")
+        )
+        XCTAssertNil(ProVideoFormatsDownload.installerURL(inSupportPage: "<p>Pro Video Formats 3.2</p>"))
+    }
+
     func testThumbnailCachePrunesOldestFilesToConfiguredLimit() async throws {
         let fixture = try MediaFixture()
         defer { fixture.remove() }
@@ -46,6 +197,18 @@ final class MediaProcessingServiceTests: XCTestCase {
 
         XCTAssertEqual(service.thumbnailURL(for: "one"), service.thumbnailURL(for: "one"))
         XCTAssertNotEqual(service.thumbnailURL(for: "one"), service.thumbnailURL(for: "two"))
+    }
+
+    // A format that became readable is retried even if the retry couldn't run then: while the
+    // library restored, during access recovery, or after a failed read of the library.
+    func testUnreadMediaRetryIsKeptUntilItCanRun() {
+        var queue = UnreadMediaRetryQueue()
+        XCTAssertNil(queue.request(["mxf"], canRunNow: false))
+        XCTAssertEqual(queue.request(["mkv"], canRunNow: true), ["mkv"])
+        queue.hold(["mkv"]) // the read failed
+        XCTAssertEqual(queue.takePending(), ["mxf", "mkv"])
+        XCTAssertEqual(queue.takePending(), [])
+        XCTAssertNil(queue.request([], canRunNow: true))
     }
 
     func testDeferredMediaWaitsForMatchingResolvedURLAndRetriesOnlyOnce() {

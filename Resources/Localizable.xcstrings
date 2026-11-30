@@ -1,6 +1,35 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "settings.formats.openInstaller" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Installer" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开安装器" } } } },
+    "unavailable.inspector.relink" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Relink…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新链接…" } } } },
+    "unavailable.inspector.remove" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "移除…" } } } },
+    "settings.formats.install" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Install…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装…" } } } },
+    "settings.formats.downloading" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Downloading" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在下载" } } } },
+    "settings.formats.cancel" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Cancel" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "取消" } } } },
+    "settings.formats.tryAgain" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Try Again" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重试" } } } },
+    "settings.formats.downloadFailed" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn't download" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "下载失败" } } } },
+    "settings.formats.quickLookVideo.github" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Free Version on GitHub" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "GitHub 免费版" } } } },
+    "settings.formats.support" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Format Support" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "格式支持" } } } },
+    "settings.formats.unsupported" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Not supported" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "不支持" } } } },
+    "settings.formats.availableWithEither" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Available with %1$@ or %2$@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装 %1$@ 或 %2$@ 后可用" } } } },
+    "settings.formats.availableWith" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Available with %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装 %@ 后可用" } } } },
+    "settings.formats.reopen" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Available after reopening Tagivy" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新打开 Tagivy 后可用" } } } },
+    "settings.formats.proVideoFormats.summary" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Free, from Apple. Adds MXF, used by professional cameras. Installing asks for your Mac password." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Apple 官方免费提供。支持专业摄像机使用的 MXF。安装时需要输入电脑密码。" } } } },
+    "settings.formats.quickLookVideo.summary" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open source, by Jonathan Harris: paid on the App Store, free on GitHub. Adds MXF, MKV, and WebM, with previews in Finder. Turn it on once in System Settings after installing." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Jonathan Harris 开发的开源软件，App Store 版收费，GitHub 版免费。支持 MXF、MKV 和 WebM，访达也能预览。安装后需要在系统设置中打开一次。" } } } },
+    "settings.formats.extensions" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Extensions" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "扩展" } } } },
+    "settings.formats.supported" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Supported" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "支持" } } } },
+    "settings.formats.mxf.summary" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Professional camera and broadcast video, such as Sony XDCAM and Canon XF." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "专业摄像机和广播视频，如 Sony XDCAM、Canon XF。" } } } },
+    "settings.formats.mkv.summary" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Common for downloaded video." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "常见于下载的视频。" } } } },
+    "settings.formats.webm.summary" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Common for web video." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "常见于网页视频。" } } } },
+    "settings.formats" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Formats" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "格式" } } } },
+    "settings.formats.proVideoFormats" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Apple Pro Video Formats" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Apple Pro Video Formats" } } } },
+    "settings.formats.quickLookVideo" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "QuickLook Video" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "QuickLook Video" } } } },
+    "settings.formats.get" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Get" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "获取" } } } },
+    "settings.formats.enable" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Enable…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "启用…" } } } },
+    "settings.formats.installed" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Installed" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已安装" } } } },
+    "detail.formatNeedsOne" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "To read %1$@ video, install %2$@." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "要读取 %1$@ 视频，请安装 %2$@。" } } } },
+    "detail.openFormatsSettings" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Formats Settings" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开“格式”设置" } } } },
     "filter.durationAtLeast" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Duration ≥ %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "时长 ≥ %@" } } } },
     "filter.resolutionAtLeast" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Resolution ≥ %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "分辨率 ≥ %@" } } } },
     "filter.durationRange" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Duration %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "时长 %@" } } } },
@@ -357,14 +386,11 @@
     "unavailable.remove.title.multiple" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove %lld records from Tagivy?" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "从 Tagivy 移除 %lld 条记录？" } } } },
     "unavailable.resolve.empty.detail" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Select a video to see its status and available actions." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "选中视频后，这里会显示当前状态和可执行操作。" } } } },
     "unavailable.resolve.empty.title" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Select a video to resolve" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "选择一个视频进行处理" } } } },
-    "unavailable.resolve.offline.detail" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "It will restore automatically after the device is connected. Original tags and media information will be preserved." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "连接设备后会自动恢复。原有标签和媒体信息会保留" } } } },
-    "unavailable.resolve.offline.title" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Currently Offline" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "当前离线" } } } },
     "unavailable.resolve.selection.detail" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Relinking requires confirming each original file individually. The current selection can only be removed in a batch." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新定位需要逐个确认原文件；当前选择只提供批量移除。" } } } },
     "unavailable.resolve.selection.title" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld Unavailable Videos Selected" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已选择 %lld 个不可用视频" } } } },
     "unavailable.resolve.source" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Source" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "来源" } } } },
     "unavailable.resolve.source.offline" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "The source is not connected" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "来源未连接" } } } },
     "unavailable.resolve.source.offline.named" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "“%@” is not connected" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "“%@”未连接" } } } },
-    "unavailable.retainedDetail" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Original tags and media information will be preserved." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "原有标签和媒体信息会保留" } } } },
     "video.accessNeedsVerification" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "File access needs verification" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "需要验证文件访问权限" } } } },
     "video.unavailableBadge" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Unavailable" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法访问" } } } },
     "filter.add" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Filter Condition" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加筛选条件" } } } },
@@ -1435,74 +1461,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "视频编码"
-          }
-        }
-      }
-    },
-    "detail.accessAvailable" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Available"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "可以访问"
-          }
-        }
-      }
-    },
-    "detail.accessOffline" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Currently offline"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前离线"
-          }
-        }
-      }
-    },
-    "detail.accessOfflineNamed" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Currently offline · “%@” is not connected"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前离线 · “%@”未连接"
-          }
-        }
-      }
-    },
-    "detail.accessStatus" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Access Status"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "访问状态"
           }
         }
       }

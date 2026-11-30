@@ -705,22 +705,13 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                     detail: checkedDescription
                 )
             } else {
-                var resultParts = [
-                    String(localized: .importResultAdded(summary.addedCount)),
-                    String(localized: .importResultExisting(summary.existingCount)),
-                ]
-                if summary.createdFolderTagCount > 0 {
-                    resultParts.append(
-                        String(localized: .importResultFolderTagsCreated(summary.createdFolderTagCount))
-                    )
-                }
-                if summary.failedVideoCount > 0 {
-                    resultParts.append(String(localized: .importResultFailedVideo(summary.failedVideoCount)))
-                }
-                if summary.failedInputCount > 0 {
-                    resultParts.append(String(localized: .importResultFailedInput(summary.failedInputCount)))
-                }
-                let resultDetail = AppLocalization.list(resultParts)
+                let resultDetail = AppLocalization.list(Self.importResultParts(
+                    added: summary.addedCount,
+                    existing: summary.existingCount,
+                    createdFolderTags: summary.createdFolderTagCount,
+                    failedVideos: summary.failedVideoCount,
+                    failedInputs: summary.failedInputCount
+                ))
                 if hasViewableImportResult(summary) {
                     importStatusView.configureCompleted(title: summary.title, detail: resultDetail)
                 } else {
@@ -851,6 +842,23 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         case .idle, .completed, .cancelled, .failed:
             importStatusView.configureDismissActionOnly()
         }
+    }
+
+    /// The import result, naming only the counts that aren't zero.
+    static func importResultParts(
+        added: Int,
+        existing: Int,
+        createdFolderTags: Int,
+        failedVideos: Int,
+        failedInputs: Int
+    ) -> [String] {
+        var parts: [String] = []
+        if added > 0 { parts.append(String(localized: .importResultAdded(added))) }
+        if existing > 0 { parts.append(String(localized: .importResultExisting(existing))) }
+        if createdFolderTags > 0 { parts.append(String(localized: .importResultFolderTagsCreated(createdFolderTags))) }
+        if failedVideos > 0 { parts.append(String(localized: .importResultFailedVideo(failedVideos))) }
+        if failedInputs > 0 { parts.append(String(localized: .importResultFailedInput(failedInputs))) }
+        return parts
     }
 
     private func hasViewableImportResult(_ summary: LibraryImportSummary) -> Bool {

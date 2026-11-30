@@ -419,6 +419,9 @@ final class LibraryAccessCoordinator {
     private var artifactCleanupTask: Task<Void, Never>?
     var mediaPriorityVideoIDs: (() -> [String])?
     private var pendingMediaVideos: [String: VideoRecord] = [:]
+    /// Videos read again although they were already processed, because a format extension may now read them.
+    private var mediaRetryVideoIDs = Set<String>()
+    private var unreadMediaRetries = UnreadMediaRetryQueue()
     private var deferredMediaVideos = DeferredMediaVideos()
     private var cloudPlaceholderURLs: [String: URL] = [:]
     private var queryTask: Task<Void, Never>?
@@ -658,6 +661,7 @@ final class LibraryAccessCoordinator {
                 recoveredMediaExclusions.finishRecovery()
                 recoveryTask = nil
                 drainReadyDeferredMedia()
+                retryUnreadMedia(fileExtensions: unreadMediaRetries.takePending())
                 for key in Array(relocationEvents.keys) {
                     relocationEvents[key]?.resumeAfterRecovery(at: ContinuousClock().now)
                 }
@@ -679,6 +683,7 @@ final class LibraryAccessCoordinator {
             defer {
                 isRestoringLibrary = false
                 scheduleMaintenance()
+                retryUnreadMedia(fileExtensions: unreadMediaRetries.takePending())
             }
             do {
                 let previousCleanupTask = artifactCleanupTask
@@ -3356,6 +3361,39 @@ final class LibraryAccessCoordinator {
         deferredMediaVideos.remove(id: id)
     }
 
+    /// Reads the media of videos with these file extensions again where it could not be read before,
+    /// such as MXF videos once a format extension is installed.
+    func retryUnreadMedia(fileExtensions: Set<String>) {
+        guard let fileExtensions = unreadMediaRetries.request(
+            fileExtensions,
+            canRunNow: isRestoringLibrary == false && recoveryTask == nil
+        ) else { return }
+        let database = self.database
+        Task { [weak self] in
+            do {
+                let videos = try await database.fetchVideosWithUnreadMedia(
+                    libraryID: LibraryRecord.primaryID,
+                    fileExtensions: fileExtensions
+                )
+                guard let self, videos.isEmpty == false else { return }
+                AppLogger.library.info("Retrying media that could not be read: \(videos.count, privacy: .public)")
+                // Recovery holds media work; retry when it finishes.
+                guard recoveryTask == nil else {
+                    unreadMediaRetries.hold(fileExtensions)
+                    return
+                }
+                mediaRetryVideoIDs.formUnion(videos.map(\.id))
+                startMediaProcessing(videos: videos)
+            } catch {
+                // The format already counts as readable, so keep the retry for the next chance.
+                self?.unreadMediaRetries.hold(fileExtensions)
+                AppLogger.library.error(
+                    "Unread media retry failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+            }
+        }
+    }
+
     private func startMediaProcessing(videos: [VideoRecord], explicitIntent: Bool = false) {
         guard recoveryTask == nil else { return }
         guard let mediaService else { return }
@@ -3400,7 +3438,10 @@ final class LibraryAccessCoordinator {
                         holdProvisionalMedia(queued)
                         continue
                     }
-                    guard let snapshot = mediaSnapshot, await mediaService.needsProcessing(snapshot.video) else { continue }
+                    let isRetry = mediaRetryVideoIDs.remove(queued.id) != nil
+                    guard let snapshot = mediaSnapshot else { continue }
+                    let needsProcessing = await mediaService.needsProcessing(snapshot.video)
+                    guard isRetry || needsProcessing else { continue }
                     guard recoveredMediaExclusions.permitsAutomaticWork(queued.id) else {
                         holdProvisionalMedia(queued)
                         continue
@@ -3748,6 +3789,32 @@ enum RelocationRelinkEligibility {
 }
 
 // Record only unresolved work; permission and identity are rechecked by the worker once resolved.
+/// Formats whose unread videos should be read again. A request waits while the library restores
+/// or access recovery runs, and one that couldn't run is kept, since the format already counts as
+/// readable and won't be requested again.
+struct UnreadMediaRetryQueue {
+    private(set) var pending = Set<String>()
+
+    /// The formats to retry now, or nil when they are held for later.
+    mutating func request(_ fileExtensions: Set<String>, canRunNow: Bool) -> Set<String>? {
+        guard fileExtensions.isEmpty == false else { return nil }
+        guard canRunNow else {
+            pending.formUnion(fileExtensions)
+            return nil
+        }
+        return fileExtensions
+    }
+
+    mutating func hold(_ fileExtensions: Set<String>) {
+        pending.formUnion(fileExtensions)
+    }
+
+    mutating func takePending() -> Set<String> {
+        defer { pending = [] }
+        return pending
+    }
+}
+
 struct DeferredMediaVideos {
     private var videos: [String: VideoRecord] = [:]
 

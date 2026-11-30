@@ -37,6 +37,77 @@ final class InspectorTagListTests: XCTestCase {
         XCTAssertNotEqual(InspectorTagList.entries(tags), InspectorTagList.entries(tags.reversed()))
     }
 
+    // Tags and Details keep their positions everywhere; Unavailable Videos adds Resolve and opens on it.
+    func testUnavailableVideosAddResolveWithoutReplacingTags() {
+        XCTAssertEqual(InspectorViewController.sectionCount(in: .library), 2)
+        XCTAssertEqual(InspectorViewController.sectionCount(in: .unavailable), 3)
+        XCTAssertEqual(InspectorViewController.initialSegment(in: .library), 0)
+        XCTAssertEqual(InspectorViewController.initialSegment(in: .unavailable), 2)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 0, in: .unavailable), .tags)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 1, in: .unavailable), .details)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 2, in: .unavailable), .resolve)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 0, in: .library), .tags)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 2, in: .library), .tags)
+    }
+
+    // The Resolve and Details panes lay out and hit-test for every kind of unavailable selection.
+    @MainActor
+    func testResolveAndDetailsPanesLayOutForUnavailableSelections() {
+        let missing = makeVideo(id: "missing", availability: .unavailable)
+        let offline = makeVideo(id: "offline", availability: .offline)
+        let inspector = InspectorViewController(
+            onApplyTagDraft: { _, _, _, completion in completion(true) },
+            loadTagStates: { _, completion in completion([:]) },
+            filePath: { _ in "/Volumes/Archive/Projects/2026/Interviews/Camera A/Card 3/CLIP0001.MXF" },
+            offlineSourceName: { _ in "Archive" },
+            onRelinkVideo: { _ in },
+            onRemoveVideos: { _, completion in completion(false) }
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 280, height: 700),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = inspector
+        inspector.setBrowsingContext(.unavailable)
+        for selection in [[missing], [offline], [missing, offline]] {
+            inspector.setSelection(selection)
+            window.contentView?.layoutSubtreeIfNeeded()
+            _ = window.contentView?.hitTest(NSPoint(x: 140, y: 350))
+        }
+        // Details with a Last Known Location.
+        inspector.setSelection([missing])
+        inspector.sectionControl.selectedSegment = 1
+        _ = inspector.sectionControl.sendAction(inspector.sectionControl.action, to: inspector.sectionControl.target)
+        window.contentView?.layoutSubtreeIfNeeded()
+        _ = window.contentView?.hitTest(NSPoint(x: 140, y: 350))
+        window.close()
+    }
+
+    private func makeVideo(id: String, availability: VideoRecord.Availability) -> VideoRecord {
+        VideoRecord(
+            id: id,
+            libraryID: LibraryRecord.primaryID,
+            relativePath: "CLIP0001.MXF",
+            filename: "CLIP0001.MXF",
+            fileExtension: "mxf",
+            fileSize: 11,
+            creationDate: nil,
+            modificationDate: nil,
+            duration: nil,
+            width: nil,
+            height: nil,
+            thumbnailID: nil,
+            metadataStatus: .completed,
+            thumbnailStatus: .completed,
+            firstIndexedAt: Date(),
+            availability: availability,
+            unavailableReason: availability == .unavailable ? .missingFromKnownLocation : nil
+        )
+    }
+
     private func makeTag(id: String, name: String, videoCount: Int = 0) -> TagRecord {
         TagRecord(
             id: id,
