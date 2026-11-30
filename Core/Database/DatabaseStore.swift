@@ -1613,6 +1613,37 @@ actor DatabaseStore {
         )
     }
 
+    /// Available videos of the given file extensions whose media information or thumbnail could
+    /// not be read, such as MXF before a format extension was installed.
+    func fetchVideosWithUnreadMedia(libraryID: String, fileExtensions: Set<String>) throws -> [VideoRecord] {
+        try prepareIfNeeded()
+        let extensions = fileExtensions.map { $0.lowercased() }.sorted()
+        guard extensions.isEmpty == false else { return [] }
+        let placeholders = Array(repeating: "?", count: extensions.count).joined(separator: ", ")
+        let statement = try prepare(
+            """
+            SELECT id, library_id, relative_path, filename, file_extension, file_size,
+                   creation_date, modification_date, duration, width, height, thumbnail_id,
+                   metadata_status, thumbnail_status, first_indexed_at, availability_status,
+                   media_source_info, invalidated_at, content_fingerprint
+            FROM videos
+            WHERE library_id = ? AND availability_status = 'available'
+              AND file_extension IN (\(placeholders))
+              AND (metadata_status = 'failed' OR thumbnail_status = 'failed')
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(libraryID, to: 1, in: statement)
+        for (index, fileExtension) in extensions.enumerated() {
+            bindText(fileExtension, to: Int32(index + 2), in: statement)
+        }
+        var records: [VideoRecord] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            records.append(try videoRecord(from: statement))
+        }
+        return records
+    }
+
     func fetchMissingVideoIDs(libraryID: String) throws -> Set<String> {
         try prepareIfNeeded()
         let statement = try prepare(

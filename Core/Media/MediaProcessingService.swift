@@ -245,7 +245,7 @@ actor MediaProcessingService {
             if let videoDescription {
                 videoTag = sampleEntryTag(videoDescription)
                     ?? fourCharacterCode(CMFormatDescriptionGetMediaSubType(videoDescription))
-                videoCodec = videoCodecName(tag: videoTag)
+                videoCodec = Self.videoCodecName(tag: videoTag)
                 let configuration = videoConfiguration(description: videoDescription, tag: videoTag)
                 videoProfile = configuration.profile
                 bitDepth = configuration.bitDepth
@@ -358,6 +358,10 @@ actor MediaProcessingService {
             if header.contains("matroska") { return ("Matroska", nil) }
             return ("Matroska / WebM", nil)
         }
+        // An MXF file starts with a header partition pack, after an optional run-in.
+        if data.range(of: Data([0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02, 0x01, 0x01, 0x02])) != nil {
+            return ("MXF", nil)
+        }
         return (nil, nil)
     }
 
@@ -425,7 +429,9 @@ actor MediaProcessingService {
         return asciiFourCharacterCode(data, offset: 4)
     }
 
-    private func videoCodecName(tag: String?) -> String? {
+    /// The readable name of a video codec tag, or the tag itself when it has none. Details looks names
+    /// up again, so videos read before a name was added show it too.
+    nonisolated static func videoCodecName(tag: String?) -> String? {
         switch tag {
         case "avc1", "avc3": "H.264 / AVC"
         case "hvc1", "hev1": "HEVC / H.265"
@@ -438,6 +444,15 @@ actor MediaProcessingService {
         case "apcn": "Apple ProRes 422"
         case "apcs": "Apple ProRes 422 LT"
         case "apco": "Apple ProRes 422 Proxy"
+        case "mp2v", "mpg2", "xdv1", "xdv2", "xdv3", "xdv4", "xdv5", "xdv6", "xdv7", "xdv8", "xdv9", "xdva",
+             "xdvb", "xdvc", "xdvd", "xdve", "xdvf", "xd51", "xd52", "xd53", "xd54", "xd55", "xd56", "xd57",
+             "xd58", "xd59", "xd5a", "xd5b", "xd5c", "xd5d", "xd5e", "xd5f", "mx3p", "mx4p", "mx5p", "mx3n",
+             "mx4n", "mx5n", "hdv1", "hdv2", "hdv3", "hdv5", "hdv6", "hdv7", "hdv8", "hdv9":
+            "MPEG-2 Video"
+        case "ai5p", "ai5q", "ai52", "ai53", "ai55", "ai56", "ai1p", "ai1q", "ai12", "ai13", "ai15", "ai16":
+            "AVC-Intra"
+        case "AVdn", "AVdh": "Avid DNxHD / DNxHR"
+        case "dvh5", "dvh6", "dvhp", "dvhq", "dvh2", "dvh3": "DVCPRO HD"
         default: tag
         }
     }

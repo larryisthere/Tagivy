@@ -1,3 +1,4 @@
+import UniformTypeIdentifiers
 import XCTest
 @testable import Tagivy
 
@@ -24,6 +25,37 @@ final class VideoFileDiscoveryTests: XCTestCase {
             ["clip.MP4", "Linked/visible.m4v", "Nested/movie.mov"]
         )
         XCTAssertEqual(videos.first?.fileExtension, "mp4")
+    }
+
+    func testMXFIsDiscoveredAndAcceptedForImportInAnyCase() throws {
+        let fixture = try DiscoveryFixture()
+        defer { fixture.remove() }
+        try fixture.createFile(at: "Card/CLIP0001.MXF")
+        try fixture.createFile(at: "export.mxf")
+
+        let videos = try VideoFileDiscovery().discoverVideos(at: fixture.rootURL)
+
+        XCTAssertEqual(videos.map(\.relativePath), ["Card/CLIP0001.MXF", "export.mxf"])
+        XCTAssertEqual(Set(videos.map(\.fileExtension)), ["mxf"])
+        let droppedFile = fixture.rootURL.appendingPathComponent("Card/CLIP0001.MXF")
+        XCTAssertEqual(VideoFileDiscovery.importRoot(for: droppedFile)?.kind, .videoFile)
+        XCTAssertTrue(VideoFileDiscovery.isSupportedVideoURL(URL(fileURLWithPath: "/synthetic/a.Mxf")))
+        // The open panel filters by the system's MXF type.
+        XCTAssertEqual(UTType(filenameExtension: "mxf"), UTType("org.smpte.mxf"))
+    }
+
+    // The import notice names only counts that aren't zero, such as "Added 2 videos".
+    @MainActor
+    func testImportResultOmitsZeroCounts() {
+        let addedOnly = VideoGridViewController.importResultParts(
+            added: 2, existing: 0, createdFolderTags: 0, failedVideos: 0, failedInputs: 0
+        )
+        XCTAssertEqual(addedOnly.count, 1)
+        XCTAssertEqual(addedOnly.first, String(localized: .importResultAdded(2)))
+        let existingOnly = VideoGridViewController.importResultParts(
+            added: 0, existing: 3, createdFolderTags: 0, failedVideos: 0, failedInputs: 0
+        )
+        XCTAssertEqual(existingOnly, [String(localized: .importResultExisting(3))])
     }
 
     func testLargeDirectoryDiscoveryCompletesWithoutDroppingVideos() throws {

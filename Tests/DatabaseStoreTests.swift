@@ -237,6 +237,42 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(updated?.thumbnailStatus, .completed)
     }
 
+    func testUnreadMXFStaysInLibraryAndIsFoundForRetry() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let records = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: [
+                makeDiscoveredVideo(path: "Card/CLIP0001.MXF", size: 10),
+                makeDiscoveredVideo(path: "Card/CLIP0002.MXF", size: 11),
+                makeDiscoveredVideo(path: "broken.mp4", size: 12),
+            ]
+        )
+        let unread = MediaProcessingResult(
+            duration: nil, width: nil, height: nil, thumbnailID: nil,
+            metadataStatus: .failed, thumbnailStatus: .failed,
+            mediaSourceInfo: MediaSourceInfo(containerFormat: "MXF")
+        )
+        for record in records where record.filename != "CLIP0002.MXF" {
+            _ = try await store.updateMediaInfo(videoID: record.id, result: unread)
+        }
+        let readable = try XCTUnwrap(records.first { $0.filename == "CLIP0002.MXF" })
+        _ = try await store.updateMediaInfo(videoID: readable.id, result: MediaProcessingResult(
+            duration: 4, width: 1920, height: 1080, thumbnailID: "thumb",
+            metadataStatus: .completed, thumbnailStatus: .completed
+        ))
+
+        let retry = try await store.fetchVideosWithUnreadMedia(libraryID: LibraryRecord.primaryID, fileExtensions: ["mxf"])
+
+        XCTAssertEqual(retry.map(\.filename), ["CLIP0001.MXF"])
+        XCTAssertEqual(retry.first?.availability, .available)
+        XCTAssertEqual(retry.first?.mediaSourceInfo?.containerFormat, "MXF")
+        let library = try await store.fetchVideos(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(library.count, 3)
+    }
+
     func testHierarchicalTagsRejectDuplicatesAndCyclesAndCountDescendants() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }

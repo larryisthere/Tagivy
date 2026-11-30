@@ -182,6 +182,11 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                     self?.setAuthenticationEnabled(enabled)
                 }
             ))
+        case .formats:
+            settingsHostingController(FormatsSettingsView(
+                monitor: FormatExtensionMonitor.shared,
+                open: { NSWorkspace.shared.open($0) }
+            ))
         case .updates:
             settingsHostingController(UpdatesSettingsView(updates: updateController))
         }
@@ -231,6 +236,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
         libraryViewController.onExportToEditor = { [weak self] scope, format in
             self?.exportToEditor(scope, format: format)
+        }
+        libraryViewController.onShowFormatsSettings = { [weak self] in
+            self?.presentSettings(on: .formats)
+        }
+        FormatExtensionMonitor.shared.onFormatsBecameReadable = { [weak self] fileExtensions in
+            self?.libraryAccessCoordinator?.retryUnreadMedia(fileExtensions: fileExtensions)
         }
 
         libraryAccessCoordinator?.onVideosChanged = { [weak self] videos, queryGeneration in
@@ -311,6 +322,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         windowController.window?.center()
         windowController.window?.makeKeyAndOrderFront(nil)
         libraryAccessCoordinator?.restoreLibrary()
+        FormatExtensionMonitor.shared.refresh()
         AppLogger.lifecycle.notice("Application started")
     }
 
@@ -405,6 +417,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     @objc private func applicationDidBecomeActive() {
         render(lockState: lockCoordinator.state)
         removePrivacyShield()
+        FormatExtensionMonitor.shared.refresh()
         guard let settingsWasKey = settingsWasKeyBeforePrivacyHide else { return }
         settingsWasKeyBeforePrivacyHide = nil
         guard lockCoordinator.state == .unlocked, let settings = presentedSettingsWindow else { return }
@@ -494,7 +507,15 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     }
 
     @objc func showSettings() {
+        presentSettings(on: nil)
+    }
+
+    /// Opens Settings, on `pane` if given, else on the pane last viewed.
+    private func presentSettings(on pane: SettingsPane?) {
         guard lockCoordinator.state == .unlocked else { return }
+        if let pane {
+            (settingsWindowController.contentViewController as? SettingsTabViewController)?.select(pane)
+        }
         settingsWasKeyBeforePrivacyHide = nil
         let controller = settingsWindowController
         presentedSettingsWindow = controller.window

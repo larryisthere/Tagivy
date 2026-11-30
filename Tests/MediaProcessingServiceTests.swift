@@ -18,6 +18,72 @@ final class MediaProcessingServiceTests: XCTestCase {
         XCTAssertEqual(video.id, "broken-video")
     }
 
+    // Without an installed format extension AVFoundation can't open MXF; the video keeps its record
+    // and shows its container, with media information and thumbnail marked as not read.
+    func testUnreadableMXFKeepsVideoWithContainerAndUnreadMedia() async throws {
+        let fixture = try MediaFixture()
+        defer { fixture.remove() }
+        let fileURL = fixture.rootURL.appendingPathComponent("CLIP0001.MXF")
+        let headerPartitionKey: [UInt8] = [0x06, 0x0e, 0x2b, 0x34, 0x02, 0x05, 0x01, 0x01, 0x0d, 0x01, 0x02, 0x01, 0x01, 0x02, 0x04, 0x00]
+        try Data(headerPartitionKey + Array(repeating: 0, count: 512)).write(to: fileURL)
+        let service = try MediaProcessingService(cacheDirectory: fixture.rootURL)
+
+        let result = await service.process(video: makeVideo(id: "mxf-video"), fileURL: fileURL)
+
+        XCTAssertEqual(result.metadataStatus, .failed)
+        XCTAssertEqual(result.thumbnailStatus, .failed)
+        XCTAssertNil(result.thumbnailID)
+        XCTAssertNil(result.duration)
+        XCTAssertEqual(result.mediaSourceInfo?.containerFormat, "MXF")
+        XCTAssertNotNil(result.contentFingerprint)
+    }
+
+    // A format's unread videos are read again once, when the format becomes readable: at launch,
+    // or when a media extension starts working.
+    func testUnreadMediaIsRetriedOnlyForFormatsThatBecomeReadable() {
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: nil, current: ["mxf"]), ["mxf"])
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: [], current: ["mxf", "mkv"]), ["mxf", "mkv"])
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: ["mxf"], current: ["mxf", "mkv"]), ["mkv"])
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: ["mxf"], current: ["mxf"]), [])
+        XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: ["mxf"], current: []), [])
+    }
+
+    // Details names the extensions that add the video's format, while no installed one reads it.
+    func testUnreadableFormatNamesTheExtensionsThatAddIt() {
+        let none = FormatExtensionState(readableFileExtensions: [], installedExtensions: [])
+        XCTAssertEqual(none.missingProviders(forFileExtension: "MXF"), [.proVideoFormats, .quickLookVideo])
+        XCTAssertEqual(none.missingProviders(forFileExtension: "mkv"), [.quickLookVideo])
+        XCTAssertEqual(none.missingProviders(forFileExtension: "mp4"), [])
+        let mxfReadable = FormatExtensionState(readableFileExtensions: ["mxf"], installedExtensions: [.proVideoFormats])
+        XCTAssertEqual(mxfReadable.missingProviders(forFileExtension: "mxf"), [])
+    }
+
+    // Pro Video Formats counts as installed when MXF is readable without QuickLook Video, even if its
+    // plug-in folder isn't visible.
+    func testExtensionStateInfersProVideoFormatsWhenMXFIsReadableWithoutQuickLookVideo() {
+        let inferred = FormatExtensionState(readableFileExtensions: ["mxf"], detectedExtensions: [])
+        XCTAssertEqual(inferred.installedExtensions, [.proVideoFormats])
+        let viaQuickLook = FormatExtensionState(readableFileExtensions: ["mxf", "mkv", "webm"], detectedExtensions: [.quickLookVideo])
+        XCTAssertEqual(viaQuickLook.installedExtensions, [.quickLookVideo])
+        let nothing = FormatExtensionState(readableFileExtensions: [], detectedExtensions: [])
+        XCTAssertEqual(nothing.installedExtensions, [])
+    }
+
+    // QuickLook Video installed but none of the formats only it adds readable: it is turned off.
+    func testInstalledMediaExtensionIsOffUntilItsFormatsAreReadable() {
+        let off = FormatExtensionState(readableFileExtensions: ["mxf"], installedExtensions: [.proVideoFormats, .quickLookVideo])
+        XCTAssertTrue(off.isTurnedOff(.quickLookVideo))
+        XCTAssertFalse(off.isTurnedOff(.proVideoFormats))
+        let on = FormatExtensionState(readableFileExtensions: ["mxf", "mkv", "webm"], installedExtensions: [.quickLookVideo])
+        XCTAssertFalse(on.isTurnedOff(.quickLookVideo))
+        let notInstalled = FormatExtensionState(readableFileExtensions: [], installedExtensions: [])
+        XCTAssertFalse(notInstalled.isTurnedOff(.quickLookVideo))
+        // Pro Video Formats installed while Tagivy runs is used after Tagivy reopens.
+        let justInstalled = FormatExtensionState(readableFileExtensions: [], installedExtensions: [.proVideoFormats])
+        XCTAssertTrue(justInstalled.needsReopen(.proVideoFormats))
+        XCTAssertFalse(off.needsReopen(.proVideoFormats))
+    }
+
     func testThumbnailCachePrunesOldestFilesToConfiguredLimit() async throws {
         let fixture = try MediaFixture()
         defer { fixture.remove() }

@@ -6,6 +6,7 @@ enum SettingsPane: String, CaseIterable {
     case general
     case importOptions
     case privacy
+    case formats
     case updates
 
     var title: String {
@@ -13,6 +14,7 @@ enum SettingsPane: String, CaseIterable {
         case .general: String(localized: "settings.general", defaultValue: "General")
         case .importOptions: String(localized: .settingsImport)
         case .privacy: String(localized: .settingsPrivacy)
+        case .formats: String(localized: "settings.formats", defaultValue: "Formats")
         case .updates: String(localized: .settingsUpdates)
         }
     }
@@ -22,6 +24,7 @@ enum SettingsPane: String, CaseIterable {
         case .general: "gearshape"
         case .importOptions: "tray.and.arrow.down"
         case .privacy: "hand.raised"
+        case .formats: "film.stack"
         case .updates: "arrow.triangle.2.circlepath"
         }
     }
@@ -57,6 +60,11 @@ final class SettingsTabViewController: NSTabViewController {
             in: panes.map(\.0)
         )
         selectedTabViewItemIndex = panes.firstIndex { $0.0 == initial } ?? 0
+    }
+
+    func select(_ pane: SettingsPane) {
+        guard let index = tabViewItems.firstIndex(where: { $0.identifier as? String == pane.rawValue }) else { return }
+        selectedTabViewItemIndex = index
     }
 
     var selectedPane: SettingsPane? {
@@ -150,6 +158,167 @@ struct PrivacySettingsView: View {
                     }
                 }
                 .disabled(preferences.authenticationEnabled == false)
+            }
+        }
+    }
+}
+
+/// The video formats macOS reads only with a media extension, and whether each is supported now,
+/// followed by the extensions that add them, with what each adds and how to get it.
+struct FormatsSettingsView: View {
+    @ObservedObject var monitor: FormatExtensionMonitor
+    let open: (URL) -> Void
+
+    var body: some View {
+        SettingsPaneForm {
+            Section(String(localized: "settings.formats.support", defaultValue: "Format Support")) {
+                ForEach(FormatExtensionSupport.addedFileExtensions, id: \.self) { fileExtension in
+                    formatRow(fileExtension)
+                }
+            }
+
+            Section(String(localized: "settings.formats.extensions", defaultValue: "Extensions")) {
+                ForEach(FormatExtension.allCases) { formatExtension in
+                    extensionRow(formatExtension)
+                }
+            }
+        }
+        .onAppear { monitor.refresh() }
+    }
+
+    @ViewBuilder
+    private func formatRow(_ fileExtension: String) -> some View {
+        let isSupported = monitor.state.readableFileExtensions.contains(fileExtension)
+        let providers = (FormatExtensionSupport.providersByFileExtension[fileExtension] ?? []).map(\.name)
+        FormatsPaneRow {
+            Text(AddedFormat.name(fileExtension: fileExtension))
+            FormatsPaneRowDetail(AddedFormat.summary(fileExtension: fileExtension))
+            if isSupported == false, let first = providers.first {
+                FormatsPaneRowDetail(providers.count > 1
+                    ? String(localized: "settings.formats.availableWithEither", defaultValue: "Available with \(first) or \(providers[1])")
+                    : String(localized: "settings.formats.availableWith", defaultValue: "Available with \(first)"))
+            }
+        } trailing: {
+            if isSupported {
+                FormatsPaneStatus(
+                    String(localized: "settings.formats.supported", defaultValue: "Supported"),
+                    symbol: "checkmark.circle.fill",
+                    color: .green
+                )
+            } else {
+                FormatsPaneStatus(
+                    String(localized: "settings.formats.unsupported", defaultValue: "Not supported"),
+                    symbol: "minus.circle",
+                    color: .secondary
+                )
+            }
+        }
+    }
+
+    @ViewBuilder
+    private func extensionRow(_ formatExtension: FormatExtension) -> some View {
+        FormatsPaneRow {
+            Text(formatExtension.name)
+            FormatsPaneRowDetail(formatExtension.summary)
+            if formatExtension == .quickLookVideo, monitor.state.installedExtensions.contains(formatExtension) == false {
+                Button(String(localized: "settings.formats.quickLookVideo.github", defaultValue: "Free Version on GitHub")) {
+                    open(FormatExtension.quickLookVideoGitHubURL)
+                }
+                .buttonStyle(.link)
+                .font(.callout)
+                .padding(.top, 2)
+                .linkPointer()
+            }
+        } trailing: {
+            action(for: formatExtension)
+        }
+    }
+
+    /// Get, Enable, or how far along the extension is.
+    @ViewBuilder
+    private func action(for formatExtension: FormatExtension) -> some View {
+        let state = monitor.state
+        if state.installedExtensions.contains(formatExtension) == false {
+            Button(String(localized: "settings.formats.get", defaultValue: "Get")) {
+                open(formatExtension.getURL)
+            }
+        } else if state.isTurnedOff(formatExtension) {
+            Button(String(localized: "settings.formats.enable", defaultValue: "Enable…")) {
+                open(FormatExtension.mediaExtensionsSettingsURL)
+            }
+        } else if state.needsReopen(formatExtension) {
+            Text(String(localized: "settings.formats.reopen", defaultValue: "Available after reopening Tagivy"))
+                .foregroundStyle(.secondary)
+        } else {
+            FormatsPaneStatus(
+                String(localized: "settings.formats.installed", defaultValue: "Installed"),
+                symbol: "checkmark.circle.fill",
+                color: .green
+            )
+        }
+    }
+}
+
+/// A row as in System Settings: title and wrapping details on the leading side, and a button or
+/// status centered on the trailing side, in the same column for every row.
+private struct FormatsPaneRow<Leading: View, Trailing: View>: View {
+    @ViewBuilder let leading: Leading
+    @ViewBuilder let trailing: Trailing
+
+    var body: some View {
+        HStack(alignment: .center, spacing: 16) {
+            VStack(alignment: .leading, spacing: 2) { leading }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            trailing.fixedSize()
+        }
+    }
+}
+
+private struct FormatsPaneRowDetail: View {
+    let text: String
+
+    init(_ text: String) { self.text = text }
+
+    var body: some View {
+        Text(text)
+            .font(.callout)
+            .foregroundStyle(.secondary)
+            .fixedSize(horizontal: false, vertical: true)
+    }
+}
+
+/// A status with its symbol. The symbol repeats the text, so VoiceOver reads the text alone.
+private struct FormatsPaneStatus: View {
+    let title: String
+    let symbol: String
+    let color: Color
+
+    init(_ title: String, symbol: String, color: Color) {
+        self.title = title
+        self.symbol = symbol
+        self.color = color
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Image(systemName: symbol)
+                .foregroundStyle(color)
+                .accessibilityHidden(true)
+            Text(title)
+                .foregroundStyle(.secondary)
+        }
+    }
+}
+
+private extension View {
+    /// Links show the pointing hand, as links do elsewhere in macOS.
+    @ViewBuilder
+    func linkPointer() -> some View {
+        if #available(macOS 15.0, *) {
+            pointerStyle(.link)
+        } else {
+            onHover { inside in
+                if inside { NSCursor.pointingHand.push() } else { NSCursor.pop() }
             }
         }
     }

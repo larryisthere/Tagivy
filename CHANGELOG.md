@@ -10,6 +10,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Window > Float on Top keeps the Tagivy window in front of other apps' windows. Tagivy remembers the choice the next time it opens.
 - Settings has a General pane with an Appearance option: Automatic follows the system, or choose Light or Dark for Tagivy only. The change applies right away.
 - The Color menu for tags shows each color next to its name.
+- Tagivy imports MXF video, and reads MXF, MKV, and WebM through media extensions installed on your Mac. A new Formats pane in Settings shows whether each of these formats is supported and which extension adds it, then lists Apple Pro Video Formats and QuickLook Video with what each one adds and a button to get it, or to enable QuickLook Video in System Settings once it's installed. Videos that Tagivy can't read yet are still added to the library and can be tagged; they show a placeholder thumbnail, and Details names the extension to install, with a button to the Formats pane. Once an extension is working, Tagivy reads those videos again and adds their thumbnails and media information.
 
 ### Changed
 

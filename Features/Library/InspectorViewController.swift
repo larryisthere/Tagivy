@@ -1,4 +1,5 @@
 import AppKit
+import Combine
 
 enum InspectorBrowsingContext: Equatable {
     case library
@@ -113,6 +114,11 @@ final class InspectorViewController: NSViewController {
     private var browsingContext: InspectorBrowsingContext = .library
     private var relinkingVideoID: String?
     var onVideoRemoved: ((Int) -> Void)?
+    var onShowFormatsSettings: (() -> Void)?
+    /// A field Tagivy couldn't read. One the video's media just doesn't have is a dash, as in Finder's
+    /// Get Info; the full sentence is for a video whose media couldn't be read at all.
+    private var unknownFieldValue = "—"
+    private var formatExtensionSubscription: AnyCancellable?
     var selectedVideoIDs: [String] { selectedVideos.map(\.id) }
 
     init(
@@ -130,6 +136,15 @@ final class InspectorViewController: NSViewController {
         self.onRelinkVideo = onRelinkVideo
         self.onRemoveVideos = onRemoveVideos
         super.init(nibName: nil, bundle: nil)
+        // Installing a format extension changes whether Details asks for one.
+        formatExtensionSubscription = FormatExtensionMonitor.shared.$state
+            .map(\.readableFileExtensions)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self, isViewLoaded else { return }
+                renderSelection()
+            }
     }
 
     @available(*, unavailable)
@@ -370,6 +385,7 @@ final class InspectorViewController: NSViewController {
             return
         }
 
+        unknownFieldValue = video.metadataStatus == .completed ? "—" : String(localized: .detailMediaUnavailable)
         addFilename(video.filename)
         let accessStatus: String
         switch video.accessPresentation {
@@ -408,10 +424,16 @@ final class InspectorViewController: NSViewController {
                     : filePath(video) ?? String(localized: .detailPathUnavailable)),
         ]
         addDetailSection(.file, fields: fileFields)
+        let providers = missingFormatProviders(video)
+        if providers.isEmpty == false {
+            addFormatExtensionHint(fileExtension: video.fileExtension, providers: providers)
+        }
         addDetailSection(
             .video,
             fields: [
-                (String(localized: .detailVideoCodec), valueOrUnavailable(media?.videoCodec)),
+                (String(localized: .detailVideoCodec), valueOrUnavailable(
+                    MediaProcessingService.videoCodecName(tag: media?.videoCodecTag) ?? media?.videoCodec
+                )),
                 (String(localized: .detailCodecTag), valueOrUnavailable(media?.videoCodecTag)),
                 (String(localized: .detailCodecProfile), valueOrUnavailable(media?.videoProfile)),
                 (String(localized: .detailResolution), formattedResolution(video)),
@@ -799,6 +821,33 @@ final class InspectorViewController: NSViewController {
         filenameRow.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
     }
 
+    /// The media extensions that would read a video Tagivy could not read, in a format no installed
+    /// extension reads yet.
+    private func missingFormatProviders(_ video: VideoRecord) -> [FormatExtension] {
+        guard video.metadataStatus == .failed || video.thumbnailStatus == .failed else { return [] }
+        return FormatExtensionMonitor.shared.state.missingProviders(forFileExtension: video.fileExtension)
+    }
+
+    private func addFormatExtensionHint(fileExtension: String, providers: [FormatExtension]) {
+        let format = AddedFormat.name(fileExtension: fileExtension)
+        let message = String(
+            localized: "detail.formatNeedsOne",
+            defaultValue: "To read \(format) video, install \(providers[0].name)."
+        )
+        addSecondaryText(message)
+        let button = NSButton(
+            title: String(localized: "detail.openFormatsSettings", defaultValue: "Open Formats Settings"),
+            target: self,
+            action: #selector(showFormatsSettings)
+        )
+        button.controlSize = .small
+        contentStack.addArrangedSubview(button)
+    }
+
+    @objc private func showFormatsSettings() {
+        onShowFormatsSettings?()
+    }
+
     private func addSecondaryText(_ value: String) {
         let label = InspectorWrappingHelpLabel(value)
         contentStack.addArrangedSubview(label)
@@ -885,7 +934,7 @@ final class InspectorViewController: NSViewController {
 
     private func formattedDuration(_ duration: Double?) -> String {
         guard let duration, duration.isFinite else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         let totalSeconds = max(0, Int(duration.rounded()))
         let hours = totalSeconds / 3600
@@ -903,14 +952,14 @@ final class InspectorViewController: NSViewController {
 
     private func valueOrUnavailable(_ value: String?) -> String {
         guard let value, value.isEmpty == false else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         return value
     }
 
     private func formattedContainer(_ media: MediaSourceInfo?) -> String {
         guard let format = media?.containerFormat, format.isEmpty == false else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         guard let brand = media?.containerBrand, brand.isEmpty == false else { return format }
         return "\(format) · \(brand)"
@@ -918,14 +967,14 @@ final class InspectorViewController: NSViewController {
 
     private func formattedResolution(_ video: VideoRecord) -> String {
         guard let width = video.width, let height = video.height else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         return "\(width) × \(height)"
     }
 
     private func formattedFrameRate(_ value: Double?) -> String {
         guard let value, value.isFinite, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         let number = value.formatted(.number.precision(.fractionLength(0...3)))
         return String(localized: .detailFramesPerSecond(number))
@@ -933,7 +982,7 @@ final class InspectorViewController: NSViewController {
 
     private func formattedBitRate(_ value: Double?) -> String {
         guard let value, value.isFinite, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         if value >= 1_000_000 {
             let number = (value / 1_000_000).formatted(.number.precision(.fractionLength(0...2)))
@@ -945,13 +994,13 @@ final class InspectorViewController: NSViewController {
 
     private func formattedBitDepth(_ value: Int?) -> String {
         guard let value, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         return String(localized: .detailBitDepthValue(value))
     }
 
     private func formattedColorInfo(_ media: MediaSourceInfo?) -> String {
-        guard let media else { return String(localized: .detailMediaUnavailable) }
+        guard let media else { return unknownFieldValue }
         let transfer = media.colorTransfer ?? ""
         let colorType: String
         if transfer.localizedCaseInsensitiveContains("2084")
@@ -963,7 +1012,7 @@ final class InspectorViewController: NSViewController {
         } else if transfer.isEmpty == false || media.colorPrimaries != nil {
             colorType = "SDR"
         } else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
 
         guard let primaries = media.colorPrimaries else { return colorType }
@@ -982,14 +1031,14 @@ final class InspectorViewController: NSViewController {
 
     private func formattedRotation(_ value: Double?) -> String {
         guard let value, value.isFinite else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         return "\(value.formatted(.number.precision(.fractionLength(0...1))))°"
     }
 
     private func formattedChannels(_ value: Int?) -> String {
         guard let value, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         let layout: String? = switch value {
         case 1: String(localized: .detailMono)
@@ -1003,7 +1052,7 @@ final class InspectorViewController: NSViewController {
 
     private func formattedSampleRate(_ value: Double?) -> String {
         guard let value, value.isFinite, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         let number = (value / 1_000).formatted(.number.precision(.fractionLength(0...2)))
         return String(localized: .detailKilohertz(number))

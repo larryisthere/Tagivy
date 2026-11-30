@@ -125,6 +125,19 @@ check("Logs never make paths, names, tags or error descriptions public") do
   end
 end
 
+# MXF and other professional formats are read by extensions the user installs (Apple Pro Video Formats,
+# Media Extensions such as QuickLook Video). Tagivy only opts in to them, once, before any media work.
+check("Professional video extensions are registered at launch, only from FormatExtensions.swift") do
+  delegate = read("App/AppDelegate.swift")
+  will_finish = delegate[/func applicationWillFinishLaunching\(.*?\n    \}/m].to_s
+  problems = []
+  problems << "AppDelegate.applicationWillFinishLaunching does not register them" unless will_finish.include?("FormatExtensionSupport.registerProfessionalVideoExtensions()")
+  problems + offenders(
+    /\b(MTRegisterProfessionalVideoWorkflowFormatReaders|VTRegisterProfessionalVideoWorkflowVideoDecoders)\b/,
+    allowed: ["Core/Media/FormatExtensions.swift"]
+  )
+end
+
 # The only third-party dependency is Sparkle, pinned to an exact version and used by the updater alone.
 SPARKLE_REPOSITORY = "https://github.com/sparkle-project/Sparkle"
 

@@ -419,6 +419,9 @@ final class LibraryAccessCoordinator {
     private var artifactCleanupTask: Task<Void, Never>?
     var mediaPriorityVideoIDs: (() -> [String])?
     private var pendingMediaVideos: [String: VideoRecord] = [:]
+    /// Videos read again although they were already processed, because a format extension may now read them.
+    private var mediaRetryVideoIDs = Set<String>()
+    private var pendingUnreadMediaRetryExtensions = Set<String>()
     private var deferredMediaVideos = DeferredMediaVideos()
     private var cloudPlaceholderURLs: [String: URL] = [:]
     private var queryTask: Task<Void, Never>?
@@ -679,6 +682,9 @@ final class LibraryAccessCoordinator {
             defer {
                 isRestoringLibrary = false
                 scheduleMaintenance()
+                let retryExtensions = pendingUnreadMediaRetryExtensions
+                pendingUnreadMediaRetryExtensions = []
+                retryUnreadMedia(fileExtensions: retryExtensions)
             }
             do {
                 let previousCleanupTask = artifactCleanupTask
@@ -3356,6 +3362,33 @@ final class LibraryAccessCoordinator {
         deferredMediaVideos.remove(id: id)
     }
 
+    /// Reads the media of videos with these file extensions again where it could not be read before,
+    /// such as MXF videos once a format extension is installed.
+    func retryUnreadMedia(fileExtensions: Set<String>) {
+        guard fileExtensions.isEmpty == false else { return }
+        guard isRestoringLibrary == false else {
+            pendingUnreadMediaRetryExtensions.formUnion(fileExtensions)
+            return
+        }
+        let database = self.database
+        Task { [weak self] in
+            do {
+                let videos = try await database.fetchVideosWithUnreadMedia(
+                    libraryID: LibraryRecord.primaryID,
+                    fileExtensions: fileExtensions
+                )
+                guard let self, videos.isEmpty == false else { return }
+                AppLogger.library.info("Retrying media that could not be read: \(videos.count, privacy: .public)")
+                mediaRetryVideoIDs.formUnion(videos.map(\.id))
+                startMediaProcessing(videos: videos)
+            } catch {
+                AppLogger.library.error(
+                    "Unread media retry failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+            }
+        }
+    }
+
     private func startMediaProcessing(videos: [VideoRecord], explicitIntent: Bool = false) {
         guard recoveryTask == nil else { return }
         guard let mediaService else { return }
@@ -3400,7 +3433,10 @@ final class LibraryAccessCoordinator {
                         holdProvisionalMedia(queued)
                         continue
                     }
-                    guard let snapshot = mediaSnapshot, await mediaService.needsProcessing(snapshot.video) else { continue }
+                    let isRetry = mediaRetryVideoIDs.remove(queued.id) != nil
+                    guard let snapshot = mediaSnapshot else { continue }
+                    let needsProcessing = await mediaService.needsProcessing(snapshot.video)
+                    guard isRetry || needsProcessing else { continue }
                     guard recoveredMediaExclusions.permitsAutomaticWork(queued.id) else {
                         holdProvisionalMedia(queued)
                         continue
