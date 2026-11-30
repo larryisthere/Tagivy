@@ -34,7 +34,7 @@ Tagivy is designed for people who keep videos locally and want a flexible way to
 - **Hierarchical video tags** — build multi-level tag trees, batch-edit assignments, merge tags, add colors, and organize tags with drag and drop.
 - **Smart filters and collections** — combine tags, filename, dates, media properties, and sorting, then save a reusable Smart Collection with live results.
 - **Files stay where they are** — Tagivy reads original videos without moving, renaming, modifying, or deleting them.
-- **Local-first and private** — the library index, tags, access permissions, and thumbnails stay on your Mac. Besides checking GitHub for Tagivy updates, which you can turn off in Settings, Tagivy connects only to Apple services, such as downloading Apple Pro Video Formats when you click Install.
+- **Local-first and private** — the library index, tags, access permissions, and thumbnails stay on your Mac. Besides checking GitHub for Tagivy updates, which you can turn off in Settings, Tagivy connects only to Apple services, such as downloading Apple Pro Video Formats when you click Install, or Apple Maps when Details shows where a video was shot.
 - **Native macOS workflow** — use Quick Look, open videos in your default player, reveal files in Finder, and protect the library with optional system authentication.
 
 If Tagivy fits your workflow, [star the repository](https://github.com/larryisthere/Tagivy) to support its development and find it again.
@@ -139,7 +139,7 @@ Media playback and preview availability can depend on the codecs supported by th
 
 ## Privacy and file safety
 
-- Sparkle checks GitHub Releases for Tagivy updates, which you can turn off in Settings > Updates. Otherwise Tagivy connects only to Apple services, such as downloading Apple Pro Video Formats from Apple when you click Install in Settings > Formats.
+- Sparkle checks GitHub Releases for Tagivy updates, which you can turn off in Settings > Updates. Otherwise Tagivy connects only to Apple services, such as downloading Apple Pro Video Formats from Apple when you click Install in Settings > Formats, or loading the Apple Maps map that Details shows for a video with a location.
 - Tags, the file index, access permissions, and thumbnails are stored locally.
 - Logs exclude full file paths, filenames, tag contents, and bookmark data.
 - Original videos are opened with read-only access.
@@ -163,7 +163,7 @@ Yes. Videos, folders, and mixed selections share one library, tag tree, search s
 
 ### Does Tagivy upload library data?
 
-No. Tagivy checks for its own updates and otherwise connects only to Apple services, such as downloading Apple Pro Video Formats when you ask it to. Library data stays on the Mac.
+No. Tagivy checks for its own updates and otherwise connects only to Apple services, such as downloading Apple Pro Video Formats when you ask it to, or Apple Maps for a video's location in Details. Library data stays on the Mac.
 
 ### What happens when a video moves?
 

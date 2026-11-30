@@ -1,4 +1,5 @@
 import AppKit
+import MapKit
 import XCTest
 @testable import Tagivy
 
@@ -127,7 +128,15 @@ final class InspectorTagListTests: XCTestCase {
         window.contentView?.layoutSubtreeIfNeeded()
         window.displayIfNeeded()
         XCTAssertTrue(loaded)
+        let views = window.contentView.map(Self.allSubviews) ?? []
+        XCTAssertTrue(views.contains { ($0 as? NSTextField)?.stringValue == "Apple iPhone 16 Pro" }, "Capture shows the camera")
+        XCTAssertTrue(views.contains { $0 is MKMapView }, "Location shows the map")
+        XCTAssertTrue(views.contains { ($0 as? NSTextField)?.stringValue == "25.9901° N, 119.3803° E" }, "Location shows the coordinates")
         window.close()
+    }
+
+    private static func allSubviews(of view: NSView) -> [NSView] {
+        view.subviews + view.subviews.flatMap(allSubviews)
     }
 
     private func makeVideo(id: String, availability: VideoRecord.Availability) -> VideoRecord {

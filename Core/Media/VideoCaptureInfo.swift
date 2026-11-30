@@ -16,7 +16,9 @@ struct VideoCaptureInfo: Equatable, Sendable {
         let make = cameraMake.map(Self.displayMake)
         switch (make, cameraModel) {
         case let (make?, model?):
-            if model.range(of: make, options: [.caseInsensitive, .anchored]) != nil { return model }
+            // Makers such as NIKON CORPORATION name themselves again in the model: NIKON Z 6.
+            let makerName = make.split(separator: " ").first.map(String.init) ?? make
+            if model.range(of: makerName, options: [.caseInsensitive, .anchored]) != nil { return model }
             return "\(make) \(model)"
         case let (make?, nil): return make
         case let (nil, model?): return model
@@ -40,7 +42,10 @@ struct CaptureCoordinate: Equatable, Sendable {
 
     /// Such as 35.6586° N, 139.7454° E.
     var displayString: String {
-        let format = FloatingPointFormatStyle<Double>.number.precision(.fractionLength(4))
+        // Always a decimal point: a decimal comma would read as the separator between the two numbers.
+        let format = FloatingPointFormatStyle<Double>.number
+            .precision(.fractionLength(4))
+            .locale(Locale(identifier: "en_US_POSIX"))
         let latitudeText = abs(latitude).formatted(format) + "° " + (latitude < 0 ? "S" : "N")
         let longitudeText = abs(longitude).formatted(format) + "° " + (longitude < 0 ? "W" : "E")
         return "\(latitudeText), \(longitudeText)"
@@ -106,10 +111,13 @@ extension VideoCaptureInfo {
             info.cameraModel = await firstString(in: items, for: [
                 .quickTimeMetadataModel, .quickTimeUserDataModel, .commonIdentifierModel,
             ])
-            if let location = await firstString(in: items, for: [
+            for location in await strings(in: items, for: [
                 .quickTimeMetadataLocationISO6709, .quickTimeUserDataLocationISO6709, .commonIdentifierLocation,
             ]) {
-                info.coordinate = CaptureCoordinate(iso6709: location)
+                if let coordinate = CaptureCoordinate(iso6709: location) {
+                    info.coordinate = coordinate
+                    break
+                }
             }
         }
         if info.camera == nil, let device = clipXMLDevice(besides: fileURL) {
@@ -120,15 +128,21 @@ extension VideoCaptureInfo {
     }
 
     private static func firstString(in items: [AVMetadataItem], for identifiers: [AVMetadataIdentifier]) async -> String? {
+        await strings(in: items, for: identifiers).first
+    }
+
+    /// The non-empty string values of the items, in the order of the identifiers.
+    private static func strings(in items: [AVMetadataItem], for identifiers: [AVMetadataIdentifier]) async -> [String] {
+        var values: [String] = []
         for identifier in identifiers {
             for item in AVMetadataItem.metadataItems(from: items, filteredByIdentifier: identifier) {
                 if let value = try? await item.load(.stringValue)?.trimmingCharacters(in: .whitespacesAndNewlines),
                    !value.isEmpty {
-                    return value
+                    values.append(value)
                 }
             }
         }
-        return nil
+        return values
     }
 
     /// Canon XF cameras keep the camera in a clip folder's XML: `AA0211/AA0211.XML` beside

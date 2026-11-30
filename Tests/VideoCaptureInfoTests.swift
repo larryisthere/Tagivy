@@ -34,6 +34,7 @@ final class VideoCaptureInfoTests: XCTestCase {
         XCTAssertEqual(VideoCaptureInfo(cameraMake: "Canon", cameraModel: "Canon EOS R5").camera, "Canon EOS R5")
         XCTAssertEqual(VideoCaptureInfo(cameraMake: "CANON", cameraModel: "XF200").camera, "Canon XF200")
         XCTAssertEqual(VideoCaptureInfo(cameraMake: "DJI", cameraModel: "Mini 4 Pro").camera, "DJI Mini 4 Pro")
+        XCTAssertEqual(VideoCaptureInfo(cameraMake: "NIKON CORPORATION", cameraModel: "NIKON Z 6").camera, "NIKON Z 6")
         XCTAssertNil(VideoCaptureInfo().camera)
         XCTAssertTrue(VideoCaptureInfo().isEmpty)
     }

@@ -1742,6 +1742,7 @@ final class LibraryAccessCoordinator {
     /// The camera and location the video was shot with, read from the file when Details shows it.
     func captureInfo(for video: VideoRecord) async -> VideoCaptureInfo? {
         guard video.availability == .available,
+              recoveredMediaExclusions.permitsAutomaticWork(video.id),
               let mediaService,
               let fileURL = resolvedVideoURLs[video.id],
               await mediaService.hasLocalMedia(at: fileURL) else { return nil }

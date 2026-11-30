@@ -137,8 +137,9 @@ final class InspectorViewController: NSViewController {
     private var captureInfoTask: Task<Void, Never>?
     private var mapCoordinate: CaptureCoordinate?
     /// One map, reused for each video, so Details doesn't load a new map on every redraw.
-    private lazy var locationMapView: MKMapView = {
-        let map = MKMapView()
+    private var copyFeedbackGeneration = 0
+    private lazy var locationMapView: LocationMapView = {
+        let map = LocationMapView()
         map.isZoomEnabled = false
         map.isScrollEnabled = false
         map.isRotateEnabled = false
@@ -894,10 +895,7 @@ final class InspectorViewController: NSViewController {
             let pin = MKPointAnnotation()
             pin.coordinate = CLLocationCoordinate2D(latitude: coordinate.latitude, longitude: coordinate.longitude)
             map.addAnnotation(pin)
-            map.setRegion(
-                MKCoordinateRegion(center: pin.coordinate, latitudinalMeters: 2000, longitudinalMeters: 2000),
-                animated: false
-            )
+            map.shownRegion = MKCoordinateRegion(center: pin.coordinate, latitudinalMeters: 2000, longitudinalMeters: 2000)
         }
         return map
     }
@@ -905,7 +903,8 @@ final class InspectorViewController: NSViewController {
     /// Clicking the map opens the point in the Maps app.
     @objc private func showLocationInMaps() {
         guard let mapCoordinate,
-              let url = URL(string: "maps://?ll=\(mapCoordinate.latitude),\(mapCoordinate.longitude)") else { return }
+              let url = URL(string: "maps://?q=\(mapCoordinate.latitude),\(mapCoordinate.longitude)&ll=\(mapCoordinate.latitude),\(mapCoordinate.longitude)")
+        else { return }
         NSWorkspace.shared.open(url)
     }
 
@@ -1412,8 +1411,9 @@ final class InspectorViewController: NSViewController {
     /// The copy button turns into a checkmark for a moment, so the copy is seen where it was clicked.
     private func showCopied(on button: NSButton) {
         let copied = String(localized: "detail.copied", defaultValue: "Copied")
-        let originalImage = button.image
-        let originalToolTip = button.toolTip
+        let copyTitle = String(localized: .accessibilityCopyFilename)
+        copyFeedbackGeneration += 1
+        let generation = copyFeedbackGeneration
         button.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: copied)
         button.toolTip = copied
         NSAccessibility.post(
@@ -1421,9 +1421,11 @@ final class InspectorViewController: NSViewController {
             notification: .announcementRequested,
             userInfo: [.announcement: copied, .priority: NSAccessibilityPriorityLevel.high.rawValue]
         )
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak button] in
-            button?.image = originalImage
-            button?.toolTip = originalToolTip
+        // A second click restarts the moment rather than restoring the checkmark later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak button] in
+            guard let self, let button, generation == copyFeedbackGeneration else { return }
+            button.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: copyTitle)
+            button.toolTip = copyTitle
         }
     }
 
@@ -1732,5 +1734,25 @@ enum InspectorTagList {
         case .mixed: .mixed
         case .on: .on
         }
+    }
+}
+
+/// The Location map. Its region is applied once the view has its size, since MapKit fits a region to
+/// the view's shape and a region set while it is still zero-sized can come out at the wrong zoom.
+private final class LocationMapView: MKMapView {
+    var shownRegion: MKCoordinateRegion? {
+        didSet { applyRegion() }
+    }
+    private var appliedSize: NSSize = .zero
+
+    override func layout() {
+        super.layout()
+        if bounds.size != appliedSize { applyRegion() }
+    }
+
+    private func applyRegion() {
+        guard let shownRegion, bounds.width > 0, bounds.height > 0 else { return }
+        appliedSize = bounds.size
+        setRegion(shownRegion, animated: false)
     }
 }
