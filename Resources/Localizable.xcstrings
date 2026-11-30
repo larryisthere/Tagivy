@@ -3142,104 +3142,87 @@
         }
       }
     },
-    "lock.action.reauthenticate" : {
+    "lock.action.usePassword" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Authenticate Again"
+            "value" : "Use Password…"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "重新验证"
+            "value" : "使用密码…"
           }
         }
       }
     },
-    "lock.action.unlock" : {
+    "lock.password.placeholder" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Unlock"
+            "value" : "Password"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "解锁"
+            "value" : "密码"
           }
         }
       }
     },
-    "lock.failed" : {
+    "lock.prompt.password" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Authentication was not completed. Try again."
+            "value" : "Enter the password for the user “%@” to unlock."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "验证未完成，请重试"
+            "value" : "输入用户“%@”的密码以解锁。"
           }
         }
       }
     },
-    "lock.prompt" : {
+    "lock.prompt.touchID" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Continue with Touch ID or your Mac login password"
+            "value" : "Touch ID or enter your password to continue."
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "通过 Touch ID 或 Mac 登录密码继续"
+            "value" : "使用 Touch ID 或输入密码以继续。"
           }
         }
       }
     },
-    "lock.unlocked" : {
+    "lock.title" : {
       "extractionState" : "manual",
       "localizations" : {
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Unlocked"
+            "value" : "%@ Is Locked"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "已解锁"
-          }
-        }
-      }
-    },
-    "lock.waiting" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Waiting for system authentication…"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "正在等待系统验证…"
+            "value" : "%@ 已锁定"
           }
         }
       }

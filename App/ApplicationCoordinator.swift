@@ -1,6 +1,7 @@
 import AppKit
 import Combine
 import CoreGraphics
+import LocalAuthentication
 import QuickLook
 import QuickLookUI
 import SwiftUI
@@ -27,6 +28,14 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     private let databaseStore: DatabaseStore?
     private let windowController = MainWindowController()
     private let quickLookCoordinator = QuickLookPreviewCoordinator()
+    private var lockHostingController: NSHostingController<LockView>?
+    /// The context the lock screen's Touch ID view shows; nil when Touch ID can't be used.
+    private var touchIDContext: LAContext?
+    /// The context Touch ID is waiting on right now, if any.
+    private var touchIDWaitContext: LAContext?
+    private var touchIDInterruptionsInFront = 0
+    private var lockScreenMode = LockScreenMode.touchID
+    private var passwordRejections = 0
     private var tagDeletionNotice: (undoID: TagMutationUndoID, notice: TransientNotice.ID)?
     private let folderImportMethodPresenter = FolderImportMethodPresenter()
     private let editorExportPresenter = EditorExportPresenter()
@@ -330,18 +339,133 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     private func render(lockState: LockState) {
         switch lockState {
         case .unlocked:
+            stopTouchID()
+            lockHostingController = nil
+            lockScreenMode = .touchID
+            passwordRejections = 0
             windowController.setRootViewController(libraryViewController)
         case .locked, .authenticating, .failed:
             settingsWasKeyBeforePrivacyHide = nil
             presentedSettingsWindow?.close()
             libraryViewController.setPresetShortcutHintsVisible(false)
             quickLookCoordinator.close()
-            let view = LockView(
-                state: lockState,
-                unlock: { [weak self] in self?.lockCoordinator.unlock() }
-            )
-            windowController.setRootViewController(NSHostingController(rootView: view))
+            if !lockCoordinator.canUseTouchID {
+                stopTouchID()
+                lockScreenMode = .password
+            } else if touchIDContext == nil, lockScreenMode == .touchID {
+                touchIDContext = LAContext()
+            }
+            showLockView()
+            // After this state change has finished rendering, and after a resign has settled.
+            waitForTouchIDAfterUpdate()
         }
+    }
+
+    private func showLockView() {
+        let view = LockView(
+            mode: lockScreenMode,
+            touchIDContext: touchIDContext,
+            isVerifying: lockCoordinator.state == .authenticating,
+            passwordRejections: passwordRejections,
+            usePassword: { [weak self] in self?.showPasswordField() },
+            submitPassword: { [weak self] password in self?.unlock(withPassword: password) },
+            cancelPassword: lockCoordinator.canUseTouchID
+                ? { [weak self] in self?.returnToTouchID() }
+                : nil
+        )
+        if let lockHostingController {
+            lockHostingController.rootView = view
+        } else {
+            let controller = NSHostingController(rootView: view)
+            lockHostingController = controller
+            windowController.setRootViewController(controller)
+        }
+    }
+
+    /// Like Passwords: while the lock screen is in front, Touch ID waits in the screen itself, so
+    /// people only touch the sensor. It stops when the app goes to the background and starts
+    /// again when the app is back in front.
+    private func waitForTouchIDIfLockScreenIsInFront() {
+        guard lockCoordinator.state == .locked || lockCoordinator.state == .failed,
+              lockScreenMode == .touchID,
+              NSApp.isActive,
+              let window = windowController.window,
+              window.isKeyWindow,
+              !window.isMiniaturized,
+              let context = touchIDContext,
+              touchIDWaitContext !== context else { return }
+        touchIDWaitContext = context
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await lockCoordinator.unlockWithTouchID(in: context)
+            if touchIDWaitContext === context { touchIDWaitContext = nil }
+            // Stopped or replaced while waiting: whoever did that decides what comes next.
+            guard touchIDContext === context else { return }
+            switch outcome {
+            case .succeeded:
+                touchIDInterruptionsInFront = 0
+            case .notRecognized:
+                touchIDInterruptionsInFront = 0
+                replaceTouchIDContext()
+                waitForTouchIDAfterUpdate()
+            case .interrupted:
+                // Usually the app went to the background; coming back starts a new wait. If it
+                // is still in front, try once more instead of leaving only the password.
+                replaceTouchIDContext()
+                touchIDInterruptionsInFront += 1
+                if touchIDInterruptionsInFront <= 1 { waitForTouchIDAfterUpdate() }
+            }
+        }
+    }
+
+    /// Use Password…: the screen turns into a password field, and Touch ID stops.
+    private func showPasswordField() {
+        stopTouchID()
+        lockScreenMode = .password
+        showLockView()
+    }
+
+    /// Escape in the password field goes back to Touch ID.
+    private func returnToTouchID() {
+        guard lockCoordinator.state != .authenticating, lockCoordinator.canUseTouchID else { return }
+        lockScreenMode = .touchID
+        replaceTouchIDContext()
+        waitForTouchIDAfterUpdate()
+    }
+
+    /// The Touch ID view for a new context exists only after the lock screen's next update, and
+    /// Touch ID must not be requested before it does, or macOS shows its dialog instead.
+    private func waitForTouchIDAfterUpdate() {
+        DispatchQueue.main.async { [weak self] in self?.waitForTouchIDIfLockScreenIsInFront() }
+    }
+
+    private func unlock(withPassword password: String) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let accepted = await lockCoordinator.unlock(withPassword: password)
+            guard !accepted, lockCoordinator.state == .failed else { return }
+            passwordRejections += 1
+            showLockView()
+        }
+    }
+
+    /// Ends the current Touch ID wait and shows a fresh one that hasn't started yet.
+    private func replaceTouchIDContext() {
+        guard lockCoordinator.state != .unlocked else { return }
+        stopTouchID()
+        if !lockCoordinator.canUseTouchID {
+            // Locked out after too many tries, for example: the password is what's left.
+            lockScreenMode = .password
+        } else if lockScreenMode == .touchID {
+            touchIDContext = LAContext()
+        }
+        showLockView()
+    }
+
+    private func stopTouchID() {
+        touchIDContext?.invalidate()
+        touchIDContext = nil
     }
 
     @objc private func enableNativeFieldUndo(_ notification: Notification) {
@@ -367,6 +491,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             self,
             selector: #selector(windowDidResignKey),
             name: NSWindow.didResignKeyNotification,
+            object: windowController.window
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidBecomeKey),
+            name: NSWindow.didBecomeKeyNotification,
             object: windowController.window
         )
         NotificationCenter.default.addObserver(
@@ -410,6 +540,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     @objc private func applicationWillResignActive() {
         libraryViewController.setPresetShortcutHintsVisible(false)
         guard lockCoordinator.isAuthenticationEnabled else { return }
+        touchIDInterruptionsInFront = 0
+        if lockHostingController != nil, touchIDWaitContext != nil { replaceTouchIDContext() }
         if let settings = presentedSettingsWindow, settings.isVisible, !settings.isMiniaturized {
             settingsWasKeyBeforePrivacyHide = settings.isKeyWindow
             settings.orderOut(nil)
@@ -449,6 +581,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
 
     @objc private func windowDidResignKey() {
         libraryViewController.setPresetShortcutHintsVisible(false)
+    }
+
+    @objc private func windowDidBecomeKey() {
+        waitForTouchIDIfLockScreenIsInFront()
     }
 
     private func installModifierFlagsMonitor() {
