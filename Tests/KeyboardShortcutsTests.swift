@@ -72,6 +72,7 @@ final class KeyboardShortcutsTests: XCTestCase {
             KeyShortcut(key: ",", modifiers: [.command]),
             KeyShortcut(key: "c", modifiers: [.command]),
             KeyShortcut(key: "m", modifiers: [.command]),
+            KeyShortcut(key: String(UnicodeScalar(NSDownArrowFunctionKey)!), modifiers: [.command]),
         ] {
             XCTAssertNotNil(catalog.reserved[reserved], reserved.displayString)
         }

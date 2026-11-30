@@ -41,8 +41,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         includesCheckForUpdates: AppUpdateController.isEnabledInThisBuild
     ))
     private var libraryTags: [TagRecord] = []
-    /// Tags whose shortcut toggle is still being saved; another press waits for it to finish.
-    private var pendingTagShortcutIDs: Set<String> = []
+    /// Tags whose shortcut toggle is still being saved, with the selection of a press made meanwhile,
+    /// which runs when the save finishes.
+    private var pendingTagShortcuts: [String: [String]?] = [:]
+    private var cachedShortcutBindings: ShortcutBindings?
     private weak var shortcutsSettingsController: ShortcutsSettingsViewController?
 
     private lazy var libraryViewController = LibrarySplitViewController(
@@ -299,14 +301,13 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             self?.libraryViewController.setScanState(state)
         }
         libraryAccessCoordinator?.onTagsChanged = { [weak self] tags in
-            self?.libraryViewController.setTags(tags)
-            self?.libraryTags = tags
-            self?.shortcutsSettingsController?.reload()
+            guard let self else { return }
+            libraryViewController.setTags(tags)
+            libraryTags = tags
+            shortcutsDidChange()
         }
         shortcutStore.onChange.append { [weak self] in
-            guard let self else { return }
-            if let mainMenu = NSApp.mainMenu { shortcutBindings().apply(to: mainMenu) }
-            shortcutsSettingsController?.reload()
+            self?.shortcutsDidChange()
         }
         libraryViewController.onGridShortcutKey = { [weak self] event, videoIDs in
             self?.performGridShortcut(event, videoIDs: videoIDs) ?? false
@@ -1001,8 +1002,20 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         NSApp.mainMenu = mainMenu
     }
 
+    /// Built once per change of shortcuts or tags, since the grid asks on every key press.
     private func shortcutBindings() -> ShortcutBindings {
-        ShortcutBindings(catalog: shortcutCatalog, tags: libraryTags, store: shortcutStore)
+        if let cachedShortcutBindings { return cachedShortcutBindings }
+        let bindings = ShortcutBindings(catalog: shortcutCatalog, tags: libraryTags, store: shortcutStore)
+        cachedShortcutBindings = bindings
+        return bindings
+    }
+
+    /// Tags and shortcuts both decide the menu's key equivalents: a tag can own a key the menu would
+    /// otherwise use, such as Zoom In's second key.
+    private func shortcutsDidChange() {
+        cachedShortcutBindings = nil
+        if let mainMenu = NSApp.mainMenu { shortcutBindings().apply(to: mainMenu) }
+        shortcutsSettingsController?.reload()
     }
 
     /// Runs the command whose shortcut works only in the video grid: a tag's, or a menu command set to a
@@ -1010,39 +1023,24 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     private func performGridShortcut(_ event: NSEvent, videoIDs: [String]) -> Bool {
         guard lockCoordinator.state == .unlocked else { return false }
         let bindings = shortcutBindings()
-        // The grid also answers Command-Delete itself; once Remove has another shortcut, that key does nothing.
-        if KeyShortcut(event: event) == KeyShortcut(key: "\u{8}", modifiers: [.command]),
-           !bindings.usesDefaultShortcut(action: #selector(MainMenuActions.removeSelectedVideos)) {
-            NSSound.beep()
-            return true
+        guard let command = bindings.gridCommand(for: event) else {
+            // The grid also answers Command-Delete itself; once Remove has another shortcut, that key does nothing.
+            if KeyShortcut(event: event) == KeyShortcut(key: "\u{8}", modifiers: [.command]),
+               !bindings.usesDefaultShortcut(action: #selector(MainMenuActions.removeSelectedVideos)) {
+                NSSound.beep()
+                return true
+            }
+            return false
         }
-        guard let command = bindings.gridCommand(for: event) else { return false }
         switch command.kind {
         case let .tag(tagID):
             // Holding the key down toggles once, not on every repeat.
             guard !event.isARepeat else { return true }
-            guard !videoIDs.isEmpty, !pendingTagShortcutIDs.contains(tagID),
-                  let coordinator = libraryAccessCoordinator else {
+            guard !videoIDs.isEmpty else {
                 NSSound.beep()
                 return true
             }
-            pendingTagShortcutIDs.insert(tagID)
-            coordinator.tagAssignmentStates(videoIDs: videoIDs) { [weak self] states in
-                guard let self else { return }
-                guard let tag = libraryTags.first(where: { $0.id == tagID }), let coordinator = libraryAccessCoordinator else {
-                    pendingTagShortcutIDs.remove(tagID)
-                    return
-                }
-                let adds = states[tagID] != .on
-                coordinator.setTagAssignment(tag, videoIDs: videoIDs, enabled: adds) { [weak self] succeeded in
-                    guard let self else { return }
-                    pendingTagShortcutIDs.remove(tagID)
-                    guard succeeded, let window = windowController.window else { return }
-                    _ = TransientNotice.show(in: window, title: adds
-                        ? String(localized: "shortcuts.tagAdded", defaultValue: "Added “\(tag.name)”")
-                        : String(localized: "shortcuts.tagRemoved", defaultValue: "Removed “\(tag.name)”"))
-                }
-            }
+            toggleTagFromShortcut(tagID, videoIDs: videoIDs)
             return true
         case let .menu(action, exportFormat):
             guard let item = Self.menuItem(in: NSApp.mainMenu, action: action, exportFormat: exportFormat),
@@ -1054,6 +1052,28 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             }
             menu.performActionForItem(at: menu.index(of: item))
             return true
+        }
+    }
+
+    /// Toggles the tag on the videos. A press while the previous one for the tag is still saving runs
+    /// after it, with the selection it was pressed on, so quick presses on different videos all count.
+    private func toggleTagFromShortcut(_ tagID: String, videoIDs: [String]) {
+        if pendingTagShortcuts.keys.contains(tagID) {
+            pendingTagShortcuts[tagID] = .some(videoIDs)
+            return
+        }
+        guard let tag = libraryTags.first(where: { $0.id == tagID }),
+              let coordinator = libraryAccessCoordinator else { return }
+        pendingTagShortcuts[tagID] = .some(nil)
+        coordinator.toggleTagAssignment(tag, videoIDs: videoIDs) { [weak self] added in
+            guard let self else { return }
+            let queued = pendingTagShortcuts.removeValue(forKey: tagID) ?? nil
+            if let added, let window = windowController.window {
+                _ = TransientNotice.show(in: window, title: added
+                    ? String(localized: "shortcuts.tagAdded", defaultValue: "Added “\(tag.name)”")
+                    : String(localized: "shortcuts.tagRemoved", defaultValue: "Removed “\(tag.name)”"))
+            }
+            if let queued { toggleTagFromShortcut(tagID, videoIDs: queued) }
         }
     }
 

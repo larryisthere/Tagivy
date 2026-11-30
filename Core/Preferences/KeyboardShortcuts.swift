@@ -233,6 +233,9 @@ struct ShortcutCatalog {
         var reserved: [KeyShortcut: String] = [
             KeyShortcut(key: "`", modifiers: [.command]):
                 String(localized: "shortcuts.reserved.cycleWindows", defaultValue: "Cycle Through Windows"),
+            // The grid opens the selected videos with Command-Down Arrow, as Finder does.
+            KeyShortcut(key: String(UnicodeScalar(NSDownArrowFunctionKey)!), modifiers: [.command]):
+                String(localized: .videoActionOpen),
         ]
         for (index, topItem) in defaultMenu.items.enumerated() {
             guard let submenu = topItem.submenu else { continue }

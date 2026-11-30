@@ -508,7 +508,11 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
             if needsReloadAfterRecording {
                 needsReloadAfterRecording = false
                 // After the recorder has finished handling its key press.
-                DispatchQueue.main.async { [weak self] in self?.reloadRows() }
+                DispatchQueue.main.async { [weak self] in
+                    guard let self else { return }
+                    // Another recorder may have started in the meantime; it reloads when it ends.
+                    if recordingCommandID == nil { reloadRows() } else { needsReloadAfterRecording = true }
+                }
             }
         }
         return recorder
