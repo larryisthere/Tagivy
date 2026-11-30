@@ -150,6 +150,10 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)?
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
+    /// A key press in the grid and the selected videos' ids; returns whether a shortcut used it.
+    var onShortcutKey: ((NSEvent, () -> [String]) -> Bool)?
+    /// Remove's current shortcut, shown on the Remove items of the grid's shortcut menus.
+    var removeShortcut: () -> KeyShortcut? = { KeyShortcut(key: "\u{8}", modifiers: [.command]) }
 
     private let emptyState = NSStackView()
     private let emptyTitleLabel = NSTextField(labelWithString: String(localized: .importEmptyTitle))
@@ -250,6 +254,10 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         collectionView.onSelectAll = { [weak self] in
             self?.selectAllVisibleVideos()
+        }
+        collectionView.onShortcutKey = { [weak self] event in
+            guard let self, let onShortcutKey else { return false }
+            return onShortcutKey(event) { [weak self] in self?.selectedVideos().map(\.id) ?? [] }
         }
 
         scrollViewport.translatesAutoresizingMaskIntoConstraints = false
@@ -1498,9 +1506,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let removeItem = NSMenuItem(
             title: Self.removeTitle(count: selectedCount, unavailable: false),
             action: #selector(removeVideosFromContextMenu(_:)),
-            keyEquivalent: "\u{8}"
+            keyEquivalent: removeShortcut()?.key ?? ""
         )
-        removeItem.keyEquivalentModifierMask = [.command]
+        removeItem.keyEquivalentModifierMask = removeShortcut()?.modifierFlags ?? []
         removeItem.target = self
         removeItem.isEnabled = selectedCount > 0
         menu.addItem(removeItem)
@@ -1537,9 +1545,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let removeItem = NSMenuItem(
             title: Self.removeTitle(count: selected.count, unavailable: true),
             action: #selector(removeVideosFromContextMenu(_:)),
-            keyEquivalent: "\u{8}"
+            keyEquivalent: removeShortcut()?.key ?? ""
         )
-        removeItem.keyEquivalentModifierMask = [.command]
+        removeItem.keyEquivalentModifierMask = removeShortcut()?.modifierFlags ?? []
         removeItem.target = self
         removeItem.isEnabled = true
         menu.addItem(removeItem)
@@ -2393,6 +2401,7 @@ private final class VideoCollectionView: NSCollectionView {
     var onRemoveSelection: (() -> Void)?
     var onOpenSelection: (() -> Void)?
     var onSelectAll: (() -> Void)?
+    var onShortcutKey: ((NSEvent) -> Bool)?
 
     override func selectAll(_ sender: Any?) {
         guard let onSelectAll else { return super.selectAll(sender) }
@@ -2419,6 +2428,7 @@ private final class VideoCollectionView: NSCollectionView {
     }
 
     override func keyDown(with event: NSEvent) {
+        if onShortcutKey?(event) == true { return }
         let relevantModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
         let modifiers = event.modifierFlags.intersection(relevantModifiers)
         if event.keyCode == 51, modifiers == [.command] {

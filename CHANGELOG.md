@@ -6,7 +6,8 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ### Added
 
-- View > Focus Sidebar (Option-Command-1) and Focus Video Grid (Option-Command-2) move the keyboard focus to that part of the window, bringing the window forward if needed. Focus Sidebar shows a hidden sidebar, and Focus Video Grid selects the first video when none is selected. Like every Tagivy command, you can give them other shortcuts in System Settings > Keyboard > Keyboard Shortcuts > App Shortcuts.
+- View > Focus Sidebar (Option-Command-1) and Focus Video Grid (Option-Command-2) move the keyboard focus to that part of the window, bringing the window forward if needed. Focus Sidebar shows a hidden sidebar, and Focus Video Grid selects the first video when none is selected. Like every Tagivy command, you can give them other shortcuts in Settings > Shortcuts.
+- Settings has a Shortcuts pane that lists every menu command with its default and current shortcut. Click a shortcut and press a new one; Escape cancels and Delete removes it. A shortcut that another command already uses asks whether to move it, and the standard shortcuts such as Command-Q, Command-W, and Command-C stay as they are. Each changed shortcut can be restored on its own, or all at once with Restore Defaults. The icon in the search field switches between searching by command name and searching by a shortcut you press. Tags can have shortcuts too: in the video grid, a tag's shortcut adds the tag to the selected videos, or removes it if they all have it. A shortcut without Command, Control, or Option, such as a single letter, works only while the video grid is focused.
 - Window > Float on Top keeps the Tagivy window in front of other apps' windows. Tagivy remembers the choice the next time it opens.
 - Settings has a General pane with an Appearance option: Automatic follows the system, or choose Light or Dark for Tagivy only. The change applies right away.
 - The Color menu for tags shows each color next to its name.
@@ -18,6 +19,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 - Thumbnail zoom changes the grid one column at a time, as in Photos: the − and + buttons, the slider between them, and View > Zoom In (Command-+) and Zoom Out (Command-−) each add or remove a column, and the thumbnails always fill the row. Resizing the window keeps the number of columns and resizes the thumbnails, using fewer columns only when thumbnails would get too small. With few columns, large thumbnails are redrawn sharper from the video while they are shown; Tagivy keeps these in memory only, so the thumbnail cache on disk doesn't grow. Actual Size (Command-0) returns to as many columns as fit at the default size. The zoom you chose earlier becomes the matching number of columns.
 - The ⌘1–⌘4 hints in the sidebar appear only while you hold Command by itself.
+- When app lock is on, the lock screen works like the Passwords app: while Tagivy is in front, touch the sensor to unlock, with no dialog to click through first. Use Password… turns the screen into a field for your Mac login password, and Escape goes back to Touch ID. When Touch ID can't be used, such as with the lid closed, the password field appears right away.
 
 ## [1.0.18] - 2026-11-28
 

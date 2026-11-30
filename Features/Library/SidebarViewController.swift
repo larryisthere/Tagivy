@@ -46,6 +46,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private var isResolvingInlineRename = false
     private var tagSortMode: TagSortMode
     private var showsPresetShortcutHints = false
+
+    /// The preset rows' accessibility help names their shortcut; the hints shown while Command is held
+    /// are read when they appear.
+    func refreshShortcutHints() {
+        guard isViewLoaded else { return }
+        let presets = (0..<outlineView.numberOfRows).compactMap { outlineView.item(atRow: $0) as? SidebarFilterNode }
+        presets.forEach { outlineView.reloadItem($0) }
+    }
     var resolveVideosInScopes: @MainActor ([VideoScope]) async -> ResolvedVideos = { _ in .empty }
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
     /// Select All while the sidebar has focus selects the videos in the grid, as in Finder and Photos.

@@ -16,6 +16,11 @@ final class MainMenuTests: XCTestCase {
         var description: String { "\(NSEvent.ModifierFlags(rawValue: modifiers)) \(key.debugDescription)" }
     }
 
+    // An Objective-C exception crashes the app where it is raised instead of being swallowed by AppKit.
+    func testAppCrashesOnExceptionsInsteadOfContinuing() {
+        XCTAssertTrue(UserDefaults.standard.bool(forKey: "NSApplicationCrashOnExceptions"))
+    }
+
     func testEveryCommandHasItsShortcut() throws {
         let expected: [(Selector, Shortcut)] = [
             (#selector(MainMenuActions.showSettings), Shortcut(",", [.command])),

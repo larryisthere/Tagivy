@@ -2374,6 +2374,25 @@ final class LibraryAccessCoordinator {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
+    /// Adds the tag to the videos, or removes it when every one already has it. The choice is made when
+    /// the change runs, after the tag changes queued before it, so it sees their result. The completion
+    /// gets whether the tag was added, or nil when the change failed.
+    func toggleTagAssignment(_ tag: TagRecord, videoIDs: [String], completion: @escaping (Bool?) -> Void) {
+        final class Decision: @unchecked Sendable { var adds = true }
+        let decision = Decision()
+        let tags = self.tags
+        mutateTags(
+            actionName: String(localized: .tagActionAdd),
+            resolvedActionName: { decision.adds ? String(localized: .tagActionAdd) : String(localized: .tagActionRemove) }
+        ) { database in
+            let states = try await database.tagAssignmentStates(videoIDs: videoIDs, tags: tags)
+            decision.adds = states[tag.id] != .on
+            try await database.setTagAssignment(tagID: tag.id, videoIDs: videoIDs, enabled: decision.adds)
+        } completion: { succeeded in
+            completion(succeeded ? decision.adds : nil)
+        }
+    }
+
     func tagAssignmentStates(videoIDs: [String], completion: @escaping ([String: TagAssignmentState]) -> Void) {
         let tags = self.tags
         Task {
@@ -3553,6 +3572,7 @@ final class LibraryAccessCoordinator {
 
     private func mutateTags(
         actionName: String,
+        resolvedActionName: (() -> String)? = nil,
         operation: @escaping @Sendable (DatabaseStore) async throws -> Void,
         completion: ((Bool) -> Void)? = nil,
         onUndoable: ((TagMutationUndoID) -> Void)? = nil
@@ -3579,7 +3599,7 @@ final class LibraryAccessCoordinator {
                     undoManager.registerUndo(withTarget: self) { target in
                         target.restoreTagState(snapshot)
                     }
-                    undoManager.setActionName(actionName)
+                    undoManager.setActionName(resolvedActionName?() ?? actionName)
                     let undoID = TagMutationUndoID()
                     lastUndoMutation = .tag(undoID)
                     onUndoable?(undoID)

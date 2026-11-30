@@ -81,6 +81,9 @@
 		FF593B1591B6EA0348CA8F92 /* AppUpdateFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE454120272DA2EE5504ABDC /* AppUpdateFlow.swift */; };
 		89731432487469F5EA28A59E /* VideoCaptureInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = D79C7022EED71F177DCDA8B5 /* VideoCaptureInfo.swift */; };
 		006CB5F4C452350C3F8D8FC4 /* VideoCaptureInfoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F06E50C563F4F21BD1663A1 /* VideoCaptureInfoTests.swift */; };
+		E1047FADC3C5EDC206FAC32D /* KeyboardShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77E7FB9F5FA0AF249303F164 /* KeyboardShortcuts.swift */; };
+		AD136D5C1C90FB5715B04A12 /* ShortcutsSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BC9DBDA2A1A680580D578B9 /* ShortcutsSettingsViewController.swift */; };
+		3F831F3913870D2C0A76298E /* KeyboardShortcutsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9800958BE808AB321C67429B /* KeyboardShortcutsTests.swift */; };
 /* End PBXBuildFile section */
 
 /* Begin PBXContainerItemProxy section */
@@ -170,6 +173,9 @@
 		FEFBAF600C86686F674B5B51 /* DatabaseError.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DatabaseError.swift; path = Database/DatabaseError.swift; sourceTree = "<group>"; };
 		D79C7022EED71F177DCDA8B5 /* VideoCaptureInfo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VideoCaptureInfo.swift; path = Media/VideoCaptureInfo.swift; sourceTree = "<group>"; };
 		4F06E50C563F4F21BD1663A1 /* VideoCaptureInfoTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoCaptureInfoTests.swift; sourceTree = "<group>"; };
+		77E7FB9F5FA0AF249303F164 /* KeyboardShortcuts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KeyboardShortcuts.swift; path = Preferences/KeyboardShortcuts.swift; sourceTree = "<group>"; };
+		6BC9DBDA2A1A680580D578B9 /* ShortcutsSettingsViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShortcutsSettingsViewController.swift; path = Settings/ShortcutsSettingsViewController.swift; sourceTree = "<group>"; };
+		9800958BE808AB321C67429B /* KeyboardShortcutsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardShortcutsTests.swift; sourceTree = "<group>"; };
 /* End PBXFileReference section */
 
 /* Begin PBXFrameworksBuildPhase section */
@@ -249,6 +255,7 @@
 				4F06E50C563F4F21BD1663A1 /* VideoCaptureInfoTests.swift */,
 				F28A0932B7510114E8910212 /* SyntheticThumbnailFixture.m4v */,
 				97EB9F42F6AE50FE1F8671DE /* PreferencesStoreTests.swift */,
+				9800958BE808AB321C67429B /* KeyboardShortcutsTests.swift */,
 				A1C0E5F7B2D4436C9E81F002 /* SettingsTests.swift */,
 				AE9CC8AA63A88BF3576BA8A8 /* SidebarModelTests.swift */,
 				B7C4000000000000000000F2 /* MainMenuTests.swift */,
@@ -301,6 +308,7 @@
 				EC01ADC3215507585598FE5D /* MediaProcessingService.swift */,
 				D79C7022EED71F177DCDA8B5 /* VideoCaptureInfo.swift */,
 				11D83A96E7A2BC52803CC7D9 /* PreferencesStore.swift */,
+				77E7FB9F5FA0AF249303F164 /* KeyboardShortcuts.swift */,
 				9E2C6570CE48CDD9E241BA29 /* DiscoveredVideo.swift */,
 				480AAB545D565E60839B7D93 /* FSEventsWatcher.swift */,
 				5237BD0DF7ABF874685A3BB8 /* VideoFileDiscovery.swift */,
@@ -332,6 +340,7 @@
 				A1FF02AA6C391F4A09600494 /* VideoGridViewController.swift */,
 				C2129BA05EEE64F81130DCAB /* LockView.swift */,
 				1C41AD9187D543FB0D85B6AD /* SettingsView.swift */,
+				6BC9DBDA2A1A680580D578B9 /* ShortcutsSettingsViewController.swift */,
 				85E709C15BF45FC844524450 /* LibraryContentViewController.swift */,
 				267661C5A9D6E35F02D7041E /* LibraryRuleBarViewController.swift */,
 				B9B21B0AA7F652B9F8991EEB /* UpdateStatusView.swift */,
@@ -468,6 +477,7 @@
 				AC4206539E27EB777B8523C7 /* MediaProcessingService.swift in Sources */,
 				89731432487469F5EA28A59E /* VideoCaptureInfo.swift in Sources */,
 				E1832C337F43FF646B3C1252 /* PreferencesStore.swift in Sources */,
+				E1047FADC3C5EDC206FAC32D /* KeyboardShortcuts.swift in Sources */,
 				166E1B59532BD73E7703EEB5 /* DiscoveredVideo.swift in Sources */,
 				6F03F16230753D48AB463C19 /* FSEventsWatcher.swift in Sources */,
 				5DABD04A558E536DE42A1F37 /* VideoFileDiscovery.swift in Sources */,
@@ -488,6 +498,7 @@
 				9AF05198436650CF3898E5F0 /* VideoGridViewController.swift in Sources */,
 				0EA6CA27889C08E04FAC7081 /* LockView.swift in Sources */,
 				DE34B24788E52FD6CB87C1AA /* SettingsView.swift in Sources */,
+				AD136D5C1C90FB5715B04A12 /* ShortcutsSettingsViewController.swift in Sources */,
 				E4719172FCE5D080D5A751BA /* LibraryQuery.swift in Sources */,
 				737692E030B3191401142FC6 /* LibraryContentViewController.swift in Sources */,
 				08FDEA4743F6479E788D57E3 /* LibraryRuleBarViewController.swift in Sources */,
@@ -508,6 +519,7 @@
 				0FF78C6B4BF2B5E23A6B00C1 /* MediaProcessingServiceTests.swift in Sources */,
 				006CB5F4C452350C3F8D8FC4 /* VideoCaptureInfoTests.swift in Sources */,
 				DF49AD9A88819521E8985E78 /* PreferencesStoreTests.swift in Sources */,
+				3F831F3913870D2C0A76298E /* KeyboardShortcutsTests.swift in Sources */,
 				A1C0E5F7B2D4436C9E81F001 /* SettingsTests.swift in Sources */,
 				1E908D672F65231A67801238 /* SidebarModelTests.swift in Sources */,
 				B7C4000000000000000000B2 /* MainMenuTests.swift in Sources */,
