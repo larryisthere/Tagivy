@@ -190,6 +190,24 @@ final class MediaProcessingServiceTests: XCTestCase {
         XCTAssertTrue(FileManager.default.fileExists(atPath: newURL.path))
     }
 
+    func testClearingThumbnailCacheRemovesThumbnailsAndReportsZeroSize() async throws {
+        let fixture = try MediaFixture()
+        defer { fixture.remove() }
+        let service = try MediaProcessingService(cacheDirectory: fixture.rootURL)
+        try Data(repeating: 1, count: 6_000).write(to: service.thumbnailURL(for: "one"))
+        try Data(repeating: 2, count: 6_000).write(to: service.thumbnailURL(for: "two"))
+
+        let sizeBefore = try await service.cacheSize()
+        XCTAssertGreaterThanOrEqual(sizeBefore, 12_000)
+
+        try await service.removeAllThumbnails()
+
+        let sizeAfter = try await service.cacheSize()
+        XCTAssertEqual(sizeAfter, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: service.thumbnailURL(for: "one").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: service.thumbnailDirectory.path))
+    }
+
     func testThumbnailIdentifiersAlwaysResolveToDistinctStableFiles() throws {
         let fixture = try MediaFixture()
         defer { fixture.remove() }

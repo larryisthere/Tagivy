@@ -193,7 +193,14 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     private func settingsPaneController(_ pane: SettingsPane) -> NSViewController {
         switch pane {
         case .general:
-            settingsHostingController(GeneralSettingsView(preferences: preferencesStore))
+            settingsHostingController(GeneralSettingsView(
+                preferences: preferencesStore,
+                thumbnailCache: ThumbnailCacheModel(
+                    measure: { [weak self] in await self?.libraryAccessCoordinator?.thumbnailCacheSize() },
+                    clear: { [weak self] in await self?.libraryAccessCoordinator?.clearThumbnailCache() },
+                    directory: { [weak self] in self?.libraryAccessCoordinator?.thumbnailCacheDirectory }
+                )
+            ))
         case .shortcuts:
             makeShortcutsSettingsController()
         case .importOptions:

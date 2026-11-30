@@ -1809,6 +1809,28 @@ final class LibraryAccessCoordinator {
         offlineSourceNameByVideoID[video.id]
     }
 
+    /// The folder of cached thumbnails, shown in Settings.
+    var thumbnailCacheDirectory: URL? { mediaService?.thumbnailDirectory }
+
+    func thumbnailCacheSize() async -> Int64? {
+        try? await mediaService?.cacheSize()
+    }
+
+    /// Removes the cached thumbnails and creates them again for the videos that can be read now.
+    /// The rest get theirs back when they become available, as with any missing thumbnail.
+    func clearThumbnailCache() async {
+        guard let mediaService else { return }
+        do {
+            try await mediaService.removeAllThumbnails()
+        } catch {
+            AppLogger.library.error(
+                "Clearing the thumbnail cache failed with category: \(String(describing: type(of: error)), privacy: .public)"
+            )
+        }
+        guard let videos = try? await database.fetchVideos(libraryID: LibraryRecord.primaryID) else { return }
+        startMediaProcessing(videos: videos)
+    }
+
     func thumbnailURL(for video: VideoRecord) -> URL? {
         guard let thumbnailID = video.thumbnailID else { return nil }
         return mediaService?.thumbnailURL(for: thumbnailID)
