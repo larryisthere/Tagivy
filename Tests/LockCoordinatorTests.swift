@@ -125,8 +125,8 @@ private struct StubAuthenticator: Authenticating {
         result ? .succeeded : .notRecognized
     }
 
-    func verifyLoginPassword(_ password: String) async -> Bool {
-        result
+    func verifyLoginPassword(_ password: String) async -> PasswordCheck {
+        result ? .accepted : .rejected
     }
 
     func canUseTouchID() -> Bool { true }

@@ -357,7 +357,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             }
             showLockView()
             // After this state change has finished rendering, and after a resign has settled.
-            DispatchQueue.main.async { [weak self] in self?.waitForTouchIDIfLockScreenIsInFront() }
+            waitForTouchIDAfterUpdate()
         }
     }
 
@@ -408,13 +408,13 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             case .notRecognized:
                 touchIDInterruptionsInFront = 0
                 replaceTouchIDContext()
-                waitForTouchIDIfLockScreenIsInFront()
+                waitForTouchIDAfterUpdate()
             case .interrupted:
                 // Usually the app went to the background; coming back starts a new wait. If it
                 // is still in front, try once more instead of leaving only the password.
                 replaceTouchIDContext()
                 touchIDInterruptionsInFront += 1
-                if touchIDInterruptionsInFront <= 1 { waitForTouchIDIfLockScreenIsInFront() }
+                if touchIDInterruptionsInFront <= 1 { waitForTouchIDAfterUpdate() }
             }
         }
     }
@@ -431,7 +431,13 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         guard lockCoordinator.state != .authenticating, lockCoordinator.canUseTouchID else { return }
         lockScreenMode = .touchID
         replaceTouchIDContext()
-        waitForTouchIDIfLockScreenIsInFront()
+        waitForTouchIDAfterUpdate()
+    }
+
+    /// The Touch ID view for a new context exists only after the lock screen's next update, and
+    /// Touch ID must not be requested before it does, or macOS shows its dialog instead.
+    private func waitForTouchIDAfterUpdate() {
+        DispatchQueue.main.async { [weak self] in self?.waitForTouchIDIfLockScreenIsInFront() }
     }
 
     private func unlock(withPassword password: String) {
@@ -448,7 +454,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     private func replaceTouchIDContext() {
         guard lockCoordinator.state != .unlocked else { return }
         stopTouchID()
-        if lockCoordinator.canUseTouchID, lockScreenMode == .touchID { touchIDContext = LAContext() }
+        if !lockCoordinator.canUseTouchID {
+            // Locked out after too many tries, for example: the password is what's left.
+            lockScreenMode = .password
+        } else if lockScreenMode == .touchID {
+            touchIDContext = LAContext()
+        }
         showLockView()
     }
 

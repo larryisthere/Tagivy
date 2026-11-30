@@ -45,7 +45,13 @@ final class LockCoordinator {
         let revision = authenticationRevision
         state = .authenticating
 
-        let accepted = await authenticationService.verifyLoginPassword(password)
+        let accepted: Bool
+        switch await authenticationService.verifyLoginPassword(password) {
+        case .accepted: accepted = true
+        case .rejected: accepted = false
+        // Never leave people without a way in: the system dialog can still check the password.
+        case .unavailable: accepted = await authenticationService.authenticate()
+        }
         guard authenticationRevision == revision, state == .authenticating else { return false }
         state = accepted ? .unlocked : .failed
         return accepted

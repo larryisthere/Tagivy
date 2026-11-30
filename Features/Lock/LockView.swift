@@ -24,7 +24,6 @@ struct LockView: View {
     let cancelPassword: (() -> Void)?
 
     @State private var password = ""
-    @FocusState private var passwordFieldIsFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -48,16 +47,17 @@ struct LockView: View {
                             .frame(width: 196)
                     }
                     .buttonBorderShape(.capsule)
+                    .disabled(isVerifying)
                 case .password:
-                    SecureField(String(localized: .lockPasswordPlaceholder), text: $password)
-                        .textFieldStyle(.roundedBorder)
-                        .frame(width: 224)
-                        .focused($passwordFieldIsFocused)
-                        .disabled(isVerifying)
-                        .onSubmit(submit)
-                        .modifier(Shake(animatableData: CGFloat(passwordRejections)))
-                        .animation(.linear(duration: 0.4), value: passwordRejections)
-                        .onAppear { passwordFieldIsFocused = true }
+                    PasswordField(
+                        text: $password,
+                        isEnabled: !isVerifying,
+                        focusRequest: passwordRejections,
+                        onSubmit: submit
+                    )
+                    .frame(width: 224)
+                    .modifier(Shake(animatableData: CGFloat(passwordRejections)))
+                    .animation(.linear(duration: 0.4), value: passwordRejections)
                 }
             }
             .controlSize(.large)
@@ -70,7 +70,6 @@ struct LockView: View {
         .onExitCommand(perform: mode == .password ? cancelPassword : nil)
         .onChange(of: passwordRejections) {
             password = ""
-            passwordFieldIsFocused = true
         }
         .onChange(of: mode) {
             password = ""
@@ -163,6 +162,67 @@ final class TouchIDBadgeView: NSView {
         transform = CATransform3DScale(transform, scale, scale, 1)
         transform = CATransform3DTranslate(transform, -bounds.midX, -bounds.midY, 0)
         layer?.sublayerTransform = transform
+    }
+}
+
+/// The system secure text field. Unlike SwiftUI's SecureField, it limits typing to Roman
+/// keyboards, so an input method such as Pinyin can't put full-width characters into the
+/// password, as in Passwords and the login window.
+private struct PasswordField: NSViewRepresentable {
+    @Binding var text: String
+    let isEnabled: Bool
+    /// The field takes keyboard focus when it appears and whenever this changes.
+    let focusRequest: Int
+    let onSubmit: () -> Void
+
+    func makeCoordinator() -> Coordinator { Coordinator(self) }
+
+    func makeNSView(context: Context) -> NSSecureTextField {
+        let field = NSSecureTextField()
+        field.placeholderString = String(localized: .lockPasswordPlaceholder)
+        field.bezelStyle = .roundedBezel
+        field.controlSize = .large
+        field.font = .systemFont(ofSize: NSFont.systemFontSize(for: .large))
+        field.delegate = context.coordinator
+        field.target = context.coordinator
+        field.action = #selector(Coordinator.submit)
+        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        return field
+    }
+
+    func updateNSView(_ field: NSSecureTextField, context: Context) {
+        context.coordinator.parent = self
+        if field.stringValue != text { field.stringValue = text }
+        field.isEnabled = isEnabled
+        if context.coordinator.focusRequest != focusRequest {
+            context.coordinator.focusRequest = focusRequest
+            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        }
+    }
+
+    @MainActor
+    final class Coordinator: NSObject, NSTextFieldDelegate {
+        var parent: PasswordField
+        var focusRequest: Int
+
+        init(_ parent: PasswordField) {
+            self.parent = parent
+            focusRequest = parent.focusRequest
+        }
+
+        func controlTextDidBeginEditing(_ notification: Notification) {
+            let editor = (notification.object as? NSTextField)?.currentEditor() as? NSTextView
+            editor?.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+        }
+
+        func controlTextDidChange(_ notification: Notification) {
+            guard let field = notification.object as? NSTextField else { return }
+            parent.text = field.stringValue
+        }
+
+        @objc func submit() {
+            parent.onSubmit()
+        }
     }
 }
 

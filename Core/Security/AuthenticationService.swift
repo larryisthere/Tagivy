@@ -12,6 +12,14 @@ enum TouchIDOutcome: Equatable, Sendable {
     case interrupted
 }
 
+/// The result of checking a password typed in the lock screen.
+enum PasswordCheck: Equatable, Sendable {
+    case accepted
+    case rejected
+    /// The password couldn't be checked here (not a wrong password); the system dialog can.
+    case unavailable
+}
+
 protocol Authenticating: Sendable {
     /// Asks with the system dialog: Touch ID, or the login password.
     func authenticate() async -> Bool
@@ -19,7 +27,7 @@ protocol Authenticating: Sendable {
     /// an LAAuthenticationView in the lock screen, which is where macOS then takes Touch ID.
     @MainActor func authenticateWithTouchID(in context: LAContext) async -> TouchIDOutcome
     /// Checks the password typed in the lock screen against the current user's login password.
-    func verifyLoginPassword(_ password: String) async -> Bool
+    func verifyLoginPassword(_ password: String) async -> PasswordCheck
     /// Whether Touch ID can be offered right now: enrolled, not locked out, and not closed away
     /// in clamshell mode.
     func canUseTouchID() -> Bool
@@ -55,17 +63,19 @@ struct AuthenticationService: Authenticating {
         }
     }
 
-    func verifyLoginPassword(_ password: String) async -> Bool {
+    func verifyLoginPassword(_ password: String) async -> PasswordCheck {
         await Task.detached(priority: .userInitiated) {
             do {
                 let node = try ODNode(session: ODSession.default(), type: ODNodeType(kODNodeTypeAuthentication))
                 let record = try node.record(withRecordType: kODRecordTypeUsers, name: NSUserName(), attributes: nil)
                 try record.verifyPassword(password)
-                return true
+                return .accepted
             } catch {
                 let code = (error as NSError).code
                 AppLogger.security.notice("Lock screen password not accepted, code \(code, privacy: .public)")
-                return false
+                // Open Directory reports credential problems (wrong password, locked account) in
+                // the 5000s; anything else means it couldn't check the password at all.
+                return (5000..<6000).contains(code) ? .rejected : .unavailable
             }
         }.value
     }
