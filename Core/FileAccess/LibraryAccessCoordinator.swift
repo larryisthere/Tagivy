@@ -3379,6 +3379,8 @@ final class LibraryAccessCoordinator {
                 )
                 guard let self, videos.isEmpty == false else { return }
                 AppLogger.library.info("Retrying media that could not be read: \(videos.count, privacy: .public)")
+                // Recovery holds media work and drops this request; forget the retry with it.
+                guard recoveryTask == nil else { return }
                 mediaRetryVideoIDs.formUnion(videos.map(\.id))
                 startMediaProcessing(videos: videos)
             } catch {

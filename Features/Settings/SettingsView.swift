@@ -184,7 +184,10 @@ struct FormatsSettingsView: View {
                 }
             }
         }
-        .onAppear { monitor.refresh() }
+        .onAppear {
+            monitor.refresh()
+            installer.checkDownloadStillExists()
+        }
     }
 
     @ViewBuilder
@@ -254,8 +257,10 @@ struct FormatsSettingsView: View {
                 }
             }
         case .openedInstaller:
-            Text(String(localized: "settings.formats.finishInInstaller", defaultValue: "Finish in the installer"))
-                .foregroundStyle(.secondary)
+            // Install it there; this reopens it if its window was closed or the disk image ejected.
+            Button(String(localized: "settings.formats.openInstaller", defaultValue: "Open Installer")) {
+                installer.openInstaller()
+            }
         case .failed:
             VStack(alignment: .trailing, spacing: 2) {
                 Button(String(localized: "settings.formats.tryAgain", defaultValue: "Try Again")) {

@@ -38,7 +38,8 @@ final class InspectorViewController: NSViewController {
     private let scrollDocument = InspectorScrollDocumentView()
     private let contentStack = NSStackView()
     private lazy var contentWidth = contentStack.widthAnchor.constraint(equalToConstant: 1)
-    private lazy var sectionControl: NSSegmentedControl = {
+    /// Tags, Details and, for Unavailable Videos, Resolve.
+    private(set) lazy var sectionControl: NSSegmentedControl = {
         let control = NSSegmentedControl(
             labels: [
                 String(localized: .inspectorTags),
@@ -1092,11 +1093,6 @@ final class InspectorViewController: NSViewController {
         button.setAccessibilityLabel(String(localized: .accessibilityNewTagNamed(title)))
         contentStack.addArrangedSubview(button)
         button.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
-    }
-
-    func showDetailsForTesting() {
-        sectionControl.selectedSegment = 1
-        renderSelection()
     }
 
     @objc private func changeSection(_ sender: NSSegmentedControl) {

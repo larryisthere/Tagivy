@@ -48,14 +48,38 @@ final class ProVideoFormatsInstaller: ObservableObject {
 
     @Published private(set) var phase = Phase.idle
     private var task: Task<Void, Never>?
+    private var diskImage: URL?
+    private let defaults: UserDefaults
+    static let downloadedDiskImageDefaultsKey = "ProVideoFormatsDownloadedDiskImage"
+
+    /// A download from an earlier run that wasn't installed yet is offered again with Open Installer.
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        if let path = defaults.string(forKey: Self.downloadedDiskImageDefaultsKey) {
+            if FileManager.default.fileExists(atPath: path) {
+                diskImage = URL(fileURLWithPath: path)
+                phase = .openedInstaller
+            } else {
+                defaults.removeObject(forKey: Self.downloadedDiskImageDefaultsKey)
+            }
+        }
+    }
+    private var generation = 0
 
     func install() {
         guard task == nil else { return }
+        generation += 1
+        let current = generation
+        forgetDownload()
         phase = .downloading(fraction: nil)
         task = Task { [weak self] in
+            let report: @MainActor @Sendable (Double?) -> Void = { fraction in
+                guard let self, self.generation == current else { return }
+                self.phase = .downloading(fraction: fraction)
+            }
+            let outcome: Phase
             do {
                 let installerURL = await Self.resolveInstallerURL()
-                let report: @MainActor (Double?) -> Void = { fraction in self?.phase = .downloading(fraction: fraction) }
                 let diskImage: URL
                 do {
                     diskImage = try await Self.download(installerURL, progress: report)
@@ -64,29 +88,64 @@ final class ProVideoFormatsInstaller: ObservableObject {
                     // The page may link to something that isn't the installer; try the known one.
                     diskImage = try await Self.download(ProVideoFormatsDownload.knownInstallerURL, progress: report)
                 }
-                guard let self, Task.isCancelled == false else { return }
+                try Task.checkCancellation()
+                self?.noteDownloaded(diskImage)
                 NSWorkspace.shared.open(diskImage)
-                phase = .openedInstaller
-            } catch is CancellationError {
-                self?.phase = .idle
+                outcome = .openedInstaller
             } catch {
-                AppLogger.library.error(
-                    "Pro Video Formats download failed with category: \(String(describing: type(of: error)), privacy: .public)"
-                )
-                self?.phase = Task.isCancelled ? .idle : .failed
+                if error is CancellationError == false, (error as? URLError)?.code != .cancelled {
+                    AppLogger.library.error(
+                        "Pro Video Formats download failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                    )
+                }
+                outcome = Task.isCancelled ? .idle : .failed
             }
-            self?.task = nil
+            // A cancelled download that finishes unwinding after a new one started leaves it alone.
+            guard let self, self.generation == current else { return }
+            self.phase = outcome
+            self.task = nil
         }
     }
 
+    func noteDownloaded(_ diskImage: URL) {
+        self.diskImage = diskImage
+        defaults.set(diskImage.path, forKey: Self.downloadedDiskImageDefaultsKey)
+        phase = .openedInstaller
+    }
+
+    /// The system may clear the temporary folder; then Install is offered again.
+    func checkDownloadStillExists() {
+        guard phase == .openedInstaller else { return }
+        if let diskImage, FileManager.default.fileExists(atPath: diskImage.path) { return }
+        forgetDownload()
+        phase = .idle
+    }
+
+    private func forgetDownload() {
+        diskImage = nil
+        defaults.removeObject(forKey: Self.downloadedDiskImageDefaultsKey)
+    }
+
+    /// Opens the downloaded disk image again, for example after Installer was quit or the disk image
+    /// ejected. If the download is gone, Install is offered again.
+    func openInstaller(open: (URL) -> Void = { NSWorkspace.shared.open($0) }) {
+        guard let diskImage, FileManager.default.fileExists(atPath: diskImage.path) else {
+            forgetDownload()
+            phase = .idle
+            return
+        }
+        open(diskImage)
+    }
+
     func cancel() {
+        generation += 1
         task?.cancel()
         task = nil
         phase = .idle
     }
 
     /// The installer the support page links to now, or the one known when Tagivy was made.
-    private static func resolveInstallerURL() async -> URL {
+    private nonisolated static func resolveInstallerURL() async -> URL {
         guard let (data, response) = try? await URLSession.shared.data(from: ProVideoFormatsDownload.supportPageURL),
               let finalURL = response.url, ProVideoFormatsDownload.isAppleURL(finalURL),
               (response as? HTTPURLResponse)?.statusCode == 200,
@@ -97,39 +156,56 @@ final class ProVideoFormatsInstaller: ObservableObject {
         return url
     }
 
-    /// Downloads into a new temporary folder and returns the disk image.
-    private static func download(_ url: URL, progress: @escaping @MainActor (Double?) -> Void) async throws -> URL {
+    private nonisolated static let folderPrefix = "ProVideoFormats-"
+
+    /// Downloads into a new folder in Tagivy's temporary folder, replacing earlier downloads, and
+    /// returns the disk image. URLSession writes the file off the main thread.
+    private nonisolated static func download(
+        _ url: URL,
+        progress: @escaping @MainActor @Sendable (Double?) -> Void
+    ) async throws -> URL {
         guard ProVideoFormatsDownload.isAppleURL(url) else { throw URLError(.unsupportedURL) }
-        let (bytes, response) = try await URLSession.shared.bytes(from: url)
+        removeEarlierDownloads()
+        let delegate = DownloadProgressDelegate(report: progress)
+        let (location, response) = try await URLSession.shared.download(from: url, delegate: delegate)
+        defer { try? FileManager.default.removeItem(at: location) }
         guard (response as? HTTPURLResponse)?.statusCode == 200,
               let finalURL = response.url, ProVideoFormatsDownload.isAppleURL(finalURL) else {
             throw URLError(.badServerResponse)
         }
         let folder = FileManager.default.temporaryDirectory
-            .appendingPathComponent("ProVideoFormats-\(UUID().uuidString)", isDirectory: true)
+            .appendingPathComponent("\(folderPrefix)\(UUID().uuidString)", isDirectory: true)
         try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
         let destination = folder.appendingPathComponent("ProVideoFormats.dmg")
-        guard FileManager.default.createFile(atPath: destination.path, contents: nil) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        let handle = try FileHandle(forWritingTo: destination)
-        defer { try? handle.close() }
-
-        let expected = response.expectedContentLength
-        var received: Int64 = 0
-        var buffer = Data()
-        buffer.reserveCapacity(1 << 16)
-        for try await byte in bytes {
-            buffer.append(byte)
-            guard buffer.count >= 1 << 16 else { continue }
-            try Task.checkCancellation()
-            try handle.write(contentsOf: buffer)
-            received += Int64(buffer.count)
-            buffer.removeAll(keepingCapacity: true)
-            let fraction = expected > 0 ? min(Double(received) / Double(expected), 1) : nil
-            await progress(fraction)
-        }
-        try handle.write(contentsOf: buffer)
+        try FileManager.default.moveItem(at: location, to: destination)
         return destination
+    }
+
+    private nonisolated static func removeEarlierDownloads() {
+        let temporary = FileManager.default.temporaryDirectory
+        let items = (try? FileManager.default.contentsOfDirectory(at: temporary, includingPropertiesForKeys: nil)) ?? []
+        for item in items where item.lastPathComponent.hasPrefix(folderPrefix) {
+            try? FileManager.default.removeItem(at: item)
+        }
+    }
+}
+
+/// Reports a download's progress from its task, observed off the main thread.
+private final class DownloadProgressDelegate: NSObject, URLSessionTaskDelegate, @unchecked Sendable {
+    private let report: @MainActor @Sendable (Double?) -> Void
+    private let lock = NSLock()
+    private var observation: NSKeyValueObservation?
+
+    init(report: @escaping @MainActor @Sendable (Double?) -> Void) {
+        self.report = report
+    }
+
+    func urlSession(_ session: URLSession, didCreateTask task: URLSessionTask) {
+        let report = self.report
+        let observation = task.progress.observe(\.fractionCompleted) { progress, _ in
+            let fraction = progress.totalUnitCount > 0 ? progress.fractionCompleted : nil
+            Task { @MainActor in report(fraction) }
+        }
+        lock.withLock { self.observation = observation }
     }
 }

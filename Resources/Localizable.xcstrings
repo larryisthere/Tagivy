@@ -1,12 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "settings.formats.openInstaller" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Installer" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开安装器" } } } },
     "unavailable.inspector.relink" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Relink…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新链接…" } } } },
     "unavailable.inspector.remove" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "移除…" } } } },
     "settings.formats.install" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Install…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装…" } } } },
     "settings.formats.downloading" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Downloading" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在下载" } } } },
     "settings.formats.cancel" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Cancel" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "取消" } } } },
-    "settings.formats.finishInInstaller" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Finish in the installer" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "请在安装器中完成" } } } },
     "settings.formats.tryAgain" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Try Again" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重试" } } } },
     "settings.formats.downloadFailed" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn't download" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "下载失败" } } } },
     "settings.formats.quickLookVideo.github" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Free Version on GitHub" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "GitHub 免费版" } } } },

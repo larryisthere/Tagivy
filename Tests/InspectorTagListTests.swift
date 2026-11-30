@@ -79,7 +79,8 @@ final class InspectorTagListTests: XCTestCase {
         }
         // Details with a Last Known Location.
         inspector.setSelection([missing])
-        inspector.showDetailsForTesting()
+        inspector.sectionControl.selectedSegment = 1
+        _ = inspector.sectionControl.sendAction(inspector.sectionControl.action, to: inspector.sectionControl.target)
         window.contentView?.layoutSubtreeIfNeeded()
         _ = window.contentView?.hitTest(NSPoint(x: 140, y: 350))
         window.close()

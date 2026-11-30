@@ -174,7 +174,11 @@ final class FormatExtensionMonitor: ObservableObject {
     /// Called with the formats that became readable, including at launch, so videos in those formats
     /// that could not be read before get their thumbnails and media information.
     var onFormatsBecameReadable: ((Set<String>) -> Void)?
-    private var lastReadable: Set<String>?
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
 
     func refresh(fileManager: FileManager = .default, workspace: NSWorkspace = .shared) {
         let newState = FormatExtensionState(
@@ -183,16 +187,26 @@ final class FormatExtensionMonitor: ObservableObject {
                 $0.isInstalled(fileManager: fileManager, workspace: workspace)
             })
         )
-        let newlyReadable = Self.newlyReadable(previous: lastReadable, current: newState.readableFileExtensions)
-        lastReadable = newState.readableFileExtensions
+        let newlyReadable = Self.recordReadable(newState.readableFileExtensions, in: defaults)
         if newState != state { state = newState }
         if newlyReadable.isEmpty == false {
             onFormatsBecameReadable?(newlyReadable)
         }
     }
 
-    /// Retry a format once when it becomes readable: at the first check if it already is, or later
-    /// when an extension starts working. Videos that still fail are not retried on every activation.
+    nonisolated static let readableFormatsDefaultsKey = "ReadableMediaExtensionFormats"
+
+    /// Saves the formats readable now and returns those that weren't readable at the previous check,
+    /// in this run or an earlier one. A format is retried once when it becomes readable, so videos
+    /// that still fail aren't read again at every launch or activation.
+    nonisolated static func recordReadable(_ current: Set<String>, in defaults: UserDefaults) -> Set<String> {
+        let previous = defaults.stringArray(forKey: readableFormatsDefaultsKey).map(Set.init)
+        if previous != current {
+            defaults.set(current.sorted(), forKey: readableFormatsDefaultsKey)
+        }
+        return newlyReadable(previous: previous, current: current)
+    }
+
     nonisolated static func newlyReadable(previous: Set<String>?, current: Set<String>) -> Set<String> {
         current.subtracting(previous ?? [])
     }

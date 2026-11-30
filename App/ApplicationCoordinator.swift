@@ -383,6 +383,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         )
         NSWorkspace.shared.notificationCenter.addObserver(
             self,
+            selector: #selector(workspaceApplicationDidTerminate(_:)),
+            name: NSWorkspace.didTerminateApplicationNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
             selector: #selector(workspaceRequiresLock),
             name: NSWorkspace.screensDidSleepNotification,
             object: nil
@@ -413,6 +419,13 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
            lockCoordinator.state == .unlocked {
             lockCoordinator.lock()
         }
+    }
+
+    /// Installer quitting may have installed Pro Video Formats; the Formats pane shows it right away.
+    @objc private func workspaceApplicationDidTerminate(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        guard app?.bundleIdentifier == "com.apple.installer" else { return }
+        FormatExtensionMonitor.shared.refresh()
     }
 
     @objc private func applicationDidBecomeActive() {

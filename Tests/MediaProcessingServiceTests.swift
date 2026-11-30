@@ -48,6 +48,23 @@ final class MediaProcessingServiceTests: XCTestCase {
         XCTAssertEqual(FormatExtensionMonitor.newlyReadable(previous: ["mxf"], current: []), [])
     }
 
+    // Which formats were readable is kept across launches, so a launch retries only formats that
+    // became readable since the previous run.
+    func testReadableFormatsAreRememberedAcrossLaunches() throws {
+        let suite = "FormatExtensionMonitorTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf"], in: defaults), ["mxf"])
+        // Next launch, nothing changed: nothing to retry.
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf"], in: defaults), [])
+        // QuickLook Video turned on later: only MKV and WebM are new.
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf", "mkv", "webm"], in: defaults), ["mkv", "webm"])
+        // Turned off and on again: retried again.
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf"], in: defaults), [])
+        XCTAssertEqual(FormatExtensionMonitor.recordReadable(["mxf", "mkv"], in: defaults), ["mkv"])
+    }
+
     // Details names the extensions that add the video's format, while no installed one reads it.
     func testUnreadableFormatNamesTheExtensionsThatAddIt() {
         let none = FormatExtensionState(readableFileExtensions: [], installedExtensions: [])
@@ -100,6 +117,42 @@ final class MediaProcessingServiceTests: XCTestCase {
         ]
         for string in refused { XCTAssertFalse(ProVideoFormatsDownload.isAppleURL(URL(string: string)!), string) }
         XCTAssertTrue(ProVideoFormatsDownload.isAppleURL(ProVideoFormatsDownload.knownInstallerURL))
+    }
+
+    // After the download, Open Installer opens the same disk image again, for example after Installer
+    // was quit; when the file is gone, Install is offered again.
+    @MainActor
+    func testOpenInstallerReopensTheDownloadOrOffersInstallAgain() throws {
+        let fixture = try MediaFixture()
+        defer { fixture.remove() }
+        let diskImage = fixture.rootURL.appendingPathComponent("ProVideoFormats.dmg")
+        try Data([0]).write(to: diskImage)
+        let suite = "ProVideoFormatsInstallerTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suite))
+        defer { defaults.removePersistentDomain(forName: suite) }
+        let installer = ProVideoFormatsInstaller(defaults: defaults)
+        XCTAssertEqual(installer.phase, .idle)
+        installer.noteDownloaded(diskImage)
+        XCTAssertEqual(installer.phase, .openedInstaller)
+
+        var opened: [URL] = []
+        installer.openInstaller { opened.append($0) }
+        installer.openInstaller { opened.append($0) }
+        XCTAssertEqual(opened, [diskImage, diskImage])
+        XCTAssertEqual(installer.phase, .openedInstaller)
+
+        // Quitting Tagivy without installing: the next launch offers the same download.
+        let relaunched = ProVideoFormatsInstaller(defaults: defaults)
+        XCTAssertEqual(relaunched.phase, .openedInstaller)
+        relaunched.openInstaller { opened.append($0) }
+        XCTAssertEqual(opened.last, diskImage)
+
+        try FileManager.default.removeItem(at: diskImage)
+        installer.openInstaller { opened.append($0) }
+        XCTAssertEqual(opened.count, 3)
+        XCTAssertEqual(installer.phase, .idle)
+        // The download is gone, so the next launch offers Install again.
+        XCTAssertEqual(ProVideoFormatsInstaller(defaults: defaults).phase, .idle)
     }
 
     // The installer link comes from Apple's support page; links elsewhere are ignored, and a page
