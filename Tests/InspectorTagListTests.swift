@@ -115,8 +115,8 @@ final class InspectorTagListTests: XCTestCase {
             defer: false
         )
         window.isReleasedWhenClosed = false
+        // Not ordered front: closing the app's only visible window would quit the test host.
         window.contentViewController = inspector
-        window.orderFront(nil)
         inspector.setSelection([video])
         inspector.sectionControl.selectedSegment = 1
         _ = inspector.sectionControl.sendAction(inspector.sectionControl.action, to: inspector.sectionControl.target)
