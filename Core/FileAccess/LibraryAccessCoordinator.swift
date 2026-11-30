@@ -1834,7 +1834,11 @@ final class LibraryAccessCoordinator {
               let videos = try? await database.fetchVideos(libraryID: LibraryRecord.primaryID, includeMissing: true)
         else { return }
         let heldIDs = recoveredMediaExclusions.blockedIDs
-        let keptThumbnailIDs = Set(videos.filter { heldIDs.contains($0.id) }.compactMap(\.thumbnailID))
+        var keptThumbnailIDs = Set(videos.filter { heldIDs.contains($0.id) }.compactMap(\.thumbnailID))
+        // A held video removed with Undo still available comes back with the thumbnail it had.
+        if case let .videoRemoval(snapshot) = lastUndoMutation {
+            keptThumbnailIDs.formUnion(snapshot.videos.filter { heldIDs.contains($0.id) }.compactMap(\.thumbnailID))
+        }
         do {
             try await mediaService.removeUnreferencedThumbnails(retaining: keptThumbnailIDs)
         } catch {
