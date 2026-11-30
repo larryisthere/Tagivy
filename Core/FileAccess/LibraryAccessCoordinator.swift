@@ -2499,6 +2499,13 @@ final class LibraryAccessCoordinator {
                 undoManager.removeAllActions()
                 lastUndoMutation = nil
                 onVideoRemovalRestored?(restoredVideoIDs)
+                // A thumbnail may have been cleared or pruned while the videos were removed;
+                // processing recreates only the missing ones.
+                var restoredVideos: [VideoRecord] = []
+                for id in restoredVideoIDs {
+                    if let video = try? await database.fetchVideo(id: id) { restoredVideos.append(video) }
+                }
+                startMediaProcessing(videos: restoredVideos)
             } catch {
                 undoManager.removeAllActions()
                 installVideoRemovalUndo(snapshot)
