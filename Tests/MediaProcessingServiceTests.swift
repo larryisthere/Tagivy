@@ -199,6 +199,18 @@ final class MediaProcessingServiceTests: XCTestCase {
         XCTAssertNotEqual(service.thumbnailURL(for: "one"), service.thumbnailURL(for: "two"))
     }
 
+    // A format that became readable is retried even if the retry couldn't run then: while the
+    // library restored, during access recovery, or after a failed read of the library.
+    func testUnreadMediaRetryIsKeptUntilItCanRun() {
+        var queue = UnreadMediaRetryQueue()
+        XCTAssertNil(queue.request(["mxf"], canRunNow: false))
+        XCTAssertEqual(queue.request(["mkv"], canRunNow: true), ["mkv"])
+        queue.hold(["mkv"]) // the read failed
+        XCTAssertEqual(queue.takePending(), ["mxf", "mkv"])
+        XCTAssertEqual(queue.takePending(), [])
+        XCTAssertNil(queue.request([], canRunNow: true))
+    }
+
     func testDeferredMediaWaitsForMatchingResolvedURLAndRetriesOnlyOnce() {
         let video = makeVideo(id: "pending")
         let sourceURL = URL(fileURLWithPath: "/synthetic/fixture.mp4")
