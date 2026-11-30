@@ -44,6 +44,9 @@ import AppKit
 
 @MainActor
 enum MainMenu {
+    /// ⌘= for Zoom In, a hidden second key next to the ⌘+ the menu shows.
+    static let zoomInAlias = KeyShortcut(key: "=", modifiers: [.command])
+
     static func make(target: MainMenuActions?, includesCheckForUpdates: Bool) -> NSMenu {
         let mainMenu = NSMenu()
         for submenu in [

@@ -34,6 +34,14 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     private var idleTimer: Timer?
     private var modifierFlagsMonitor: Any?
     private var preferenceSubscriptions: Set<AnyCancellable> = []
+    private let shortcutStore = KeyboardShortcutStore()
+    /// The commands and default shortcuts, read from a main menu that has not been customized.
+    private lazy var shortcutCatalog = ShortcutCatalog(defaultMenu: MainMenu.make(
+        target: nil,
+        includesCheckForUpdates: AppUpdateController.isEnabledInThisBuild
+    ))
+    private var libraryTags: [TagRecord] = []
+    private weak var shortcutsSettingsController: ShortcutsSettingsViewController?
 
     private lazy var libraryViewController = LibrarySplitViewController(
         onCancelImport: { [weak self] in self?.libraryAccessCoordinator?.cancelImport() },
@@ -173,6 +181,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         switch pane {
         case .general:
             settingsHostingController(GeneralSettingsView(preferences: preferencesStore))
+        case .shortcuts:
+            makeShortcutsSettingsController()
         case .importOptions:
             settingsHostingController(ImportSettingsView(preferences: preferencesStore))
         case .privacy:
@@ -191,6 +201,14 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case .updates:
             settingsHostingController(UpdatesSettingsView(updates: updateController))
         }
+    }
+
+    private func makeShortcutsSettingsController() -> NSViewController {
+        let controller = ShortcutsSettingsViewController(store: shortcutStore) { [unowned self] in
+            shortcutBindings()
+        }
+        shortcutsSettingsController = controller
+        return controller
     }
 
     private func settingsHostingController<Content: View>(_ view: Content) -> NSViewController {
@@ -280,6 +298,16 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
         libraryAccessCoordinator?.onTagsChanged = { [weak self] tags in
             self?.libraryViewController.setTags(tags)
+            self?.libraryTags = tags
+            self?.shortcutsSettingsController?.reload()
+        }
+        shortcutStore.onChange.append { [weak self] in
+            guard let self else { return }
+            if let mainMenu = NSApp.mainMenu { shortcutBindings().apply(to: mainMenu) }
+            shortcutsSettingsController?.reload()
+        }
+        libraryViewController.onGridShortcutKey = { [weak self] event, videoIDs in
+            self?.performGridShortcut(event, videoIDs: videoIDs) ?? false
         }
         libraryAccessCoordinator?.onSmartCollectionsChanged = { [weak self] collections in
             self?.libraryViewController.setSmartCollections(collections)
@@ -967,7 +995,58 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         )
         NSApp.windowsMenu = MainMenu.windowMenu(in: mainMenu)
         NSApp.servicesMenu = MainMenu.servicesMenu(in: mainMenu)
+        shortcutBindings().apply(to: mainMenu)
         NSApp.mainMenu = mainMenu
+    }
+
+    private func shortcutBindings() -> ShortcutBindings {
+        ShortcutBindings(catalog: shortcutCatalog, tags: libraryTags, store: shortcutStore)
+    }
+
+    /// Runs the command whose shortcut works only in the video grid: a tag's, or a menu command set to a
+    /// key without Command, Control or Option.
+    private func performGridShortcut(_ event: NSEvent, videoIDs: [String]) -> Bool {
+        guard lockCoordinator.state == .unlocked,
+              let command = shortcutBindings().gridCommand(for: event) else { return false }
+        switch command.kind {
+        case let .tag(tagID):
+            guard !videoIDs.isEmpty, let coordinator = libraryAccessCoordinator else {
+                NSSound.beep()
+                return true
+            }
+            coordinator.tagAssignmentStates(videoIDs: videoIDs) { [weak self] states in
+                guard let self, let tag = libraryTags.first(where: { $0.id == tagID }) else { return }
+                let adds = states[tagID] != .on
+                libraryAccessCoordinator?.setTagAssignment(tag, videoIDs: videoIDs, enabled: adds)
+                if let window = windowController.window {
+                    _ = TransientNotice.show(in: window, title: adds
+                        ? String(localized: "shortcuts.tagAdded", defaultValue: "Added “\(tag.name)”")
+                        : String(localized: "shortcuts.tagRemoved", defaultValue: "Removed “\(tag.name)”"))
+                }
+            }
+            return true
+        case let .menu(action, exportFormat):
+            guard let item = Self.menuItem(in: NSApp.mainMenu, action: action, exportFormat: exportFormat),
+                  let menu = item.menu else { return false }
+            menu.update()
+            guard item.isEnabled else {
+                NSSound.beep()
+                return true
+            }
+            menu.performActionForItem(at: menu.index(of: item))
+            return true
+        }
+    }
+
+    private static func menuItem(in menu: NSMenu?, action: Selector, exportFormat: NLEExportFormat?) -> NSMenuItem? {
+        for item in menu?.items ?? [] {
+            if item.action == action, !item.isHidden,
+               (item.representedObject as? NLEExportMenuChoice)?.format == exportFormat {
+                return item
+            }
+            if let found = menuItem(in: item.submenu, action: action, exportFormat: exportFormat) { return found }
+        }
+        return nil
     }
 
     private func installPrivacyShield() {

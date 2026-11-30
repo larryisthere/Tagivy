@@ -1,0 +1,407 @@
+import AppKit
+
+/// A key combination as a menu item holds it: the key equivalent and its modifiers.
+///
+/// Letters are stored lowercase with Shift as a modifier. For other keys Shift is folded into the
+/// character it types, so Shift-Command-= is stored as Command-+, the way the View menu's Zoom In is.
+struct KeyShortcut: Hashable, Sendable {
+    static let relevantModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
+
+    let key: String
+    let modifierFlags: NSEvent.ModifierFlags
+
+    init(key: String, modifiers: NSEvent.ModifierFlags) {
+        self.key = key
+        modifierFlags = modifiers.intersection(Self.relevantModifiers)
+    }
+
+    static func == (lhs: KeyShortcut, rhs: KeyShortcut) -> Bool {
+        lhs.key == rhs.key && lhs.modifierFlags.rawValue == rhs.modifierFlags.rawValue
+    }
+
+    func hash(into hasher: inout Hasher) {
+        hasher.combine(key)
+        hasher.combine(modifierFlags.rawValue)
+    }
+
+    /// The shortcut a key press makes, or nil for a press of modifier keys alone.
+    init?(event: NSEvent) {
+        guard event.type == .keyDown else { return nil }
+        let modifiers = event.modifierFlags.intersection(Self.relevantModifiers)
+        if let special = Self.specialKeys[event.keyCode] {
+            self.init(key: special, modifiers: modifiers)
+            return
+        }
+        guard let unshifted = event.characters(byApplyingModifiers: [])?.lowercased(), !unshifted.isEmpty else {
+            return nil
+        }
+        if unshifted.rangeOfCharacter(from: .letters) != nil {
+            self.init(key: unshifted, modifiers: modifiers)
+        } else if modifiers.contains(.shift),
+                  let shifted = event.characters(byApplyingModifiers: [.shift]), !shifted.isEmpty {
+            self.init(key: shifted, modifiers: modifiers.subtracting(.shift))
+        } else {
+            self.init(key: unshifted, modifiers: modifiers)
+        }
+    }
+
+    /// Keys whose character differs by layout or is a control character, by virtual key code.
+    private static let specialKeys: [UInt16: String] = {
+        var keys: [UInt16: String] = [
+            36: "\r", 76: "\r", 48: "\t", 49: " ", 51: "\u{8}", 117: "\u{7f}", 53: "\u{1b}",
+            123: String(UnicodeScalar(NSLeftArrowFunctionKey)!),
+            124: String(UnicodeScalar(NSRightArrowFunctionKey)!),
+            125: String(UnicodeScalar(NSDownArrowFunctionKey)!),
+            126: String(UnicodeScalar(NSUpArrowFunctionKey)!),
+            115: String(UnicodeScalar(NSHomeFunctionKey)!),
+            119: String(UnicodeScalar(NSEndFunctionKey)!),
+            116: String(UnicodeScalar(NSPageUpFunctionKey)!),
+            121: String(UnicodeScalar(NSPageDownFunctionKey)!),
+        ]
+        let functionKeyCodes: [UInt16] = [122, 120, 99, 118, 96, 97, 98, 100, 101, 109, 103, 111, 105, 107, 113, 106, 64, 79, 80, 90]
+        for (index, code) in functionKeyCodes.enumerated() {
+            keys[code] = String(UnicodeScalar(NSF1FunctionKey + index)!)
+        }
+        return keys
+    }()
+
+    var isFunctionKey: Bool {
+        guard let scalar = key.unicodeScalars.first, key.unicodeScalars.count == 1 else { return false }
+        return (NSF1FunctionKey...NSF35FunctionKey).contains(Int(scalar.value))
+    }
+
+    /// Whether a menu item can hold the shortcut. A key without Command, Control or Option would take
+    /// typing away from text fields, so those shortcuts act only in the video grid.
+    var worksEverywhere: Bool {
+        !modifierFlags.intersection([.command, .control, .option]).isEmpty || isFunctionKey
+    }
+
+    /// Keys the video grid already uses on their own: moving the selection, Quick Look, opening, Tab
+    /// to the next pane, Escape, and Delete, which clears a shortcut while recording.
+    var isReservedSingleKey: Bool {
+        guard !worksEverywhere else { return false }
+        let gridKeys: Set<String> = [
+            "\r", "\t", " ", "\u{8}", "\u{7f}", "\u{1b}",
+            String(UnicodeScalar(NSLeftArrowFunctionKey)!), String(UnicodeScalar(NSRightArrowFunctionKey)!),
+            String(UnicodeScalar(NSDownArrowFunctionKey)!), String(UnicodeScalar(NSUpArrowFunctionKey)!),
+            String(UnicodeScalar(NSHomeFunctionKey)!), String(UnicodeScalar(NSEndFunctionKey)!),
+            String(UnicodeScalar(NSPageUpFunctionKey)!), String(UnicodeScalar(NSPageDownFunctionKey)!),
+        ]
+        return gridKeys.contains(key)
+    }
+
+    /// The shortcut as menus show it, such as ⇧⌘K.
+    var displayString: String {
+        var text = ""
+        if modifierFlags.contains(.control) { text += "⌃" }
+        if modifierFlags.contains(.option) { text += "⌥" }
+        if modifierFlags.contains(.shift) { text += "⇧" }
+        if modifierFlags.contains(.command) { text += "⌘" }
+        return text + keyDisplayName
+    }
+
+    private var keyDisplayName: String {
+        switch key {
+        case "\r": return "↩"
+        case "\t": return "⇥"
+        case " ": return String(localized: "shortcuts.key.space", defaultValue: "Space")
+        case "\u{8}": return "⌫"
+        case "\u{7f}": return "⌦"
+        case "\u{1b}": return "⎋"
+        default: break
+        }
+        if let scalar = key.unicodeScalars.first, key.unicodeScalars.count == 1 {
+            switch Int(scalar.value) {
+            case NSLeftArrowFunctionKey: return "←"
+            case NSRightArrowFunctionKey: return "→"
+            case NSUpArrowFunctionKey: return "↑"
+            case NSDownArrowFunctionKey: return "↓"
+            case NSHomeFunctionKey: return "↖"
+            case NSEndFunctionKey: return "↘"
+            case NSPageUpFunctionKey: return "⇞"
+            case NSPageDownFunctionKey: return "⇟"
+            case NSF1FunctionKey...NSF35FunctionKey: return "F\(Int(scalar.value) - NSF1FunctionKey + 1)"
+            default: break
+            }
+        }
+        return key.uppercased()
+    }
+
+    /// How the shortcut is saved in user defaults.
+    var storedValue: String { "\(modifierFlags.rawValue):\(key)" }
+
+    init?(storedValue: String) {
+        guard let separator = storedValue.firstIndex(of: ":"),
+              let raw = UInt(storedValue[..<separator]) else { return nil }
+        let key = String(storedValue[storedValue.index(after: separator)...])
+        guard !key.isEmpty else { return nil }
+        self.init(key: key, modifiers: NSEvent.ModifierFlags(rawValue: raw))
+    }
+
+    /// The shortcut a menu item has now, or nil when it has none.
+    init?(menuItem: NSMenuItem) {
+        guard !menuItem.keyEquivalent.isEmpty else { return nil }
+        let key = menuItem.keyEquivalent
+        var modifiers = menuItem.keyEquivalentModifierMask
+        // An uppercase letter as key equivalent implies Shift.
+        if key != key.lowercased() {
+            modifiers.insert(.shift)
+        }
+        self.init(key: key.lowercased(), modifiers: modifiers)
+    }
+}
+
+/// A command that can have a shortcut: a menu item of the main menu, or turning a tag on or off for the
+/// videos selected in the grid.
+struct ShortcutCommand: Equatable {
+    enum Kind: Equatable {
+        case menu(action: Selector, exportFormat: NLEExportFormat?)
+        case tag(id: String)
+    }
+
+    let id: String
+    let title: String
+    let group: String
+    let kind: Kind
+    let defaultShortcut: KeyShortcut?
+    let tagColor: TagColor?
+
+    static func menuID(action: Selector, exportFormat: NLEExportFormat?) -> String {
+        var id = "menu." + NSStringFromSelector(action)
+        if let exportFormat { id += "." + exportFormat.rawValue }
+        return id
+    }
+
+    static func tagID(_ tagID: String) -> String { "tag." + tagID }
+}
+
+/// The commands in the main menu, their default shortcuts, and the shortcuts no command can take.
+@MainActor
+struct ShortcutCatalog {
+    let menuCommands: [ShortcutCommand]
+    /// Shortcuts of the standard commands, which keep their keys: Settings, Hide, Quit, Close, Minimize,
+    /// Cut, Copy, Paste and Select All, and ⌘` for cycling windows. The value is the command's name.
+    let reserved: [KeyShortcut: String]
+
+    /// Commands every Mac app keeps on its standard keys.
+    private static let fixedActions: Set<Selector> = [
+        #selector(NSWindow.performClose(_:)),
+        #selector(NSWindow.performMiniaturize(_:)),
+        #selector(NSApplication.arrangeInFront(_:)),
+        #selector(NSText.cut(_:)),
+        #selector(NSText.copy(_:)),
+        #selector(NSText.paste(_:)),
+        #selector(NSText.selectAll(_:)),
+    ]
+
+    /// Reads the commands from a main menu built with the default shortcuts.
+    init(defaultMenu: NSMenu) {
+        var commands: [ShortcutCommand] = []
+        var reserved: [KeyShortcut: String] = [
+            KeyShortcut(key: "`", modifiers: [.command]):
+                String(localized: "shortcuts.reserved.cycleWindows", defaultValue: "Cycle Through Windows"),
+        ]
+        for (index, topItem) in defaultMenu.items.enumerated() {
+            guard let submenu = topItem.submenu else { continue }
+            let isAppMenu = index == 0
+            Self.collect(
+                submenu,
+                group: submenu.title,
+                titlePrefix: nil,
+                isFixed: isAppMenu,
+                commands: &commands,
+                reserved: &reserved
+            )
+        }
+        menuCommands = commands
+        self.reserved = reserved
+    }
+
+    private static func collect(
+        _ menu: NSMenu,
+        group: String,
+        titlePrefix: String?,
+        isFixed: Bool,
+        commands: inout [ShortcutCommand],
+        reserved: inout [KeyShortcut: String]
+    ) {
+        for item in menu.items where !item.isSeparatorItem && !item.isHidden {
+            if let submenu = item.submenu {
+                if submenu === NSApp?.servicesMenu || submenu.items.isEmpty { continue }
+                collect(submenu, group: group, titlePrefix: item.title, isFixed: isFixed, commands: &commands, reserved: &reserved)
+                continue
+            }
+            guard let action = item.action else { continue }
+            let title = titlePrefix.map { "\($0) › \(item.title)" } ?? item.title
+            if isFixed || fixedActions.contains(action) {
+                if let shortcut = KeyShortcut(menuItem: item) { reserved[shortcut] = item.title }
+                continue
+            }
+            let format = (item.representedObject as? NLEExportMenuChoice)?.format
+            commands.append(ShortcutCommand(
+                id: ShortcutCommand.menuID(action: action, exportFormat: format),
+                title: title,
+                group: group,
+                kind: .menu(action: action, exportFormat: format),
+                defaultShortcut: KeyShortcut(menuItem: item),
+                tagColor: nil
+            ))
+        }
+    }
+
+    /// One command per tag, in the order of the sidebar's tag tree, titled with the tag's path.
+    static func tagCommands(for tags: [TagRecord]) -> [ShortcutCommand] {
+        let group = String(localized: "shortcuts.group.tags", defaultValue: "Tags")
+        let children = Dictionary(grouping: tags, by: \.parentID)
+        var result: [ShortcutCommand] = []
+        func visit(parentID: String?, path: String?) {
+            let siblings = (children[parentID] ?? []).sorted {
+                $0.sortOrder != $1.sortOrder
+                    ? $0.sortOrder < $1.sortOrder
+                    : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+            }
+            for tag in siblings {
+                let title = path.map { "\($0) › \(tag.name)" } ?? tag.name
+                result.append(ShortcutCommand(
+                    id: ShortcutCommand.tagID(tag.id),
+                    title: title,
+                    group: group,
+                    kind: .tag(id: tag.id),
+                    defaultShortcut: nil,
+                    tagColor: TagColor(storedValue: tag.color)
+                ))
+                visit(parentID: tag.id, path: title)
+            }
+        }
+        visit(parentID: nil, path: nil)
+        return result
+    }
+}
+
+/// The shortcuts the person changed, saved in user defaults as the command's id and the new shortcut,
+/// or an empty string for a command whose shortcut they removed.
+@MainActor
+final class KeyboardShortcutStore {
+    static let defaultsKey = "KeyboardShortcuts"
+
+    private let defaults: UserDefaults
+    private var overrides: [String: String]
+    /// Called after every change, to update the menus and the Settings pane.
+    var onChange: [() -> Void] = []
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+        overrides = defaults.dictionary(forKey: Self.defaultsKey) as? [String: String] ?? [:]
+    }
+
+    func shortcut(for command: ShortcutCommand) -> KeyShortcut? {
+        guard let stored = overrides[command.id] else { return command.defaultShortcut }
+        return KeyShortcut(storedValue: stored)
+    }
+
+    func isModified(_ command: ShortcutCommand) -> Bool {
+        shortcut(for: command) != command.defaultShortcut
+    }
+
+    /// Sets the shortcuts of several commands at once, so a replacement is one change.
+    func set(_ shortcuts: [(ShortcutCommand, KeyShortcut?)]) {
+        for (command, shortcut) in shortcuts {
+            if shortcut == command.defaultShortcut {
+                overrides[command.id] = nil
+            } else {
+                overrides[command.id] = shortcut?.storedValue ?? ""
+            }
+        }
+        save()
+    }
+
+    func resetAll() {
+        overrides = [:]
+        save()
+    }
+
+    /// Whether any command still in the list has a changed shortcut.
+    func hasChanges(among commands: [ShortcutCommand]) -> Bool {
+        commands.contains(where: isModified)
+    }
+
+    private func save() {
+        if overrides.isEmpty {
+            defaults.removeObject(forKey: Self.defaultsKey)
+        } else {
+            defaults.set(overrides, forKey: Self.defaultsKey)
+        }
+        onChange.forEach { $0() }
+    }
+}
+
+/// The commands with their current shortcuts, for looking up who holds a key.
+@MainActor
+struct ShortcutBindings {
+    let commands: [ShortcutCommand]
+    let reserved: [KeyShortcut: String]
+    private let shortcuts: [String: KeyShortcut]
+
+    init(catalog: ShortcutCatalog, tags: [TagRecord], store: KeyboardShortcutStore) {
+        commands = catalog.menuCommands + ShortcutCatalog.tagCommands(for: tags)
+        reserved = catalog.reserved
+        var shortcuts: [String: KeyShortcut] = [:]
+        for command in commands {
+            if let shortcut = store.shortcut(for: command) { shortcuts[command.id] = shortcut }
+        }
+        self.shortcuts = shortcuts
+    }
+
+    func shortcut(for command: ShortcutCommand) -> KeyShortcut? { shortcuts[command.id] }
+
+    /// The command that has the shortcut, other than the one given.
+    func command(using shortcut: KeyShortcut, except id: String? = nil) -> ShortcutCommand? {
+        commands.first { $0.id != id && shortcuts[$0.id] == shortcut }
+    }
+
+    /// Sets each main-menu item's key equivalent to its command's shortcut. A shortcut without Command,
+    /// Control or Option is left off the menu and handled by the video grid.
+    func apply(to mainMenu: NSMenu) {
+        let menuCommands = Dictionary(uniqueKeysWithValues: commands.compactMap { command -> (String, ShortcutCommand)? in
+            guard case .menu = command.kind else { return nil }
+            return (command.id, command)
+        })
+        apply(to: mainMenu, menuCommands: menuCommands)
+    }
+
+    private func apply(to menu: NSMenu, menuCommands: [String: ShortcutCommand]) {
+        for item in menu.items {
+            if let submenu = item.submenu, submenu !== NSApp?.servicesMenu {
+                apply(to: submenu, menuCommands: menuCommands)
+            }
+            guard let action = item.action else { continue }
+            let format = (item.representedObject as? NLEExportMenuChoice)?.format
+            let id = ShortcutCommand.menuID(action: action, exportFormat: format)
+            guard let command = menuCommands[id] else { continue }
+            if item.isHidden {
+                // ⌘= is a second key for Zoom In while Zoom In keeps its default and no other command uses ⌘=.
+                let alias = MainMenu.zoomInAlias
+                let keepsAlias = shortcut(for: command) == command.defaultShortcut
+                    && self.command(using: alias) == nil
+                set(keepsAlias ? alias : nil, on: item)
+                continue
+            }
+            let shortcut = shortcut(for: command)
+            set(shortcut?.worksEverywhere == true ? shortcut : nil, on: item)
+        }
+    }
+
+    private func set(_ shortcut: KeyShortcut?, on item: NSMenuItem) {
+        item.keyEquivalent = shortcut?.key ?? ""
+        item.keyEquivalentModifierMask = shortcut?.modifierFlags ?? []
+    }
+
+    /// The command a key press in the video grid runs: a tag's, or a menu command's without Command,
+    /// Control or Option.
+    func gridCommand(for event: NSEvent) -> ShortcutCommand? {
+        guard let shortcut = KeyShortcut(event: event),
+              let command = command(using: shortcut) else { return nil }
+        if case .menu = command.kind, shortcut.worksEverywhere { return nil }
+        return command
+    }
+}
