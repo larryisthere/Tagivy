@@ -349,7 +349,7 @@ final class InspectorViewController: NSViewController {
             updateTagSearchFieldVisibility()
         }
         clearContent()
-        contentStack.spacing = mode == .resolve ? 16 : 9
+        contentStack.spacing = 9
         if browsingContext == .scanResults {
             addScanCandidateDetails(scannedCandidates)
             updateScrollDocumentSize()
@@ -400,14 +400,11 @@ final class InspectorViewController: NSViewController {
                 (String(localized: .detailDuration), formattedDuration(video.duration)),
                 (String(localized: .detailCreated), formattedDate(video.creationDate)),
                 (String(localized: .detailModified), formattedDate(video.modificationDate)),
-                (video.availability == .unavailable
-                    ? lastKnownLocation.title
-                    : String(localized: .detailPath),
-                 video.availability == .unavailable
-                    ? lastKnownLocation.value
-                    : filePath(video) ?? String(localized: .detailPathUnavailable)),
         ]
-        addDetailSection(.file, fields: fileFields)
+        let pathField = video.availability == .unavailable
+            ? (lastKnownLocation.title, lastKnownLocation.value)
+            : (String(localized: .detailPath), filePath(video) ?? String(localized: .detailPathUnavailable))
+        addDetailSection(.file, fields: fileFields, stackedField: pathField)
         let providers = missingFormatProviders(video)
         if providers.isEmpty == false {
             addFormatExtensionHint(fileExtension: video.fileExtension, providers: providers)
@@ -524,7 +521,7 @@ final class InspectorViewController: NSViewController {
 
     private func addResolveControls(for videos: [VideoRecord]) {
         guard videos.isEmpty == false else {
-            addResolveTitle(String(
+            addPrimaryText(String(
                 localized: "unavailable.resolve.empty.title",
                 defaultValue: "Select a video to resolve"
             ))
@@ -536,7 +533,7 @@ final class InspectorViewController: NSViewController {
         }
 
         guard let video = selectedVideo else {
-            addResolveTitle(String(
+            addPrimaryText(String(
                 format: String(
                     localized: "unavailable.resolve.selection.title",
                     defaultValue: "%lld Unavailable Videos Selected"
@@ -547,36 +544,26 @@ final class InspectorViewController: NSViewController {
                 localized: "unavailable.resolve.selection.detail",
                 defaultValue: "Relinking requires confirming each original file individually. The current selection can only be removed in a batch."
             ))
-            addUnavailableSelectionSummaryCard(videos)
-            addResolveActions(showsRelink: false, selectedCount: videos.count)
+            addUnavailableSelectionCounts(videos)
+            addResolveActions(showsRelink: false)
             return
         }
 
+        // Everything here is unavailable or offline, so no status line: the filename, where the
+        // original was, and the actions.
+        addFilename(video.filename)
         switch video.availability {
         case .unavailable:
             let lastKnownLocation = lastKnownLocationDisplay(for: video)
-            addResolveTitle(String(
-                localized: "detail.accessUnavailable",
-                defaultValue: "Unavailable"
-            ))
-            addResolveFactCard(
-                title: lastKnownLocation.title,
-                value: lastKnownLocation.value,
-                promise: String(
-                    localized: "unavailable.retainedDetail",
-                    defaultValue: "Original tags and media information will be preserved."
-                )
-            )
-            addResolveActions(showsRelink: true, selectedCount: 1)
+            let field = makeStackedField(title: lastKnownLocation.title, value: lastKnownLocation.value)
+            contentStack.addArrangedSubview(field)
+            field.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+            addResolveActions(showsRelink: true)
         case .offline:
-            addResolveTitle(String(
-                localized: "unavailable.resolve.offline.title",
-                defaultValue: "Currently Offline"
-            ))
             let source = offlineSourceName(video).flatMap { $0.isEmpty ? nil : $0 }
-            addResolveFactCard(
-                title: String(localized: "unavailable.resolve.source", defaultValue: "Source"),
-                value: source.map {
+            addFieldRows([(
+                String(localized: "unavailable.resolve.source", defaultValue: "Source"),
+                source.map {
                     String(
                         format: String(
                             localized: "unavailable.resolve.source.offline.named",
@@ -587,13 +574,9 @@ final class InspectorViewController: NSViewController {
                 } ?? String(
                     localized: "unavailable.resolve.source.offline",
                     defaultValue: "The source is not connected"
-                ),
-                promise: String(
-                    localized: "unavailable.resolve.offline.detail",
-                    defaultValue: "It will restore automatically after the device is connected. Original tags and media information will be preserved."
                 )
-            )
-            addResolveActions(showsRelink: false, selectedCount: 1)
+            )])
+            addResolveActions(showsRelink: false)
         case .available:
             addSecondaryText(String(localized: .inspectorEmpty))
         }
@@ -612,131 +595,68 @@ final class InspectorViewController: NSViewController {
         )
     }
 
-    private func addResolveTitle(_ value: String) {
-        let label = NSTextField(wrappingLabelWithString: value)
-        label.font = .systemFont(ofSize: 16, weight: .semibold)
-        contentStack.addArrangedSubview(label)
-        label.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
-    }
-
-    private func addResolveFactCard(title: String, value: String, promise: String) {
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        titleLabel.textColor = .secondaryLabelColor
-
-        let valueLabel = NSTextField(wrappingLabelWithString: value)
-        valueLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        valueLabel.isSelectable = true
-
-        let fact = NSStackView(views: [titleLabel, valueLabel])
-        fact.orientation = .vertical
-        fact.alignment = .leading
-        fact.spacing = 3
-
-        let promiseLabel = NSTextField(wrappingLabelWithString: promise)
-        promiseLabel.font = .systemFont(ofSize: 11)
-        promiseLabel.textColor = .secondaryLabelColor
-
-        addResolveCard(views: [fact, promiseLabel])
-    }
-
-    private func addUnavailableSelectionSummaryCard(_ videos: [VideoRecord]) {
+    private func addUnavailableSelectionCounts(_ videos: [VideoRecord]) {
         let counts: [(String, Int)] = [
             (String(localized: "detail.accessUnavailable", defaultValue: "Unavailable"),
              videos.filter { $0.availability == .unavailable }.count),
             (String(localized: .videoOfflineBadge),
              videos.filter { $0.availability == .offline }.count),
         ].filter { $0.1 > 0 }
-        let rows = counts.map { title, count -> [NSView] in
-            let titleLabel = NSTextField(labelWithString: title)
-            titleLabel.textColor = .secondaryLabelColor
-            let countLabel = NSTextField(labelWithString: count.formatted())
-            countLabel.alignment = .right
-            return [titleLabel, countLabel]
-        }
-        let grid = NSGridView(views: rows)
-        grid.rowSpacing = 7
-        grid.columnSpacing = 12
-        grid.column(at: 0).xPlacement = .leading
-        grid.column(at: 1).xPlacement = .trailing
-        addResolveCard(views: [grid])
+        addFieldRows(counts.map { ($0.0, $0.1.formatted()) })
     }
 
-    private func addResolveCard(views: [NSView]) {
-        let card = InspectorResolveCardView()
-        let cardStack = NSStackView(views: views)
-        cardStack.translatesAutoresizingMaskIntoConstraints = false
-        cardStack.orientation = .vertical
-        cardStack.alignment = .leading
-        cardStack.spacing = 10
-        card.addSubview(cardStack)
-        NSLayoutConstraint.activate([
-            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-        ])
-        views.forEach {
-            $0.widthAnchor.constraint(equalTo: cardStack.widthAnchor).isActive = true
-        }
-        contentStack.addArrangedSubview(card)
-        card.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    /// A path on its own line under its label, so a long path wraps across the full width.
+    private func makeStackedField(title: String, value: String) -> NSStackView {
+        let titleLabel = NSTextField(labelWithString: title)
+        titleLabel.font = .systemFont(ofSize: 11)
+        titleLabel.textColor = .secondaryLabelColor
+        let valueLabel = NSTextField(wrappingLabelWithString: value)
+        valueLabel.font = .systemFont(ofSize: 11)
+        valueLabel.isSelectable = true
+        let field = NSStackView(views: [titleLabel, valueLabel])
+        field.orientation = .vertical
+        field.alignment = .leading
+        field.spacing = 3
+        valueLabel.widthAnchor.constraint(equalTo: field.widthAnchor).isActive = true
+        return field
     }
 
-    private func addResolveActions(showsRelink: Bool, selectedCount: Int) {
-        let group = NSStackView()
-        group.orientation = .vertical
-        group.alignment = .leading
-        group.spacing = 8
-
+    /// Relink (in the accent color) and Remove side by side, as standard push buttons of one width.
+    /// Remove's confirmation says what it deletes.
+    private func addResolveActions(showsRelink: Bool) {
+        var buttons: [NSButton] = []
         if showsRelink {
             let isRelinking = selectedVideo.map { $0.id == relinkingVideoID } ?? false
-            let relinkButton = InspectorResolvePrimaryButton(
+            let relinkButton = NSButton(
                 title: isRelinking
                     ? String(
                         localized: "unavailable.relink.checking",
                         defaultValue: "Checking the selected file…"
                     )
-                    : String(
-                        localized: "unavailable.relink.action",
-                        defaultValue: "Relink Original…"
-                    ),
+                    : String(localized: "unavailable.inspector.relink", defaultValue: "Relink…"),
                 target: self,
                 action: #selector(relinkSelectedVideo)
             )
+            relinkButton.bezelColor = .controlAccentColor
             relinkButton.isEnabled = isRelinking == false
-            group.addArrangedSubview(relinkButton)
-            relinkButton.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+            buttons.append(relinkButton)
         }
-
-        let removeTitle = selectedCount > 1
-            ? String(
-                format: String(
-                    localized: "unavailable.remove.action.multiple",
-                    defaultValue: "Remove %lld Videos from Tagivy…"
-                ),
-                selectedCount
-            )
-            : String(
-                localized: "unavailable.remove.action",
-                defaultValue: "Remove from Tagivy…"
-            )
         let removeButton = NSButton(
-            title: removeTitle,
+            title: String(localized: "unavailable.inspector.remove", defaultValue: "Remove…"),
             target: self,
             action: #selector(removeSelectedUnavailableVideos)
         )
-        removeButton.isBordered = false
-        removeButton.alignment = .center
-        removeButton.font = .systemFont(ofSize: 12, weight: .medium)
-        removeButton.contentTintColor = .systemOrange
         removeButton.isEnabled = selectedVideos.contains { $0.id == relinkingVideoID } == false
-        group.addArrangedSubview(removeButton)
-        removeButton.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-        removeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
-
-        contentStack.addArrangedSubview(group)
-        group.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+        buttons.append(removeButton)
+        let row = NSStackView(views: buttons)
+        row.orientation = .horizontal
+        row.spacing = 8
+        // Only once the buttons share the row can their widths be tied.
+        for button in buttons.dropFirst() {
+            button.widthAnchor.constraint(equalTo: buttons[0].widthAnchor).isActive = true
+        }
+        contentStack.addArrangedSubview(row)
+        contentStack.setCustomSpacing(16, after: contentStack.arrangedSubviews[contentStack.arrangedSubviews.count - 2])
     }
 
     @objc private func relinkSelectedVideo() {
@@ -870,7 +790,7 @@ final class InspectorViewController: NSViewController {
         contentStack.addArrangedSubview(fieldStack)
     }
 
-    private func addDetailSection(_ section: DetailSection, fields: [(String, String)]) {
+    private func addDetailSection(_ section: DetailSection, fields: [(String, String)], stackedField: (String, String)? = nil) {
         let header = NSButton(
             title: section.title,
             target: self,
@@ -889,6 +809,32 @@ final class InspectorViewController: NSViewController {
         header.contentTintColor = .secondaryLabelColor
         header.setAccessibilityLabel(section.title)
 
+        let grid = makeFieldGrid(fields)
+        grid.isHidden = collapsedDetailSections.contains(section)
+
+        let group = NSStackView(views: [header, grid])
+        group.orientation = .vertical
+        group.alignment = .leading
+        group.spacing = 7
+        contentStack.addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+        header.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        grid.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        if let (title, value) = stackedField {
+            let field = makeStackedField(title: title, value: value)
+            field.isHidden = grid.isHidden
+            group.addArrangedSubview(field)
+            field.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        }
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        contentStack.addArrangedSubview(separator)
+        separator.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    }
+
+    /// Label on the left, value on the right, as in the Details sections.
+    private func makeFieldGrid(_ fields: [(String, String)]) -> NSGridView {
         let rows = fields.map { title, value -> [NSView] in
             let titleLabel = NSTextField(labelWithString: title)
             titleLabel.font = .systemFont(ofSize: 11)
@@ -907,21 +853,13 @@ final class InspectorViewController: NSViewController {
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .leading
         grid.column(at: 1).xPlacement = .trailing
-        grid.isHidden = collapsedDetailSections.contains(section)
+        return grid
+    }
 
-        let group = NSStackView(views: [header, grid])
-        group.orientation = .vertical
-        group.alignment = .leading
-        group.spacing = 7
-        contentStack.addArrangedSubview(group)
-        group.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
-        header.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-        grid.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-
-        let separator = NSBox()
-        separator.boxType = .separator
-        contentStack.addArrangedSubview(separator)
-        separator.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    private func addFieldRows(_ fields: [(String, String)]) {
+        let grid = makeFieldGrid(fields)
+        contentStack.addArrangedSubview(grid)
+        grid.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
     }
 
     @objc private func toggleDetailSection(_ sender: NSButton) {
@@ -1154,6 +1092,11 @@ final class InspectorViewController: NSViewController {
         button.setAccessibilityLabel(String(localized: .accessibilityNewTagNamed(title)))
         contentStack.addArrangedSubview(button)
         button.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    }
+
+    func showDetailsForTesting() {
+        sectionControl.selectedSegment = 1
+        renderSelection()
     }
 
     @objc private func changeSection(_ sender: NSSegmentedControl) {
@@ -1395,111 +1338,6 @@ final class InspectorWrappingHelpLabel: NSTextField {
 
 private final class InspectorScrollDocumentView: NSView {
     override var isFlipped: Bool { true }
-}
-
-private final class InspectorResolveCardView: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        updateAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
-    }
-
-    private func updateAppearance() {
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        layer?.cornerRadius = 7
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-        layer?.borderWidth = 1
-        layer?.borderColor = (isDark
-            ? NSColor.white.withAlphaComponent(0.13)
-            : NSColor.black.withAlphaComponent(0.18)).cgColor
-        layer?.backgroundColor = NSColor.secondaryLabelColor
-            .withAlphaComponent(isDark ? 0.11 : 0.09).cgColor
-    }
-}
-
-private final class InspectorResolvePrimaryButton: NSButton {
-    private var trackingArea: NSTrackingArea?
-    private var isHovered = false
-    private var isPressed = false
-
-    init(title: String, target: AnyObject?, action: Selector?) {
-        super.init(frame: .zero)
-        self.title = title
-        self.target = target
-        self.action = action
-        isBordered = false
-        bezelStyle = .regularSquare
-        controlSize = .large
-        font = .systemFont(ofSize: 13, weight: .semibold)
-        alignment = .center
-        contentTintColor = .white
-        focusRingType = .default
-        wantsLayer = true
-        layer?.cornerRadius = 7
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 34)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
-        }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isPressed = true
-        needsDisplay = true
-        displayIfNeeded()
-        super.mouseDown(with: event)
-        isPressed = false
-        needsDisplay = true
-    }
-
-    override func updateLayer() {
-        let alpha = isPressed ? 0.72 : (isHovered ? 0.88 : 1)
-        layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(alpha).cgColor
-    }
 }
 
 private struct NewTagParentOption {
