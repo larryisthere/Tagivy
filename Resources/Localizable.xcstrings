@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "detail.copied" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Copied" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已拷贝" } } } },
+    "detail.expandAll" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Expand All" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全部展开" } } } },
+    "detail.collapseAll" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Collapse All" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全部收起" } } } },
     "settings.formats.openInstaller" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Installer" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开安装器" } } } },
     "unavailable.inspector.relink" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Relink…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新链接…" } } } },
     "unavailable.inspector.remove" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "移除…" } } } },
@@ -30,6 +33,10 @@
     "settings.formats.installed" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Installed" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已安装" } } } },
     "detail.formatNeedsOne" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "To read %1$@ video, install %2$@." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "要读取 %1$@ 视频，请安装 %2$@。" } } } },
     "detail.openFormatsSettings" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Formats Settings" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开“格式”设置" } } } },
+    "detail.section.capture" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Capture" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "拍摄" } } } },
+    "detail.camera" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Camera" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "相机" } } } },
+    "detail.location" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Location" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "位置" } } } },
+    "detail.showInMaps" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Show in Maps" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在地图中显示" } } } },
     "filter.durationAtLeast" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Duration ≥ %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "时长 ≥ %@" } } } },
     "filter.resolutionAtLeast" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Resolution ≥ %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "分辨率 ≥ %@" } } } },
     "filter.durationRange" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Duration %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "时长 %@" } } } },

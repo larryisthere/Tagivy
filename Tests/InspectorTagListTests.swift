@@ -86,6 +86,50 @@ final class InspectorTagListTests: XCTestCase {
         window.close()
     }
 
+    // Details for a video shot with a camera and a location lays out, with the map, and redraws.
+    @MainActor
+    func testDetailsLayOutForAVideoWithCameraAndLocation() async {
+        let video = makeVideo(id: "located", availability: .available)
+        let inspector = InspectorViewController(
+            onApplyTagDraft: { _, _, _, completion in completion(true) },
+            loadTagStates: { _, completion in completion([:]) },
+            filePath: { _ in "/Movies/IMG_0001.MOV" },
+            offlineSourceName: { _ in nil },
+            onRelinkVideo: { _ in },
+            onRemoveVideos: { _, completion in completion(false) }
+        )
+        var loaded = false
+        inspector.loadCaptureInfo = { _ in
+            loaded = true
+            return VideoCaptureInfo(
+                cameraMake: "Apple",
+                cameraModel: "iPhone 16 Pro",
+                coordinate: CaptureCoordinate(latitude: 25.9901, longitude: 119.3803)
+            )
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 280, height: 900),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = inspector
+        window.orderFront(nil)
+        inspector.setSelection([video])
+        inspector.sectionControl.selectedSegment = 1
+        _ = inspector.sectionControl.sendAction(inspector.sectionControl.action, to: inspector.sectionControl.target)
+        for _ in 0..<50 where !loaded { try? await Task.sleep(for: .milliseconds(20)) }
+        try? await Task.sleep(for: .milliseconds(200))
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        try? await Task.sleep(for: .milliseconds(500))
+        window.contentView?.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        XCTAssertTrue(loaded)
+        window.close()
+    }
+
     private func makeVideo(id: String, availability: VideoRecord.Availability) -> VideoRecord {
         VideoRecord(
             id: id,

@@ -1545,6 +1545,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
+    var captureInfo: ((VideoRecord) async -> VideoCaptureInfo?)? {
+        get { inspectorViewController.loadCaptureInfo }
+        set { inspectorViewController.loadCaptureInfo = newValue }
+    }
+
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)? {
         get { videoGridViewController.sharpThumbnail }
         set { videoGridViewController.sharpThumbnail = newValue }
