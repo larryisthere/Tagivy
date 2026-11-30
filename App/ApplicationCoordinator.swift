@@ -337,11 +337,27 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             libraryViewController.setPresetShortcutHintsVisible(false)
             quickLookCoordinator.close()
             let view = LockView(
-                state: lockState,
-                unlock: { [weak self] in self?.lockCoordinator.unlock() }
+                isAuthenticating: lockState == .authenticating,
+                canUseTouchID: lockCoordinator.canUseTouchID,
+                usePassword: { [weak self] in self?.lockCoordinator.unlock(using: .password) }
             )
             windowController.setRootViewController(NSHostingController(rootView: view))
+            if lockState == .locked {
+                // After this state change has finished rendering, and after a resign has settled.
+                DispatchQueue.main.async { [weak self] in self?.requestTouchIDIfLockScreenIsInFront() }
+            }
         }
+    }
+
+    /// Like Passwords: the lock screen asks for Touch ID by itself once people can see it. A
+    /// cancelled request is not repeated until the app has been switched away from and back.
+    private func requestTouchIDIfLockScreenIsInFront() {
+        guard lockCoordinator.state == .locked,
+              NSApp.isActive,
+              let window = windowController.window,
+              window.isKeyWindow,
+              !window.isMiniaturized else { return }
+        lockCoordinator.unlock()
     }
 
     @objc private func enableNativeFieldUndo(_ notification: Notification) {
@@ -367,6 +383,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             self,
             selector: #selector(windowDidResignKey),
             name: NSWindow.didResignKeyNotification,
+            object: windowController.window
+        )
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(windowDidBecomeKey),
+            name: NSWindow.didBecomeKeyNotification,
             object: windowController.window
         )
         NotificationCenter.default.addObserver(
@@ -410,6 +432,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     @objc private func applicationWillResignActive() {
         libraryViewController.setPresetShortcutHintsVisible(false)
         guard lockCoordinator.isAuthenticationEnabled else { return }
+        if lockCoordinator.state == .failed {
+            // Coming back to the app asks for Touch ID again.
+            lockCoordinator.lock()
+        }
         if let settings = presentedSettingsWindow, settings.isVisible, !settings.isMiniaturized {
             settingsWasKeyBeforePrivacyHide = settings.isKeyWindow
             settings.orderOut(nil)
@@ -449,6 +475,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
 
     @objc private func windowDidResignKey() {
         libraryViewController.setPresetShortcutHintsVisible(false)
+    }
+
+    @objc private func windowDidBecomeKey() {
+        requestTouchIDIfLockScreenIsInFront()
     }
 
     private func installModifierFlagsMonitor() {

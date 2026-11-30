@@ -81,9 +81,11 @@ final class LockCoordinatorTests: XCTestCase {
 private struct StubAuthenticator: Authenticating {
     let result: Bool
 
-    func authenticate() async -> Bool {
+    func authenticate(using method: AuthenticationMethod) async -> Bool {
         result
     }
+
+    func canUseTouchID() -> Bool { true }
 }
 
 @MainActor

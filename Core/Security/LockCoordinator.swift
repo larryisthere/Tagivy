@@ -29,7 +29,9 @@ final class LockCoordinator {
         state = isAuthenticationEnabled ? .locked : .unlocked
     }
 
-    func unlock() {
+    var canUseTouchID: Bool { authenticationService.canUseTouchID() }
+
+    func unlock(using method: AuthenticationMethod = .touchIDOrPassword) {
         guard isAuthenticationEnabled else {
             state = .unlocked
             return
@@ -40,7 +42,7 @@ final class LockCoordinator {
         state = .authenticating
 
         Task {
-            let authenticated = await authenticationService.authenticate()
+            let authenticated = await authenticationService.authenticate(using: method)
             guard authenticationRevision == revision, state == .authenticating else { return }
             state = authenticated ? .unlocked : .failed
         }
