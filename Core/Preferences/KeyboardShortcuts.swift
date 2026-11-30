@@ -1,4 +1,5 @@
 import AppKit
+import Carbon.HIToolbox
 
 /// A key combination as a menu item holds it: the key equivalent and its modifiers.
 ///
@@ -32,23 +33,54 @@ struct KeyShortcut: Hashable, Sendable {
             self.init(key: special, modifiers: modifiers)
             return
         }
-        guard let unshifted = event.characters(byApplyingModifiers: [])?.lowercased(), !unshifted.isEmpty else {
+        // With Command, Control or Option, a key types its character on an ASCII-capable layout, as menu
+        // key equivalents do, so on a Russian or Greek layout the Q key is still Command-Q.
+        let usesASCIILayout = !modifiers.intersection([.command, .control, .option]).isEmpty
+        func character(shifted: Bool) -> String? {
+            let typed = event.characters(byApplyingModifiers: shifted ? [.shift] : [])
+            if usesASCIILayout, let typed, !typed.allSatisfy(\.isASCII) {
+                return Self.asciiLayoutCharacter(keyCode: event.keyCode, shifted: shifted) ?? typed
+            }
+            return typed
+        }
+        guard let unshifted = character(shifted: false)?.lowercased(), !unshifted.isEmpty else {
             return nil
         }
         if unshifted.rangeOfCharacter(from: .letters) != nil {
             self.init(key: unshifted, modifiers: modifiers)
         } else if modifiers.contains(.shift),
-                  let shifted = event.characters(byApplyingModifiers: [.shift]), !shifted.isEmpty {
+                  let shifted = character(shifted: true), !shifted.isEmpty {
             self.init(key: shifted, modifiers: modifiers.subtracting(.shift))
         } else {
             self.init(key: unshifted, modifiers: modifiers)
         }
     }
 
+    /// The character a key types on the current ASCII-capable keyboard layout.
+    private static func asciiLayoutCharacter(keyCode: UInt16, shifted: Bool) -> String? {
+        guard let source = TISCopyCurrentASCIICapableKeyboardLayoutInputSource()?.takeRetainedValue(),
+              let layoutData = TISGetInputSourceProperty(source, kTISPropertyUnicodeKeyLayoutData) else { return nil }
+        let data = Unmanaged<CFData>.fromOpaque(layoutData).takeUnretainedValue() as Data
+        return data.withUnsafeBytes { bytes -> String? in
+            guard let layout = bytes.baseAddress?.assumingMemoryBound(to: UCKeyboardLayout.self) else { return nil }
+            var deadKeyState: UInt32 = 0
+            var length = 0
+            var characters = [UniChar](repeating: 0, count: 4)
+            let modifierState = shifted ? UInt32(shiftKey >> 8) & 0xFF : 0
+            let status = UCKeyTranslate(
+                layout, keyCode, UInt16(kUCKeyActionDisplay), modifierState, UInt32(LMGetKbdType()),
+                OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeyState, characters.count, &length, &characters
+            )
+            guard status == noErr, length > 0 else { return nil }
+            return String(utf16CodeUnits: characters, count: length)
+        }
+    }
+
     /// Keys whose character differs by layout or is a control character, by virtual key code.
     private static let specialKeys: [UInt16: String] = {
         var keys: [UInt16: String] = [
-            36: "\r", 76: "\r", 48: "\t", 49: " ", 51: "\u{8}", 117: "\u{7f}", 53: "\u{1b}",
+            36: "\r", 76: "\u{3}", 48: "\t", 49: " ", 51: "\u{8}", 53: "\u{1b}",
+            117: String(UnicodeScalar(NSDeleteFunctionKey)!),
             123: String(UnicodeScalar(NSLeftArrowFunctionKey)!),
             124: String(UnicodeScalar(NSRightArrowFunctionKey)!),
             125: String(UnicodeScalar(NSDownArrowFunctionKey)!),
@@ -81,7 +113,7 @@ struct KeyShortcut: Hashable, Sendable {
     var isReservedSingleKey: Bool {
         guard !worksEverywhere else { return false }
         let gridKeys: Set<String> = [
-            "\r", "\t", " ", "\u{8}", "\u{7f}", "\u{1b}",
+            "\r", "\u{3}", "\t", " ", "\u{8}", "\u{1b}", String(UnicodeScalar(NSDeleteFunctionKey)!),
             String(UnicodeScalar(NSLeftArrowFunctionKey)!), String(UnicodeScalar(NSRightArrowFunctionKey)!),
             String(UnicodeScalar(NSDownArrowFunctionKey)!), String(UnicodeScalar(NSUpArrowFunctionKey)!),
             String(UnicodeScalar(NSHomeFunctionKey)!), String(UnicodeScalar(NSEndFunctionKey)!),
@@ -106,7 +138,7 @@ struct KeyShortcut: Hashable, Sendable {
         case "\t": return "⇥"
         case " ": return String(localized: "shortcuts.key.space", defaultValue: "Space")
         case "\u{8}": return "⌫"
-        case "\u{7f}": return "⌦"
+        case "\u{3}": return "⌤"
         case "\u{1b}": return "⎋"
         default: break
         }
@@ -116,6 +148,7 @@ struct KeyShortcut: Hashable, Sendable {
             case NSRightArrowFunctionKey: return "→"
             case NSUpArrowFunctionKey: return "↑"
             case NSDownArrowFunctionKey: return "↓"
+            case NSDeleteFunctionKey: return "⌦"
             case NSHomeFunctionKey: return "↖"
             case NSEndFunctionKey: return "↘"
             case NSPageUpFunctionKey: return "⇞"
@@ -320,11 +353,6 @@ final class KeyboardShortcutStore {
         save()
     }
 
-    /// Whether any command still in the list has a changed shortcut.
-    func hasChanges(among commands: [ShortcutCommand]) -> Bool {
-        commands.contains(where: isModified)
-    }
-
     private func save() {
         if overrides.isEmpty {
             defaults.removeObject(forKey: Self.defaultsKey)
@@ -353,6 +381,13 @@ struct ShortcutBindings {
     }
 
     func shortcut(for command: ShortcutCommand) -> KeyShortcut? { shortcuts[command.id] }
+
+    /// Whether the menu command still has its default shortcut.
+    func usesDefaultShortcut(action: Selector) -> Bool {
+        let id = ShortcutCommand.menuID(action: action, exportFormat: nil)
+        guard let command = commands.first(where: { $0.id == id }) else { return true }
+        return shortcut(for: command) == command.defaultShortcut
+    }
 
     /// The command that has the shortcut, other than the one given.
     func command(using shortcut: KeyShortcut, except id: String? = nil) -> ShortcutCommand? {

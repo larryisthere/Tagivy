@@ -155,4 +155,33 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertEqual(commands.first?.tagColor, .blue)
         XCTAssertTrue(commands.allSatisfy { $0.defaultShortcut == nil })
     }
+
+    private func keyDown(keyCode: UInt16, characters: String, modifiers: NSEvent.ModifierFlags = []) throws -> NSEvent {
+        try XCTUnwrap(NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0, windowNumber: 0,
+            context: nil, characters: characters, charactersIgnoringModifiers: characters, isARepeat: false, keyCode: keyCode
+        ))
+    }
+
+    func testForwardDeleteAndKeypadEnterAreTheirOwnKeys() throws {
+        let forwardDelete = try XCTUnwrap(KeyShortcut(event: keyDown(keyCode: 117, characters: "\u{F728}", modifiers: .command)))
+        XCTAssertEqual(forwardDelete, KeyShortcut(key: String(UnicodeScalar(NSDeleteFunctionKey)!), modifiers: [.command]))
+        XCTAssertEqual(forwardDelete.displayString, "⌘⌦")
+        XCTAssertNotEqual(forwardDelete, KeyShortcut(key: "\u{8}", modifiers: [.command]))
+
+        let keypadEnter = try XCTUnwrap(KeyShortcut(event: keyDown(keyCode: 76, characters: "\u{3}")))
+        XCTAssertNotEqual(keypadEnter, KeyShortcut(key: "\r", modifiers: []))
+        XCTAssertTrue(keypadEnter.isReservedSingleKey)
+    }
+
+    func testRemoveKeepsCommandDeleteOnlyWhileItsShortcutIsTheDefault() throws {
+        let catalog = makeCatalog()
+        let store = KeyboardShortcutStore(defaults: defaults)
+        let remove = try command(#selector(MainMenuActions.removeSelectedVideos), in: catalog)
+        XCTAssertTrue(ShortcutBindings(catalog: catalog, tags: [], store: store)
+            .usesDefaultShortcut(action: #selector(MainMenuActions.removeSelectedVideos)))
+        store.set([(remove, nil)])
+        XCTAssertFalse(ShortcutBindings(catalog: catalog, tags: [], store: store)
+            .usesDefaultShortcut(action: #selector(MainMenuActions.removeSelectedVideos)))
+    }
 }

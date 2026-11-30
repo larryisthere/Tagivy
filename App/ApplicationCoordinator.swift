@@ -41,6 +41,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         includesCheckForUpdates: AppUpdateController.isEnabledInThisBuild
     ))
     private var libraryTags: [TagRecord] = []
+    /// Tags whose shortcut toggle is still being saved; another press waits for it to finish.
+    private var pendingTagShortcutIDs: Set<String> = []
     private weak var shortcutsSettingsController: ShortcutsSettingsViewController?
 
     private lazy var libraryViewController = LibrarySplitViewController(
@@ -1006,19 +1008,36 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     /// Runs the command whose shortcut works only in the video grid: a tag's, or a menu command set to a
     /// key without Command, Control or Option.
     private func performGridShortcut(_ event: NSEvent, videoIDs: [String]) -> Bool {
-        guard lockCoordinator.state == .unlocked,
-              let command = shortcutBindings().gridCommand(for: event) else { return false }
+        guard lockCoordinator.state == .unlocked else { return false }
+        let bindings = shortcutBindings()
+        // The grid also answers Command-Delete itself; once Remove has another shortcut, that key does nothing.
+        if KeyShortcut(event: event) == KeyShortcut(key: "\u{8}", modifiers: [.command]),
+           !bindings.usesDefaultShortcut(action: #selector(MainMenuActions.removeSelectedVideos)) {
+            NSSound.beep()
+            return true
+        }
+        guard let command = bindings.gridCommand(for: event) else { return false }
         switch command.kind {
         case let .tag(tagID):
-            guard !videoIDs.isEmpty, let coordinator = libraryAccessCoordinator else {
+            // Holding the key down toggles once, not on every repeat.
+            guard !event.isARepeat else { return true }
+            guard !videoIDs.isEmpty, !pendingTagShortcutIDs.contains(tagID),
+                  let coordinator = libraryAccessCoordinator else {
                 NSSound.beep()
                 return true
             }
+            pendingTagShortcutIDs.insert(tagID)
             coordinator.tagAssignmentStates(videoIDs: videoIDs) { [weak self] states in
-                guard let self, let tag = libraryTags.first(where: { $0.id == tagID }) else { return }
+                guard let self else { return }
+                guard let tag = libraryTags.first(where: { $0.id == tagID }), let coordinator = libraryAccessCoordinator else {
+                    pendingTagShortcutIDs.remove(tagID)
+                    return
+                }
                 let adds = states[tagID] != .on
-                libraryAccessCoordinator?.setTagAssignment(tag, videoIDs: videoIDs, enabled: adds)
-                if let window = windowController.window {
+                coordinator.setTagAssignment(tag, videoIDs: videoIDs, enabled: adds) { [weak self] succeeded in
+                    guard let self else { return }
+                    pendingTagShortcutIDs.remove(tagID)
+                    guard succeeded, let window = windowController.window else { return }
                     _ = TransientNotice.show(in: window, title: adds
                         ? String(localized: "shortcuts.tagAdded", defaultValue: "Added “\(tag.name)”")
                         : String(localized: "shortcuts.tagRemoved", defaultValue: "Removed “\(tag.name)”"))

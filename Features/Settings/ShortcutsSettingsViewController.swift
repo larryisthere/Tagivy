@@ -24,6 +24,7 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
     private var keyFilter: KeyShortcut?
     private var showsModifiedOnly = false
     private var recordingCommandID: String?
+    private var needsReloadAfterRecording = false
     private var statusResetTask: Task<Void, Never>?
 
     private let searchField: NSSearchField = {
@@ -205,6 +206,11 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
     func reload() {
         bindings = bindingsProvider()
         guard isViewLoaded else { return }
+        // Rebuilding the rows would take the recorder away mid-press; reload once recording ends.
+        guard recordingCommandID == nil else {
+            needsReloadAfterRecording = true
+            return
+        }
         reloadRows()
     }
 
@@ -497,7 +503,13 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
         recorder.onClear = { [weak self] in self?.clearShortcut(for: command) }
         recorder.onBeginRecording = { [weak self] in self?.recordingCommandID = command.id }
         recorder.onEndRecording = { [weak self] _ in
-            if self?.recordingCommandID == command.id { self?.recordingCommandID = nil }
+            guard let self, recordingCommandID == command.id else { return }
+            recordingCommandID = nil
+            if needsReloadAfterRecording {
+                needsReloadAfterRecording = false
+                // After the recorder has finished handling its key press.
+                DispatchQueue.main.async { [weak self] in self?.reloadRows() }
+            }
         }
         return recorder
     }
