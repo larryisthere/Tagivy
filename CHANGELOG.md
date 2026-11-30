@@ -16,7 +16,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 - Thumbnail zoom changes the grid one column at a time, as in Photos: the − and + buttons, the slider between them, and View > Zoom In (Command-+) and Zoom Out (Command-−) each add or remove a column, and the thumbnails always fill the row. Resizing the window keeps the number of columns and resizes the thumbnails, using fewer columns only when thumbnails would get too small. With few columns, large thumbnails are redrawn sharper from the video while they are shown; Tagivy keeps these in memory only, so the thumbnail cache on disk doesn't grow. Actual Size (Command-0) returns to as many columns as fit at the default size. The zoom you chose earlier becomes the matching number of columns.
 - The ⌘1–⌘4 hints in the sidebar appear only while you hold Command by itself.
-- When app lock is on, the lock screen works like the Passwords app: it asks for Touch ID on its own as soon as Tagivy is in front, so there's nothing to click first. Use Password… asks for your Mac login password instead. If you cancel, Tagivy asks again the next time you switch back to it.
+- When app lock is on, the lock screen works like the Passwords app: while Tagivy is in front, touch the sensor to unlock, with no dialog to click through first. Use Password… turns the screen into a field for your Mac login password, and Escape goes back to Touch ID. When Touch ID can't be used, such as with the lid closed, the password field appears right away.
 
 ## [1.0.18] - 2026-11-28
 

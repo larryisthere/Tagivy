@@ -1,4 +1,5 @@
 import Foundation
+import LocalAuthentication
 
 enum LockState: Equatable {
     case locked
@@ -31,21 +32,37 @@ final class LockCoordinator {
 
     var canUseTouchID: Bool { authenticationService.canUseTouchID() }
 
-    func unlock(using method: AuthenticationMethod = .touchIDOrPassword) {
+    /// Unlocks with the login password typed in the lock screen. Returns false when the password
+    /// wasn't accepted, or when a newer lock or unlock superseded this one.
+    @discardableResult
+    func unlock(withPassword password: String) async -> Bool {
         guard isAuthenticationEnabled else {
             state = .unlocked
-            return
+            return true
         }
-        guard state != .authenticating else { return }
+        guard state != .authenticating else { return false }
         authenticationRevision += 1
         let revision = authenticationRevision
         state = .authenticating
 
-        Task {
-            let authenticated = await authenticationService.authenticate(using: method)
-            guard authenticationRevision == revision, state == .authenticating else { return }
-            state = authenticated ? .unlocked : .failed
+        let accepted = await authenticationService.verifyLoginPassword(password)
+        guard authenticationRevision == revision, state == .authenticating else { return false }
+        state = accepted ? .unlocked : .failed
+        return accepted
+    }
+
+    /// Unlocks when the finger on the sensor is recognized. The lock screen stays as it is while
+    /// Touch ID waits, so Use Password… remains available.
+    @discardableResult
+    func unlockWithTouchID(in context: LAContext) async -> TouchIDOutcome {
+        guard isAuthenticationEnabled, state == .locked || state == .failed else { return .interrupted }
+        let revision = authenticationRevision
+        let outcome = await authenticationService.authenticateWithTouchID(in: context)
+        guard authenticationRevision == revision, state == .locked || state == .failed else {
+            return .interrupted
         }
+        if outcome == .succeeded { state = .unlocked }
+        return outcome
     }
 
     func lock() {

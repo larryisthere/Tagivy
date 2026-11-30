@@ -1,4 +1,5 @@
 import AppKit
+import LocalAuthentication
 import XCTest
 @testable import Tagivy
 
@@ -70,18 +71,61 @@ final class LockCoordinatorTests: XCTestCase {
             authenticationService: StubAuthenticator(result: false)
         )
 
-        coordinator.unlock()
-        await Task.yield()
-        await Task.yield()
+        let accepted = await coordinator.unlock(withPassword: "wrong")
 
+        XCTAssertFalse(accepted)
         XCTAssertEqual(coordinator.state, .failed)
+    }
+
+    func testAcceptedPasswordUnlocks() async {
+        let coordinator = LockCoordinator(
+            isAuthenticationEnabled: true,
+            authenticationService: StubAuthenticator(result: true)
+        )
+
+        let accepted = await coordinator.unlock(withPassword: "right")
+
+        XCTAssertTrue(accepted)
+        XCTAssertEqual(coordinator.state, .unlocked)
+    }
+
+    func testRecognizedTouchIDUnlocks() async {
+        let coordinator = LockCoordinator(
+            isAuthenticationEnabled: true,
+            authenticationService: StubAuthenticator(result: true)
+        )
+
+        let outcome = await coordinator.unlockWithTouchID(in: LAContext())
+
+        XCTAssertEqual(outcome, .succeeded)
+        XCTAssertEqual(coordinator.state, .unlocked)
+    }
+
+    func testUnrecognizedTouchIDKeepsLockScreen() async {
+        let coordinator = LockCoordinator(
+            isAuthenticationEnabled: true,
+            authenticationService: StubAuthenticator(result: false)
+        )
+
+        let outcome = await coordinator.unlockWithTouchID(in: LAContext())
+
+        XCTAssertEqual(outcome, .notRecognized)
+        XCTAssertEqual(coordinator.state, .locked)
     }
 }
 
 private struct StubAuthenticator: Authenticating {
     let result: Bool
 
-    func authenticate(using method: AuthenticationMethod) async -> Bool {
+    func authenticate() async -> Bool {
+        result
+    }
+
+    @MainActor func authenticateWithTouchID(in context: LAContext) async -> TouchIDOutcome {
+        result ? .succeeded : .notRecognized
+    }
+
+    func verifyLoginPassword(_ password: String) async -> Bool {
         result
     }
 

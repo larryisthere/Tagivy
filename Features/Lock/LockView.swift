@@ -1,12 +1,30 @@
 import AppKit
+import LocalAuthentication
+import LocalAuthenticationEmbeddedUI
 import SwiftUI
 
-/// Shown in place of the library while it is locked. Touch ID is requested on its own when this
-/// appears, so the one button here is the way to the password instead.
+/// What the lock screen offers, as in Passwords: Touch ID, or a password field in its place.
+enum LockScreenMode: Equatable {
+    case touchID
+    case password
+}
+
+/// Shown in place of the library while it is locked. Touch ID is taken in this screen itself,
+/// and Use Password… turns the screen into a password field, so there is never a system dialog.
 struct LockView: View {
-    let isAuthenticating: Bool
-    let canUseTouchID: Bool
+    let mode: LockScreenMode
+    /// The context Touch ID waits on while `mode` is `.touchID`.
+    let touchIDContext: LAContext?
+    let isVerifying: Bool
+    /// Goes up by one each time a password isn't accepted.
+    let passwordRejections: Int
     let usePassword: () -> Void
+    let submitPassword: (String) -> Void
+    /// Back to Touch ID from the password field, when Touch ID can be used.
+    let cancelPassword: (() -> Void)?
+
+    @State private var password = ""
+    @FocusState private var passwordFieldIsFocused: Bool
 
     var body: some View {
         VStack(spacing: 0) {
@@ -16,23 +34,59 @@ struct LockView: View {
             Text(.lockTitle(AppConfiguration.displayName))
                 .font(.system(size: 20, weight: .bold))
 
-            Text(canUseTouchID ? .lockPromptTouchID : .lockPromptPassword)
+            Text(message)
                 .font(.title3)
                 .foregroundStyle(.secondary)
                 .multilineTextAlignment(.center)
                 .padding(.top, 2)
 
-            Button(action: usePassword) {
-                Text(.lockActionUsePassword)
-                    .frame(width: 196)
+            Group {
+                switch mode {
+                case .touchID:
+                    Button(action: usePassword) {
+                        Text(.lockActionUsePassword)
+                            .frame(width: 196)
+                    }
+                    .buttonBorderShape(.capsule)
+                case .password:
+                    SecureField(String(localized: .lockPasswordPlaceholder), text: $password)
+                        .textFieldStyle(.roundedBorder)
+                        .frame(width: 224)
+                        .focused($passwordFieldIsFocused)
+                        .disabled(isVerifying)
+                        .onSubmit(submit)
+                        .modifier(Shake(animatableData: CGFloat(passwordRejections)))
+                        .animation(.linear(duration: 0.4), value: passwordRejections)
+                        .onAppear { passwordFieldIsFocused = true }
+                }
             }
             .controlSize(.large)
-            .buttonBorderShape(.capsule)
-            .disabled(isAuthenticating)
+            // The button and the field take the same height, so switching doesn't move the screen.
+            .frame(height: 32)
             .padding(.top, 18)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         .padding(40)
+        .onExitCommand(perform: mode == .password ? cancelPassword : nil)
+        .onChange(of: passwordRejections) {
+            password = ""
+            passwordFieldIsFocused = true
+        }
+        .onChange(of: mode) {
+            password = ""
+        }
+    }
+
+    private var message: LocalizedStringResource {
+        switch mode {
+        case .touchID: .lockPromptTouchID
+        case .password: .lockPromptPassword(NSFullUserName())
+        }
+    }
+
+    private func submit() {
+        guard !password.isEmpty, !isVerifying else { return }
+        submitPassword(password)
     }
 
     private var icon: some View {
@@ -41,15 +95,82 @@ struct LockView: View {
             .interpolation(.high)
             .frame(width: 64, height: 64)
             .overlay(alignment: .bottomTrailing) {
-                if canUseTouchID {
-                    Image(systemName: "touchid")
-                        .font(.system(size: 34, weight: .regular))
-                        .foregroundStyle(Color(nsColor: .systemPink))
-                        .frame(width: 45, height: 45)
-                        .background(Circle().fill(.white))
-                        .offset(x: 16, y: 12)
-                }
+                badge.offset(x: 16, y: 12)
             }
             .accessibilityHidden(true)
+    }
+
+    private var badge: some View {
+        ZStack {
+            Circle()
+                .fill(.white)
+            if mode == .touchID, let touchIDContext {
+                // Like Passwords, the badge is the system Touch ID view itself; macOS takes the
+                // finger there instead of in a dialog while its context is evaluated.
+                TouchIDView(context: touchIDContext)
+                    .clipShape(Circle())
+                    .id(ObjectIdentifier(touchIDContext))
+            } else {
+                Image(systemName: "lock.fill")
+                    .font(.system(size: 22, weight: .medium))
+                    .foregroundStyle(.black)
+            }
+        }
+        .frame(width: 45, height: 45)
+    }
+}
+
+/// The system's Touch ID view. While its context evaluates a biometric policy, macOS takes the
+/// finger here instead of showing a dialog.
+private struct TouchIDView: NSViewRepresentable {
+    let context: LAContext
+
+    func makeNSView(context representableContext: Context) -> TouchIDBadgeView {
+        TouchIDBadgeView(context: context)
+    }
+
+    func updateNSView(_ view: TouchIDBadgeView, context representableContext: Context) {}
+}
+
+/// Holds the system Touch ID view drawn smaller than its natural size, so its fingerprint fills
+/// the badge as in Passwords, and clips its animation to the badge's circle.
+final class TouchIDBadgeView: NSView {
+    /// The system view's natural size, and the size it is drawn at inside the badge.
+    private static let naturalSize: CGFloat = 64
+    private static let drawnSize: CGFloat = 37
+
+    private let touchIDView: LAAuthenticationView
+
+    init(context: LAContext) {
+        touchIDView = LAAuthenticationView(context: context, controlSize: .regular)
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.masksToBounds = true
+        addSubview(touchIDView)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("init(coder:) is not supported") }
+
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = min(bounds.width, bounds.height) / 2
+        let size = Self.naturalSize
+        touchIDView.frame = NSRect(x: bounds.midX - size / 2, y: bounds.midY - size / 2, width: size, height: size)
+        // Scale what the container draws around its center; the system view keeps its own size.
+        let scale = Self.drawnSize / Self.naturalSize
+        var transform = CATransform3DMakeTranslation(bounds.midX, bounds.midY, 0)
+        transform = CATransform3DScale(transform, scale, scale, 1)
+        transform = CATransform3DTranslate(transform, -bounds.midX, -bounds.midY, 0)
+        layer?.sublayerTransform = transform
+    }
+}
+
+/// Shakes sideways once each time `animatableData` goes up by one, like a rejected password.
+private struct Shake: GeometryEffect {
+    var animatableData: CGFloat
+
+    func effectValue(size: CGSize) -> ProjectionTransform {
+        ProjectionTransform(CGAffineTransform(translationX: 8 * sin(animatableData * .pi * 4), y: 0))
     }
 }
