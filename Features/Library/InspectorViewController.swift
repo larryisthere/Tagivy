@@ -134,6 +134,7 @@ final class InspectorViewController: NSViewController {
     var loadCaptureInfo: ((VideoRecord) async -> VideoCaptureInfo?)?
     private var captureInfoCache: [String: VideoCaptureInfo] = [:]
     private var captureInfoLoadingKey: String?
+    private var captureInfoUnreadableKey: String?
     private var captureInfoTask: Task<Void, Never>?
     private var mapCoordinate: CaptureCoordinate?
     private var copyFeedbackGeneration = 0
@@ -254,6 +255,7 @@ final class InspectorViewController: NSViewController {
         selectedVideos = videos
         selectedVideo = videos.count == 1 ? videos[0] : nil
         if selectionChanged {
+            captureInfoUnreadableKey = nil
             closeNewTagPopover()
         }
         // Clicking another video deselects the old one before selecting the new one. Hold the tag list
@@ -875,18 +877,21 @@ final class InspectorViewController: NSViewController {
 
     private func captureInfo(for video: VideoRecord) -> VideoCaptureInfo? {
         // The read status is part of the key: once a media extension makes the video readable, read again.
-        let key = "\(video.id)|\(String(describing: video.modificationDate))|\(video.metadataStatus)"
+        let key = "\(video.id)|\(String(describing: video.modificationDate))|\(video.metadataStatus)|\(video.availability)"
         if let cached = captureInfoCache[key] { return cached }
-        guard let loadCaptureInfo, captureInfoLoadingKey != key else { return nil }
+        guard let loadCaptureInfo, captureInfoLoadingKey != key, captureInfoUnreadableKey != key else { return nil }
         captureInfoLoadingKey = key
         captureInfoTask?.cancel()
         captureInfoTask = Task { [weak self] in
             let loaded = await loadCaptureInfo(video)
             guard let self, !Task.isCancelled else { return }
             captureInfoLoadingKey = nil
-            // A file that can't be read now isn't read again on every redraw; the key changes once its
-            // media becomes readable.
-            let info = loaded ?? VideoCaptureInfo()
+            // A file that can't be read now, such as one still in iCloud, isn't read again on every
+            // redraw, but is tried again the next time it's selected.
+            guard let info = loaded else {
+                captureInfoUnreadableKey = key
+                return
+            }
             if captureInfoCache.count > 500 { captureInfoCache.removeAll() }
             captureInfoCache[key] = info
             // The sections are added below the ones already shown, so a text selection there stays.
@@ -1786,6 +1791,11 @@ private final class LocationMapView: MKMapView {
     override func accessibilityPerformPress() -> Bool {
         onPress?()
         return onPress != nil
+    }
+
+    /// The map doesn't pan, so scrolling over it scrolls Details.
+    override func scrollWheel(with event: NSEvent) {
+        nextResponder?.scrollWheel(with: event)
     }
 
     private func applyRegion() {

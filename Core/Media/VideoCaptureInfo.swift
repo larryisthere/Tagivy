@@ -30,10 +30,13 @@ struct VideoCaptureInfo: Equatable, Sendable {
     /// DJI or JVC stay as they are.
     /// Short words such as OM or HMD stay in capitals, as they are usually initials.
     private static func displayMake(_ make: String) -> String {
-        guard make.rangeOfCharacter(from: .lowercaseLetters) == nil else { return make }
-        return make.split(separator: " ")
-            .map { $0.count > 3 ? $0.capitalized : String($0) }
-            .joined(separator: " ")
+        // Company suffixes say nothing about the camera: NIKON CORPORATION is Nikon.
+        let suffixes: Set<String> = ["CORPORATION", "CORP", "CORP.", "CO.", "CO.,", "LTD", "LTD.", "INC", "INC.", "CO.,LTD."]
+        var words = make.split(separator: " ").map(String.init)
+        while words.count > 1, let last = words.last, suffixes.contains(last.uppercased()) { words.removeLast() }
+        let name = words.joined(separator: " ")
+        guard name.rangeOfCharacter(from: .lowercaseLetters) == nil else { return name }
+        return words.map { $0.count > 3 ? $0.capitalized : $0 }.joined(separator: " ")
     }
 }
 
