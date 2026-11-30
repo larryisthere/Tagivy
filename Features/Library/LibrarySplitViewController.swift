@@ -36,6 +36,20 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     var onGridShortcutKey: ((NSEvent, () -> [String]) -> Bool)? {
         didSet { videoGridViewController.onShortcutKey = onGridShortcutKey }
     }
+    /// Shortcut hints outside the menus, after the shortcuts changed in Settings.
+    func refreshShortcutHints() {
+        searchToolbarItem?.toolTip = Self.searchToolTip()
+        ruleBarViewController.refreshShortcutHints()
+        sidebarViewController.refreshShortcutHints()
+    }
+
+    private static func searchToolTip() -> String {
+        guard let shortcut = ShortcutHints.text(for: #selector(MainMenuActions.focusFilenameSearch), default: "⌘F") else {
+            return String(localized: "filter.searchTooltip", defaultValue: "Search filenames")
+        }
+        return String(localized: "filter.searchShortcutTooltip", defaultValue: "Search filenames (\(shortcut))")
+    }
+
     var removeShortcut: () -> KeyShortcut? {
         get { videoGridViewController.removeShortcut }
         set { videoGridViewController.removeShortcut = newValue }
@@ -1287,10 +1301,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             let item = NSSearchToolbarItem(itemIdentifier: itemIdentifier)
             item.label = String(localized: .toolbarSearch)
             item.paletteLabel = String(localized: .toolbarSearchVideos)
-            item.toolTip = String(
-                localized: "filter.searchShortcutTooltip",
-                defaultValue: "Search filenames (⌘F)"
-            )
+            item.toolTip = Self.searchToolTip()
             item.searchField.placeholderString = String(localized: .toolbarSearchFilename)
             item.searchField.sendsSearchStringImmediately = true
             item.searchField.stringValue = temporaryFilenameSearch

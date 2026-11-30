@@ -1,6 +1,8 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "filter.searchTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search filenames" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名" } } } },
+    "filter.addTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Filter Condition" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加筛选条件" } } } },
     "shortcuts.reserved.emoji" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Emoji & Symbols" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "表情与符号" } } } },
     "shortcuts.reserved.textEditing" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Text Editing" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "文本编辑" } } } },
     "shortcuts.searchingByKey" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Searching by shortcut" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在按快捷键搜索" } } } },
@@ -432,7 +434,7 @@
     "video.accessNeedsVerification" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "File access needs verification" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "需要验证文件访问权限" } } } },
     "video.unavailableBadge" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Unavailable" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法访问" } } } },
     "filter.add" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Filter Condition" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加筛选条件" } } } },
-    "filter.addShortcutTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Filter Condition (⇧⌘F)" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加筛选条件（⇧⌘F）" } } } },
+    "filter.addShortcutTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Filter Condition (%@)" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加筛选条件（%@）" } } } },
     "filter.addSort" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Sort" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加排序" } } } },
     "filter.addedDays" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Added in last %lld days" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "最近 %lld 天加入" } } } },
     "filter.and" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "and" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "并且" } } } },
@@ -469,7 +471,7 @@
     "filter.revert" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Revert" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "还原" } } } },
     "filter.saveAs" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Save As…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "另存为…" } } } },
     "filter.saveSmartCollection" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Save as Smart Collection…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "存为智能分类…" } } } },
-    "filter.searchShortcutTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search filenames (⌘F)" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名（⌘F）" } } } },
+    "filter.searchShortcutTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search filenames (%@)" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名（%@）" } } } },
     "menu.addFilterCondition" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Filter Condition" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加筛选条件" } } } },
     "menu.searchFilenames" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search Filenames" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名" } } } },
     "menu.video" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Video" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "视频" } } } },

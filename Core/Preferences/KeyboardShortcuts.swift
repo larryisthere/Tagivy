@@ -402,8 +402,12 @@ struct ShortcutBindings {
         commands = catalog.menuCommands + ShortcutCatalog.tagCommands(for: tags)
         reserved = catalog.reserved
         var shortcuts: [String: KeyShortcut] = [:]
+        var taken: Set<KeyShortcut> = []
         for command in commands {
-            if let shortcut = store.shortcut(for: command) { shortcuts[command.id] = shortcut }
+            // A tag that comes back, such as after undoing its deletion, keeps its saved shortcut only
+            // if no other command took that key in the meantime.
+            guard let shortcut = store.shortcut(for: command), taken.insert(shortcut).inserted else { continue }
+            shortcuts[command.id] = shortcut
         }
         self.shortcuts = shortcuts
     }
@@ -471,5 +475,18 @@ struct ShortcutBindings {
               let command = command(using: shortcut) else { return nil }
         if case .menu = command.kind, shortcut.worksEverywhere { return nil }
         return command
+    }
+}
+
+/// Shortcut hints shown outside the menus, such as tooltips, follow the shortcuts set in Settings.
+@MainActor
+enum ShortcutHints {
+    /// The current shortcut of a main-menu command, set by the app once shortcuts are loaded.
+    static var current: ((Selector) -> KeyShortcut?)?
+
+    /// The command's shortcut as menus show it, or nil when it has none that works everywhere.
+    static func text(for action: Selector, default defaultText: String) -> String? {
+        guard let current else { return defaultText }
+        return current(action).flatMap { $0.worksEverywhere ? $0.displayString : nil }
     }
 }

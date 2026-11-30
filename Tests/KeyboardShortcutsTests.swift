@@ -197,4 +197,19 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertFalse(ShortcutBindings(catalog: catalog, tags: [], store: store)
             .usesDefaultShortcut(action: #selector(MainMenuActions.removeSelectedVideos)))
     }
+
+    func testATagThatComesBackLosesAShortcutTakenMeanwhile() throws {
+        let catalog = makeCatalog()
+        let store = KeyboardShortcutStore(defaults: defaults)
+        let beach = TagRecord(id: "beach", libraryID: "l", name: "Beach", parentID: nil, color: nil, sortOrder: 0, source: "manual", videoCount: 0)
+        let tagCommand = try XCTUnwrap(ShortcutCatalog.tagCommands(for: [beach]).first)
+        let addTags = try command(#selector(MainMenuActions.addTagsToSelectedVideos), in: catalog)
+        let key = KeyShortcut(key: "b", modifiers: [])
+        store.set([(tagCommand, key)])
+        // Beach was deleted, Add Tags took B, then the deletion was undone.
+        store.set([(addTags, key)])
+        let bindings = ShortcutBindings(catalog: catalog, tags: [beach], store: store)
+        XCTAssertEqual(bindings.command(using: key)?.id, addTags.id)
+        XCTAssertNil(bindings.shortcut(for: tagCommand))
+    }
 }

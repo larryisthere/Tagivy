@@ -314,6 +314,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.onGridShortcutKey = { [weak self] event, videoIDs in
             self?.performGridShortcut(event, videoIDs: videoIDs) ?? false
         }
+        ShortcutHints.current = { [weak self] action in
+            self?.shortcutBindings().shortcut(forAction: action)
+        }
         libraryViewController.removeShortcut = { [weak self] in
             self?.shortcutBindings().shortcut(forAction: #selector(MainMenuActions.removeSelectedVideos))
         }
@@ -1025,6 +1028,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         cachedShortcutBindings = nil
         if let mainMenu = NSApp.mainMenu { shortcutBindings().apply(to: mainMenu) }
         shortcutsSettingsController?.reload()
+        libraryViewController.refreshShortcutHints()
     }
 
     /// Runs the command whose shortcut works only in the video grid: a tag's, or a menu command set to a
@@ -1078,6 +1082,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         coordinator.toggleTagAssignment(tag, videoIDs: videoIDs) { [weak self] added in
             guard let self else { return }
             var queue = pendingTagShortcuts.removeValue(forKey: tagID) ?? []
+            // Locked meanwhile: no tag name over the lock screen, and presses made before it are dropped.
+            guard lockCoordinator.state == .unlocked else { return }
             if let added, let window = windowController.window {
                 _ = TransientNotice.show(in: window, title: added
                     ? String(localized: "shortcuts.tagAdded", defaultValue: "Added “\(tag.name)”")

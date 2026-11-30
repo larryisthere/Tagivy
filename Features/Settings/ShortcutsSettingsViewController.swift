@@ -29,7 +29,11 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
 
     private let searchField: NSSearchField = {
         let field = NSSearchField()
-        field.cell = ModeSearchFieldCell(textCell: "")
+        let cell = ModeSearchFieldCell(textCell: "")
+        cell.isScrollable = true
+        cell.wraps = false
+        cell.usesSingleLineMode = true
+        field.cell = cell
         field.isEditable = true
         field.isBordered = true
         field.isBezeled = true
