@@ -136,8 +136,11 @@ final class InspectorViewController: NSViewController {
     private var captureInfoLoadingKey: String?
     private var captureInfoTask: Task<Void, Never>?
     private var mapCoordinate: CaptureCoordinate?
-    /// One map, reused for each video, so Details doesn't load a new map on every redraw.
     private var copyFeedbackGeneration = 0
+    private weak var copyButtonOnScreen: NSButton?
+    /// Until when the copy button shows its checkmark, kept across redraws of Details.
+    private var copyFeedbackUntil: Date?
+    /// One map, reused for each video, so Details doesn't load a new map on every redraw.
     private lazy var locationMapView: LocationMapView = {
         let map = LocationMapView()
         map.isZoomEnabled = false
@@ -778,12 +781,18 @@ final class InspectorViewController: NSViewController {
             accessibilityDescription: String(localized: .accessibilityCopyFilename)
         ) ?? NSImage()
         let copyButton = NSButton(image: image, target: self, action: #selector(copyFilename(_:)))
+        copyButtonOnScreen = copyButton
         copyButton.title = ""
         copyButton.imagePosition = .imageOnly
         copyButton.isBordered = false
         copyButton.controlSize = .small
         copyButton.contentTintColor = .secondaryLabelColor
         copyButton.toolTip = String(localized: .accessibilityCopyFilename)
+        if let copyFeedbackUntil, copyFeedbackUntil > Date() {
+            let copied = String(localized: "detail.copied", defaultValue: "Copied")
+            copyButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: copied)
+            copyButton.toolTip = copied
+        }
         copyButton.setAccessibilityLabel(String(localized: .accessibilityCopyFilename))
         copyButton.setContentHuggingPriority(.required, for: .horizontal)
         copyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
@@ -903,7 +912,8 @@ final class InspectorViewController: NSViewController {
     /// Clicking the map opens the point in the Maps app.
     @objc private func showLocationInMaps() {
         guard let mapCoordinate,
-              let url = URL(string: "maps://?q=\(mapCoordinate.latitude),\(mapCoordinate.longitude)&ll=\(mapCoordinate.latitude),\(mapCoordinate.longitude)")
+              let point = Optional(String(format: "%.6f,%.6f", locale: Locale(identifier: "en_US_POSIX"), mapCoordinate.latitude, mapCoordinate.longitude)),
+              let url = URL(string: "maps://?q=\(point)&ll=\(point)")
         else { return }
         NSWorkspace.shared.open(url)
     }
@@ -1414,6 +1424,7 @@ final class InspectorViewController: NSViewController {
         let copyTitle = String(localized: .accessibilityCopyFilename)
         copyFeedbackGeneration += 1
         let generation = copyFeedbackGeneration
+        copyFeedbackUntil = Date().addingTimeInterval(1.5)
         button.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: copied)
         button.toolTip = copied
         NSAccessibility.post(
@@ -1423,7 +1434,10 @@ final class InspectorViewController: NSViewController {
         )
         // A second click restarts the moment rather than restoring the checkmark later.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak button] in
-            guard let self, let button, generation == copyFeedbackGeneration else { return }
+            guard let self, generation == copyFeedbackGeneration else { return }
+            copyFeedbackUntil = nil
+            // Details may have been redrawn meanwhile, with a new button in the file name row.
+            guard let button = self.copyButtonOnScreen ?? button else { return }
             button.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: copyTitle)
             button.toolTip = copyTitle
         }

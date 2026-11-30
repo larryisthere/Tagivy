@@ -28,11 +28,12 @@ struct VideoCaptureInfo: Equatable, Sendable {
 
     /// Makers some cameras write in capitals, such as CANON, read as a name: Canon. Short ones such as
     /// DJI or JVC stay as they are.
+    /// Short words such as OM or HMD stay in capitals, as they are usually initials.
     private static func displayMake(_ make: String) -> String {
-        guard make.count > 3, make == make.uppercased(), make.rangeOfCharacter(from: .lowercaseLetters) == nil else {
-            return make
-        }
-        return make.capitalized
+        guard make.rangeOfCharacter(from: .lowercaseLetters) == nil else { return make }
+        return make.split(separator: " ")
+            .map { $0.count > 3 ? $0.capitalized : String($0) }
+            .joined(separator: " ")
     }
 }
 
@@ -69,7 +70,8 @@ struct CaptureCoordinate: Equatable, Sendable {
             let integerValue = Double(integerPart) ?? 0
             let fraction = value - integerValue
             switch integerPart.count {
-            case degreeDigits:
+            case 1...degreeDigits:
+                // Degrees, written with or without leading zeros: +48.8584+2.2945/.
                 return sign * value
             case degreeDigits + 2:
                 let degrees = (integerValue / 100).rounded(.down)
@@ -100,11 +102,16 @@ struct CaptureCoordinate: Equatable, Sendable {
 }
 
 extension VideoCaptureInfo {
-    /// Reads the file's metadata, then the clip XML beside it for what the file lacks.
-    static func load(fileURL: URL) async -> VideoCaptureInfo {
+    /// Reads the file's metadata, then the clip XML beside it for what the file lacks. Nil when the
+    /// file's metadata couldn't be read and the XML gave nothing either, so a later look tries again.
+    static func load(fileURL: URL) async -> VideoCaptureInfo? {
         var info = VideoCaptureInfo()
         let asset = AVURLAsset(url: fileURL)
-        if let items = try? await asset.load(.metadata) {
+        let metadata = try? await asset.load(.metadata)
+        // Make, model and location may only be reachable through the common key space.
+        let commonMetadata = (try? await asset.load(.commonMetadata)) ?? []
+        if let metadata {
+            let items = metadata + commonMetadata
             info.cameraMake = await firstString(in: items, for: [
                 .quickTimeMetadataMake, .quickTimeUserDataMake, .commonIdentifierMake,
             ])
@@ -124,6 +131,7 @@ extension VideoCaptureInfo {
             info.cameraMake = device.make
             info.cameraModel = device.model
         }
+        if metadata == nil, info.isEmpty { return nil }
         return info
     }
 

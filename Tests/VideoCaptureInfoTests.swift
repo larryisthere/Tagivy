@@ -22,6 +22,14 @@ final class VideoCaptureInfoTests: XCTestCase {
         XCTAssertEqual(seconds.longitude, -(122 + 45.0 / 60 + 12.0 / 3600), accuracy: 0.000_001)
     }
 
+    func testReadsPointsWrittenWithoutLeadingZeros() throws {
+        let paris = try XCTUnwrap(CaptureCoordinate(iso6709: "+48.8584+2.2945/"))
+        XCTAssertEqual(paris.latitude, 48.8584, accuracy: 0.000_001)
+        XCTAssertEqual(paris.longitude, 2.2945, accuracy: 0.000_001)
+        let equator = try XCTUnwrap(CaptureCoordinate(iso6709: "+5.1234+100.5000/"))
+        XCTAssertEqual(equator.latitude, 5.1234, accuracy: 0.000_001)
+    }
+
     func testRejectsMissingOrEmptyPoints() {
         XCTAssertNil(CaptureCoordinate(iso6709: ""))
         XCTAssertNil(CaptureCoordinate(iso6709: "+00.0000+000.0000/"))
@@ -35,6 +43,7 @@ final class VideoCaptureInfoTests: XCTestCase {
         XCTAssertEqual(VideoCaptureInfo(cameraMake: "CANON", cameraModel: "XF200").camera, "Canon XF200")
         XCTAssertEqual(VideoCaptureInfo(cameraMake: "DJI", cameraModel: "Mini 4 Pro").camera, "DJI Mini 4 Pro")
         XCTAssertEqual(VideoCaptureInfo(cameraMake: "NIKON CORPORATION", cameraModel: "NIKON Z 6").camera, "NIKON Z 6")
+        XCTAssertEqual(VideoCaptureInfo(cameraMake: "HMD GLOBAL", cameraModel: "Nokia 8").camera, "HMD Global Nokia 8")
         XCTAssertNil(VideoCaptureInfo().camera)
         XCTAssertTrue(VideoCaptureInfo().isEmpty)
     }

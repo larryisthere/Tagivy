@@ -120,12 +120,15 @@ final class InspectorTagListTests: XCTestCase {
         inspector.setSelection([video])
         inspector.sectionControl.selectedSegment = 1
         _ = inspector.sectionControl.sendAction(inspector.sectionControl.action, to: inspector.sectionControl.target)
-        for _ in 0..<50 where !loaded { try? await Task.sleep(for: .milliseconds(20)) }
-        try? await Task.sleep(for: .milliseconds(200))
-        window.contentView?.layoutSubtreeIfNeeded()
-        window.displayIfNeeded()
-        try? await Task.sleep(for: .milliseconds(500))
-        window.contentView?.layoutSubtreeIfNeeded()
+        // Wait for the read and the redraw it starts, without a fixed delay.
+        func showsCamera() -> Bool {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return (window.contentView.map(Self.allSubviews) ?? []).contains {
+                ($0 as? NSTextField)?.stringValue == "Apple iPhone 16 Pro"
+            }
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while !showsCamera(), Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
         window.displayIfNeeded()
         XCTAssertTrue(loaded)
         let views = window.contentView.map(Self.allSubviews) ?? []
