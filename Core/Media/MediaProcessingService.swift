@@ -593,18 +593,6 @@ actor MediaProcessingService {
         }
     }
 
-    /// Removes every cached thumbnail. Each one is created again the next time its video is processed.
-    func removeAllThumbnails(fileManager: FileManager = .default) throws {
-        let urls = try fileManager.contentsOfDirectory(
-            at: thumbnailDirectory,
-            includingPropertiesForKeys: nil,
-            options: [.skipsHiddenFiles]
-        )
-        for url in urls where url.pathExtension.lowercased() == "jpg" {
-            try fileManager.removeItem(at: url)
-        }
-    }
-
     func removeUnreferencedThumbnails(
         retaining identifiers: Set<String>,
         fileManager: FileManager = .default

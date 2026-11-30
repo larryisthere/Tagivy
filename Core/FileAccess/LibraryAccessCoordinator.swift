@@ -1823,21 +1823,30 @@ final class LibraryAccessCoordinator {
 
     /// Removes the cached thumbnails and creates them again for the videos that can be read now.
     /// The rest get theirs back when they become available, as with any missing thumbnail.
-    /// During access recovery, which holds media work, the clear waits until recovery ends.
+    /// Access recovery holds media work, so a clear during recovery runs when recovery ends, and
+    /// videos that recovery restored keep their thumbnails, since they stay out of background reads.
     func clearThumbnailCache() async {
         guard recoveryTask == nil else {
             clearsThumbnailCacheAfterRecovery = true
             return
         }
-        guard let mediaService else { return }
+        guard let mediaService,
+              let videos = try? await database.fetchVideos(libraryID: LibraryRecord.primaryID, includeMissing: true)
+        else { return }
+        let heldIDs = recoveredMediaExclusions.blockedIDs
+        let keptThumbnailIDs = Set(videos.filter { heldIDs.contains($0.id) }.compactMap(\.thumbnailID))
         do {
-            try await mediaService.removeAllThumbnails()
+            try await mediaService.removeUnreferencedThumbnails(retaining: keptThumbnailIDs)
         } catch {
             AppLogger.library.error(
                 "Clearing the thumbnail cache failed with category: \(String(describing: type(of: error)), privacy: .public)"
             )
         }
-        guard let videos = try? await database.fetchVideos(libraryID: LibraryRecord.primaryID) else { return }
+        // Recovery may have started while the files were removed; queue the videos once it ends.
+        guard recoveryTask == nil else {
+            clearsThumbnailCacheAfterRecovery = true
+            return
+        }
         startMediaProcessing(videos: videos)
     }
 
