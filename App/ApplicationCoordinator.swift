@@ -41,9 +41,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         includesCheckForUpdates: AppUpdateController.isEnabledInThisBuild
     ))
     private var libraryTags: [TagRecord] = []
-    /// Tags whose shortcut toggle is still being saved, with the selection of a press made meanwhile,
-    /// which runs when the save finishes.
-    private var pendingTagShortcuts: [String: [String]?] = [:]
+    /// Tags whose shortcut toggle is still being saved, with the selections of presses made meanwhile,
+    /// which run in order once it finishes.
+    private var pendingTagShortcuts: [String: [[String]]] = [:]
     private var cachedShortcutBindings: ShortcutBindings?
     private weak var shortcutsSettingsController: ShortcutsSettingsViewController?
 
@@ -303,8 +303,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryAccessCoordinator?.onTagsChanged = { [weak self] tags in
             guard let self else { return }
             libraryViewController.setTags(tags)
+            // Video counts change with every tagging; only the tags themselves change shortcuts.
+            let changesCommands = Self.shortcutRelevant(tags) != Self.shortcutRelevant(libraryTags)
             libraryTags = tags
-            shortcutsDidChange()
+            if changesCommands { shortcutsDidChange() }
         }
         shortcutStore.onChange.append { [weak self] in
             self?.shortcutsDidChange()
@@ -1002,6 +1004,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         NSApp.mainMenu = mainMenu
     }
 
+    private static func shortcutRelevant(_ tags: [TagRecord]) -> [String] {
+        tags.map { "\($0.id)|\($0.name)|\($0.parentID ?? "")|\($0.color ?? "")|\($0.sortOrder)" }
+    }
+
     /// Built once per change of shortcuts or tags, since the grid asks on every key press.
     private func shortcutBindings() -> ShortcutBindings {
         if let cachedShortcutBindings { return cachedShortcutBindings }
@@ -1058,22 +1064,25 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     /// Toggles the tag on the videos. A press while the previous one for the tag is still saving runs
     /// after it, with the selection it was pressed on, so quick presses on different videos all count.
     private func toggleTagFromShortcut(_ tagID: String, videoIDs: [String]) {
-        if pendingTagShortcuts.keys.contains(tagID) {
-            pendingTagShortcuts[tagID] = .some(videoIDs)
+        if pendingTagShortcuts[tagID] != nil {
+            pendingTagShortcuts[tagID]?.append(videoIDs)
             return
         }
         guard let tag = libraryTags.first(where: { $0.id == tagID }),
               let coordinator = libraryAccessCoordinator else { return }
-        pendingTagShortcuts[tagID] = .some(nil)
+        pendingTagShortcuts[tagID] = []
         coordinator.toggleTagAssignment(tag, videoIDs: videoIDs) { [weak self] added in
             guard let self else { return }
-            let queued = pendingTagShortcuts.removeValue(forKey: tagID) ?? nil
+            var queue = pendingTagShortcuts.removeValue(forKey: tagID) ?? []
             if let added, let window = windowController.window {
                 _ = TransientNotice.show(in: window, title: added
                     ? String(localized: "shortcuts.tagAdded", defaultValue: "Added “\(tag.name)”")
                     : String(localized: "shortcuts.tagRemoved", defaultValue: "Removed “\(tag.name)”"))
             }
-            if let queued { toggleTagFromShortcut(tagID, videoIDs: queued) }
+            guard !queue.isEmpty else { return }
+            let next = queue.removeFirst()
+            toggleTagFromShortcut(tagID, videoIDs: next)
+            pendingTagShortcuts[tagID]?.append(contentsOf: queue)
         }
     }
 

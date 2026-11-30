@@ -59,6 +59,7 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSWindow.performClose(_:)), exportFormat: nil)))
         XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSText.copy(_:)), exportFormat: nil)))
         XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSApplication.terminate(_:)), exportFormat: nil)))
+        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(MainMenuActions.undoLastMutation), exportFormat: nil)))
         for format in NLEExportFormat.allCases {
             XCTAssertTrue(ids.contains(ShortcutCommand.menuID(
                 action: #selector(MainMenuActions.exportSelectedVideosToEditor(_:)),
@@ -73,6 +74,9 @@ final class KeyboardShortcutsTests: XCTestCase {
             KeyShortcut(key: "c", modifiers: [.command]),
             KeyShortcut(key: "m", modifiers: [.command]),
             KeyShortcut(key: String(UnicodeScalar(NSDownArrowFunctionKey)!), modifiers: [.command]),
+            KeyShortcut(key: "z", modifiers: [.command]),
+            KeyShortcut(key: String(UnicodeScalar(NSLeftArrowFunctionKey)!), modifiers: [.option]),
+            KeyShortcut(key: "\u{8}", modifiers: [.option]),
         ] {
             XCTAssertNotNil(catalog.reserved[reserved], reserved.displayString)
         }

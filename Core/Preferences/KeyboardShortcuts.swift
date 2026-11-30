@@ -38,6 +38,10 @@ struct KeyShortcut: Hashable, Sendable {
         let usesASCIILayout = !modifiers.intersection([.command, .control, .option]).isEmpty
         func character(shifted: Bool) -> String? {
             let typed = event.characters(byApplyingModifiers: shifted ? [.shift] : [])
+            // A dead key, such as ^ on a French layout, types nothing until the next key.
+            if typed?.isEmpty ?? true {
+                return Self.asciiLayoutCharacter(keyCode: event.keyCode, shifted: shifted)
+            }
             if usesASCIILayout, let typed, !typed.allSatisfy(\.isASCII) {
                 return Self.asciiLayoutCharacter(keyCode: event.keyCode, shifted: shifted) ?? typed
             }
@@ -225,6 +229,8 @@ struct ShortcutCatalog {
         #selector(NSText.copy(_:)),
         #selector(NSText.paste(_:)),
         #selector(NSText.selectAll(_:)),
+        // Command-Z also undoes typing in text fields, so it stays with Undo.
+        #selector(MainMenuActions.undoLastMutation),
     ]
 
     /// Reads the commands from a main menu built with the default shortcuts.
@@ -233,10 +239,29 @@ struct ShortcutCatalog {
         var reserved: [KeyShortcut: String] = [
             KeyShortcut(key: "`", modifiers: [.command]):
                 String(localized: "shortcuts.reserved.cycleWindows", defaultValue: "Cycle Through Windows"),
+        ]
+        // Text fields use these to move, select and delete; a menu command would take them away.
+        let arrows = [NSLeftArrowFunctionKey, NSRightArrowFunctionKey, NSUpArrowFunctionKey, NSDownArrowFunctionKey]
+            .map { String(UnicodeScalar($0)!) }
+        let textEditing = String(localized: "shortcuts.reserved.textEditing", defaultValue: "Text Editing")
+        for arrow in arrows {
+            for modifiers: NSEvent.ModifierFlags in [[.command], [.option], [.command, .shift], [.option, .shift]] {
+                reserved[KeyShortcut(key: arrow, modifiers: modifiers)] = textEditing
+            }
+        }
+        for shortcut in [
+            KeyShortcut(key: "\u{8}", modifiers: [.option]),
+            KeyShortcut(key: "a", modifiers: [.control]),
+            KeyShortcut(key: "e", modifiers: [.control]),
+            KeyShortcut(key: "k", modifiers: [.control]),
+        ] {
+            reserved[shortcut] = textEditing
+        }
+        reserved.merge([
             // The grid opens the selected videos with Command-Down Arrow, as Finder does.
             KeyShortcut(key: String(UnicodeScalar(NSDownArrowFunctionKey)!), modifiers: [.command]):
                 String(localized: .videoActionOpen),
-        ]
+        ]) { _, open in open }
         for (index, topItem) in defaultMenu.items.enumerated() {
             guard let submenu = topItem.submenu else { continue }
             let isAppMenu = index == 0
@@ -416,7 +441,7 @@ struct ShortcutBindings {
             let format = (item.representedObject as? NLEExportMenuChoice)?.format
             let id = ShortcutCommand.menuID(action: action, exportFormat: format)
             guard let command = menuCommands[id] else { continue }
-            if item.isHidden {
+            if item.isHidden, action == #selector(MainMenuActions.zoomInThumbnails) {
                 // ⌘= is a second key for Zoom In while Zoom In keeps its default and no other command uses ⌘=.
                 let alias = MainMenu.zoomInAlias
                 let keepsAlias = shortcut(for: command) == command.defaultShortcut
