@@ -84,6 +84,38 @@ final class MediaProcessingServiceTests: XCTestCase {
         XCTAssertFalse(off.needsReopen(.proVideoFormats))
     }
 
+    // Tagivy downloads Pro Video Formats only over HTTPS from apple.com or cdn-apple.com.
+    func testProVideoFormatsDownloadAcceptsOnlyAppleHTTPSURLs() {
+        let allowed = [
+            "https://updates.cdn-apple.com/2026/macos/x/ProVideoFormats.dmg",
+            "https://support.apple.com/106396",
+            "https://apple.com/a.dmg",
+        ]
+        for string in allowed { XCTAssertTrue(ProVideoFormatsDownload.isAppleURL(URL(string: string)!), string) }
+        let refused = [
+            "http://updates.cdn-apple.com/ProVideoFormats.dmg",
+            "https://apple.com.example.net/ProVideoFormats.dmg",
+            "https://notapple.com/ProVideoFormats.dmg",
+            "https://example.com/apple.com/ProVideoFormats.dmg",
+        ]
+        for string in refused { XCTAssertFalse(ProVideoFormatsDownload.isAppleURL(URL(string: string)!), string) }
+        XCTAssertTrue(ProVideoFormatsDownload.isAppleURL(ProVideoFormatsDownload.knownInstallerURL))
+    }
+
+    // The installer link comes from Apple's support page; links elsewhere are ignored, and a page
+    // without one leaves the known installer.
+    func testProVideoFormatsInstallerIsFoundOnTheSupportPage() {
+        let page = """
+        <a href="https://evil.example.com/ProVideoFormats.dmg">Mirror</a>
+        <a class="button" href="https://updates.cdn-apple.com/2027/macos/001-new/ProVideoFormats.dmg">Download</a>
+        """
+        XCTAssertEqual(
+            ProVideoFormatsDownload.installerURL(inSupportPage: page),
+            URL(string: "https://updates.cdn-apple.com/2027/macos/001-new/ProVideoFormats.dmg")
+        )
+        XCTAssertNil(ProVideoFormatsDownload.installerURL(inSupportPage: "<p>Pro Video Formats 3.2</p>"))
+    }
+
     func testThumbnailCachePrunesOldestFilesToConfiguredLimit() async throws {
         let fixture = try MediaFixture()
         defer { fixture.remove() }

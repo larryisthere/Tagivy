@@ -37,6 +37,19 @@ final class InspectorTagListTests: XCTestCase {
         XCTAssertNotEqual(InspectorTagList.entries(tags), InspectorTagList.entries(tags.reversed()))
     }
 
+    // Tags and Details keep their positions everywhere; Unavailable Videos adds Resolve and opens on it.
+    func testUnavailableVideosAddResolveWithoutReplacingTags() {
+        XCTAssertEqual(InspectorViewController.sectionCount(in: .library), 2)
+        XCTAssertEqual(InspectorViewController.sectionCount(in: .unavailable), 3)
+        XCTAssertEqual(InspectorViewController.initialSegment(in: .library), 0)
+        XCTAssertEqual(InspectorViewController.initialSegment(in: .unavailable), 2)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 0, in: .unavailable), .tags)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 1, in: .unavailable), .details)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 2, in: .unavailable), .resolve)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 0, in: .library), .tags)
+        XCTAssertEqual(InspectorViewController.mode(forSegment: 2, in: .library), .tags)
+    }
+
     private func makeTag(id: String, name: String, videoCount: Int = 0) -> TagRecord {
         TagRecord(
             id: id,

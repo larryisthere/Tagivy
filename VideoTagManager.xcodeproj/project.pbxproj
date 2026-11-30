@@ -67,6 +67,7 @@
 		B7C4000000000000000000B2 /* MainMenuTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B7C4000000000000000000F2 /* MainMenuTests.swift */; };
 		B8D55C07D945D4C28EE0A8BD /* DatabaseStore.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3891FB80CD353B9DEBC4E4AF /* DatabaseStore.swift */; };
 		C172706BE997D15C1D10FF5D /* AuthenticationService.swift in Sources */ = {isa = PBXBuildFile; fileRef = DF4B385CF17799F7594B30A2 /* AuthenticationService.swift */; };
+		C39240323CBCFA059B53E947 /* ProVideoFormatsInstaller.swift in Sources */ = {isa = PBXBuildFile; fileRef = 3F20BE1B97C1D52AC55DDC46 /* ProVideoFormatsInstaller.swift */; };
 		D0109FDB87583764B7BF9312 /* DatabaseError.swift in Sources */ = {isa = PBXBuildFile; fileRef = FEFBAF600C86686F674B5B51 /* DatabaseError.swift */; };
 		D4FE04895A1AB608482B131C /* SidebarModel.swift in Sources */ = {isa = PBXBuildFile; fileRef = C520765DD1E9E7CB1BA8D58C /* SidebarModel.swift */; };
 		DE34B24788E52FD6CB87C1AA /* SettingsView.swift in Sources */ = {isa = PBXBuildFile; fileRef = 1C41AD9187D543FB0D85B6AD /* SettingsView.swift */; };
@@ -99,6 +100,7 @@
 		267661C5A9D6E35F02D7041E /* LibraryRuleBarViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = LibraryRuleBarViewController.swift; path = Library/LibraryRuleBarViewController.swift; sourceTree = "<group>"; };
 		28EE52ACCC723EABBA98ECF0 /* AppUpdateController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = AppUpdateController.swift; sourceTree = "<group>"; };
 		3891FB80CD353B9DEBC4E4AF /* DatabaseStore.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DatabaseStore.swift; path = Database/DatabaseStore.swift; sourceTree = "<group>"; };
+		3F20BE1B97C1D52AC55DDC46 /* ProVideoFormatsInstaller.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ProVideoFormatsInstaller.swift; path = Media/ProVideoFormatsInstaller.swift; sourceTree = "<group>"; };
 		44AF8E8E0BCA58C395F60A5F /* DatabaseStoreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = DatabaseStoreTests.swift; sourceTree = "<group>"; };
 		480AAB545D565E60839B7D93 /* FSEventsWatcher.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = FSEventsWatcher.swift; path = Scanning/FSEventsWatcher.swift; sourceTree = "<group>"; };
 		4BE57EA82D27A64C7E43A55F /* VideoFileDiscoveryTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoFileDiscoveryTests.swift; sourceTree = "<group>"; };
@@ -302,6 +304,7 @@
 				E79399E5183176F7612B12A1 /* LibraryQuery.swift */,
 				BE454120272DA2EE5504ABDC /* AppUpdateFlow.swift */,
 				D3D084F98A12DB894AB20827 /* FormatExtensions.swift */,
+				3F20BE1B97C1D52AC55DDC46 /* ProVideoFormatsInstaller.swift */,
 			);
 			path = Core;
 			sourceTree = "<group>";
@@ -485,6 +488,7 @@
 				FF593B1591B6EA0348CA8F92 /* AppUpdateFlow.swift in Sources */,
 				082DED077F6B055786AA29E7 /* UpdateStatusView.swift in Sources */,
 				2682006E771B5126944BA1EA /* FormatExtensions.swift in Sources */,
+				C39240323CBCFA059B53E947 /* ProVideoFormatsInstaller.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};

@@ -1,6 +1,12 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "settings.formats.install" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Install…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "安装…" } } } },
+    "settings.formats.downloading" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Downloading" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在下载" } } } },
+    "settings.formats.cancel" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Cancel" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "取消" } } } },
+    "settings.formats.finishInInstaller" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Finish in the installer" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "请在安装器中完成" } } } },
+    "settings.formats.tryAgain" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Try Again" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重试" } } } },
+    "settings.formats.downloadFailed" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Couldn't download" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "下载失败" } } } },
     "settings.formats.quickLookVideo.github" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Free Version on GitHub" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "GitHub 免费版" } } } },
     "settings.formats.support" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Format Support" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "格式支持" } } } },
     "settings.formats.unsupported" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Not supported" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "不支持" } } } },
@@ -1456,74 +1462,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "视频编码"
-          }
-        }
-      }
-    },
-    "detail.accessAvailable" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Available"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "可以访问"
-          }
-        }
-      }
-    },
-    "detail.accessOffline" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Currently offline"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前离线"
-          }
-        }
-      }
-    },
-    "detail.accessOfflineNamed" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Currently offline · “%@” is not connected"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "当前离线 · “%@”未连接"
-          }
-        }
-      }
-    },
-    "detail.accessStatus" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Access Status"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "访问状态"
           }
         }
       }

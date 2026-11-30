@@ -167,6 +167,7 @@ struct PrivacySettingsView: View {
 /// followed by the extensions that add them, with what each adds and how to get it.
 struct FormatsSettingsView: View {
     @ObservedObject var monitor: FormatExtensionMonitor
+    @ObservedObject var installer: ProVideoFormatsInstaller
     let open: (URL) -> Void
 
     var body: some View {
@@ -234,11 +235,46 @@ struct FormatsSettingsView: View {
         }
     }
 
+    /// Tagivy downloads Apple's installer and opens it; the user installs with Apple's installer.
+    @ViewBuilder
+    private var proVideoFormatsInstall: some View {
+        switch installer.phase {
+        case .idle:
+            Button(String(localized: "settings.formats.install", defaultValue: "Install…")) {
+                installer.install()
+            }
+        case let .downloading(fraction):
+            HStack(spacing: 8) {
+                ProgressView(value: fraction ?? 0)
+                    .progressViewStyle(.linear)
+                    .frame(width: 90)
+                    .accessibilityLabel(String(localized: "settings.formats.downloading", defaultValue: "Downloading"))
+                Button(String(localized: "settings.formats.cancel", defaultValue: "Cancel")) {
+                    installer.cancel()
+                }
+            }
+        case .openedInstaller:
+            Text(String(localized: "settings.formats.finishInInstaller", defaultValue: "Finish in the installer"))
+                .foregroundStyle(.secondary)
+        case .failed:
+            VStack(alignment: .trailing, spacing: 2) {
+                Button(String(localized: "settings.formats.tryAgain", defaultValue: "Try Again")) {
+                    installer.install()
+                }
+                Text(String(localized: "settings.formats.downloadFailed", defaultValue: "Couldn't download"))
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+            }
+        }
+    }
+
     /// Get, Enable, or how far along the extension is.
     @ViewBuilder
     private func action(for formatExtension: FormatExtension) -> some View {
         let state = monitor.state
-        if state.installedExtensions.contains(formatExtension) == false {
+        if state.installedExtensions.contains(formatExtension) == false, formatExtension == .proVideoFormats {
+            proVideoFormatsInstall
+        } else if state.installedExtensions.contains(formatExtension) == false {
             Button(String(localized: "settings.formats.get", defaultValue: "Get")) {
                 open(formatExtension.getURL)
             }

@@ -185,6 +185,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case .formats:
             settingsHostingController(FormatsSettingsView(
                 monitor: FormatExtensionMonitor.shared,
+                installer: ProVideoFormatsInstaller.shared,
                 open: { NSWorkspace.shared.open($0) }
             ))
         case .updates:

@@ -9,7 +9,7 @@ enum InspectorBrowsingContext: Equatable {
 
 @MainActor
 final class InspectorViewController: NSViewController {
-    private enum Mode {
+    enum Mode: Equatable {
         case tags
         case resolve
         case details
@@ -248,13 +248,11 @@ final class InspectorViewController: NSViewController {
         browsingContext = context
         closeNewTagPopover()
         sectionControl.isHidden = context == .scanResults
-        sectionControl.setLabel(
-            context == .unavailable
-                ? String(localized: "inspector.resolve", defaultValue: "Resolve")
-                : String(localized: .inspectorTags),
-            forSegment: 0
-        )
-        sectionControl.selectedSegment = 0
+        sectionControl.segmentCount = Self.sectionCount(in: context)
+        if context == .unavailable {
+            sectionControl.setLabel(String(localized: "inspector.resolve", defaultValue: "Resolve"), forSegment: 2)
+        }
+        sectionControl.selectedSegment = Self.initialSegment(in: context)
         renderSelection()
         scheduleInitialTagStateLoadIfNeeded()
     }
@@ -387,19 +385,6 @@ final class InspectorViewController: NSViewController {
 
         unknownFieldValue = video.metadataStatus == .completed ? "—" : String(localized: .detailMediaUnavailable)
         addFilename(video.filename)
-        let accessStatus: String
-        switch video.accessPresentation {
-        case .none:
-            accessStatus = String(localized: .detailAccessAvailable)
-        case .offline:
-            if let sourceName = offlineSourceName(video), sourceName.isEmpty == false {
-                accessStatus = String(localized: .detailAccessOfflineNamed(sourceName))
-            } else {
-                accessStatus = String(localized: .detailAccessOffline)
-            }
-        case .cloud, .accessNeedsVerification, .unavailable:
-            accessStatus = video.accessPresentation.accessibilityLabel ?? String(localized: .detailAccessAvailable)
-        }
         let media = video.mediaSourceInfo
         let lastKnownLocation = lastKnownLocationDisplay(for: video)
         let fileFields: [(String, String)] = [
@@ -415,7 +400,6 @@ final class InspectorViewController: NSViewController {
                 (String(localized: .detailDuration), formattedDuration(video.duration)),
                 (String(localized: .detailCreated), formattedDate(video.creationDate)),
                 (String(localized: .detailModified), formattedDate(video.modificationDate)),
-                (String(localized: .detailAccessStatus), accessStatus),
                 (video.availability == .unavailable
                     ? lastKnownLocation.title
                     : String(localized: .detailPath),
@@ -459,8 +443,26 @@ final class InspectorViewController: NSViewController {
     }
 
     private var mode: Mode {
-        if sectionControl.selectedSegment == 1 { return .details }
-        return browsingContext == .unavailable ? .resolve : .tags
+        Self.mode(forSegment: sectionControl.selectedSegment, in: browsingContext)
+    }
+
+    /// Tags and Details are always the first two sections; Unavailable Videos adds Resolve after them,
+    /// so a section keeps its position when the context changes.
+    nonisolated static func sectionCount(in context: InspectorBrowsingContext) -> Int {
+        context == .unavailable ? 3 : 2
+    }
+
+    /// Unavailable Videos opens on Resolve; elsewhere the Inspector opens on Tags.
+    nonisolated static func initialSegment(in context: InspectorBrowsingContext) -> Int {
+        context == .unavailable ? 2 : 0
+    }
+
+    nonisolated static func mode(forSegment segment: Int, in context: InspectorBrowsingContext) -> Mode {
+        switch segment {
+        case 1: .details
+        case 2 where context == .unavailable: .resolve
+        default: .tags
+        }
     }
 
     private func addScanCandidateDetails(_ candidates: [ScannedVideoCandidate]) {
@@ -1198,7 +1200,7 @@ final class InspectorViewController: NSViewController {
     /// Add Tags in the Video menu: shows the Tags section and puts the cursor in its search field,
     /// where typing finds a tag or offers to create it.
     var canFocusTagInput: Bool {
-        browsingContext == .library && selectedVideos.isEmpty == false
+        browsingContext != .scanResults && selectedVideos.isEmpty == false
     }
 
     func focusTagInput() {
