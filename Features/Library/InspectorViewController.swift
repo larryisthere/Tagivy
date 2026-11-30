@@ -881,12 +881,12 @@ final class InspectorViewController: NSViewController {
         captureInfoLoadingKey = key
         captureInfoTask?.cancel()
         captureInfoTask = Task { [weak self] in
-            let info = await loadCaptureInfo(video)
+            let loaded = await loadCaptureInfo(video)
             guard let self, !Task.isCancelled else { return }
             captureInfoLoadingKey = nil
             // A file that can't be read now isn't read again on every redraw; the key changes once its
             // media becomes readable.
-            let info = info ?? VideoCaptureInfo()
+            let info = loaded ?? VideoCaptureInfo()
             if captureInfoCache.count > 500 { captureInfoCache.removeAll() }
             captureInfoCache[key] = info
             // The sections are added below the ones already shown, so a text selection there stays.
