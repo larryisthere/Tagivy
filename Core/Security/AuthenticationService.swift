@@ -73,9 +73,9 @@ struct AuthenticationService: Authenticating {
             } catch {
                 let code = (error as NSError).code
                 AppLogger.security.notice("Lock screen password not accepted, code \(code, privacy: .public)")
-                // Open Directory reports credential problems (wrong password, locked account) in
-                // the 5000s; anything else means it couldn't check the password at all.
-                return (5000..<6000).contains(code) ? .rejected : .unavailable
+                // Only a wrong password is a rejection. Anything else (an expired password, a
+                // directory that can't be reached) goes to the system dialog instead.
+                return code == kODErrorCredentialsInvalid.rawValue ? .rejected : .unavailable
             }
         }.value
     }

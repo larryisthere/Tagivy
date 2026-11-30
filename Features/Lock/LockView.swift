@@ -53,7 +53,8 @@ struct LockView: View {
                         text: $password,
                         isEnabled: !isVerifying,
                         focusRequest: passwordRejections,
-                        onSubmit: submit
+                        onSubmit: submit,
+                        onCancel: cancelPassword
                     )
                     .frame(width: 224)
                     .modifier(Shake(animatableData: CGFloat(passwordRejections)))
@@ -174,6 +175,8 @@ private struct PasswordField: NSViewRepresentable {
     /// The field takes keyboard focus when it appears and whenever this changes.
     let focusRequest: Int
     let onSubmit: () -> Void
+    /// Escape; the field editor keeps it from reaching the view's exit command.
+    let onCancel: (() -> Void)?
 
     func makeCoordinator() -> Coordinator { Coordinator(self) }
 
@@ -186,7 +189,7 @@ private struct PasswordField: NSViewRepresentable {
         field.delegate = context.coordinator
         field.target = context.coordinator
         field.action = #selector(Coordinator.submit)
-        DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+        DispatchQueue.main.async { Self.focus(field) }
         return field
     }
 
@@ -196,8 +199,19 @@ private struct PasswordField: NSViewRepresentable {
         field.isEnabled = isEnabled
         if context.coordinator.focusRequest != focusRequest {
             context.coordinator.focusRequest = focusRequest
-            DispatchQueue.main.async { field.window?.makeFirstResponder(field) }
+            DispatchQueue.main.async { Self.focus(field) }
         }
+    }
+
+    /// Focuses the field with typing limited to Roman keyboards from the first keystroke.
+    private static func focus(_ field: NSSecureTextField) {
+        guard field.window?.makeFirstResponder(field) == true else { return }
+        restrictToRomanInput(field)
+    }
+
+    fileprivate static func restrictToRomanInput(_ field: NSTextField) {
+        let editor = field.currentEditor() as? NSTextView
+        editor?.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
     }
 
     @MainActor
@@ -211,8 +225,16 @@ private struct PasswordField: NSViewRepresentable {
         }
 
         func controlTextDidBeginEditing(_ notification: Notification) {
-            let editor = (notification.object as? NSTextField)?.currentEditor() as? NSTextView
-            editor?.inputContext?.allowedInputSourceLocales = [NSAllRomanInputSourcesLocaleIdentifier]
+            guard let field = notification.object as? NSTextField else { return }
+            PasswordField.restrictToRomanInput(field)
+        }
+
+        func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+            guard selector == #selector(NSResponder.cancelOperation(_:)), let onCancel = parent.onCancel else {
+                return false
+            }
+            onCancel()
+            return true
         }
 
         func controlTextDidChange(_ notification: Notification) {
