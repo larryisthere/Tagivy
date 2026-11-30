@@ -178,13 +178,16 @@ final class ThumbnailCacheModel: ObservableObject {
     }
 
     /// Clears the cache, then follows the size while thumbnails are created again, until it settles.
+    /// The first thumbnail can take a while, so an empty cache keeps being checked for up to a minute.
     func clear() async {
         await clearCache()
         var unchangedChecks = 0
-        while unchangedChecks < 3 {
+        var checks = 0
+        while unchangedChecks < 3, checks < 30 {
             let previous = size
             await refresh()
-            unchangedChecks = size == previous ? unchangedChecks + 1 : 0
+            checks += 1
+            unchangedChecks = size == previous && size != 0 ? unchangedChecks + 1 : 0
             try? await Task.sleep(for: .seconds(2))
         }
     }

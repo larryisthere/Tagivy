@@ -409,6 +409,7 @@ final class LibraryAccessCoordinator {
     private var relocationCaptureTask: Task<Void, Never>?
     private var maintenanceReplay = RecoveryMaintenanceReplay()
     private var recoveredMediaExclusions = RecoveryMediaExclusions()
+    private var clearsThumbnailCacheAfterRecovery = false
     private var maintenanceGeneration: UUID?
     private var maintenanceTask: Task<Void, Never>?
     private var maintenanceDebounceTask: Task<Void, Never>?
@@ -666,6 +667,10 @@ final class LibraryAccessCoordinator {
                     relocationEvents[key]?.resumeAfterRecovery(at: ContinuousClock().now)
                 }
                 if maintenanceReplay.takePending() { scheduleMaintenance() }
+                if clearsThumbnailCacheAfterRecovery {
+                    clearsThumbnailCacheAfterRecovery = false
+                    await clearThumbnailCache()
+                }
                 publishRecoveryStatus()
                 if let locations = try? await database.fetchVideoLocations() {
                     scheduleIndexedRelocationCapture(locations: locations, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys))
@@ -1818,7 +1823,12 @@ final class LibraryAccessCoordinator {
 
     /// Removes the cached thumbnails and creates them again for the videos that can be read now.
     /// The rest get theirs back when they become available, as with any missing thumbnail.
+    /// During access recovery, which holds media work, the clear waits until recovery ends.
     func clearThumbnailCache() async {
+        guard recoveryTask == nil else {
+            clearsThumbnailCacheAfterRecovery = true
+            return
+        }
         guard let mediaService else { return }
         do {
             try await mediaService.removeAllThumbnails()
