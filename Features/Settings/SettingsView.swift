@@ -4,6 +4,7 @@ import SwiftUI
 /// Settings panes, in toolbar order.
 enum SettingsPane: String, CaseIterable {
     case general
+    case shortcuts
     case importOptions
     case privacy
     case formats
@@ -12,6 +13,7 @@ enum SettingsPane: String, CaseIterable {
     var title: String {
         switch self {
         case .general: String(localized: "settings.general", defaultValue: "General")
+        case .shortcuts: String(localized: "settings.shortcuts", defaultValue: "Shortcuts")
         case .importOptions: String(localized: .settingsImport)
         case .privacy: String(localized: .settingsPrivacy)
         case .formats: String(localized: "settings.formats", defaultValue: "Formats")
@@ -22,6 +24,7 @@ enum SettingsPane: String, CaseIterable {
     var systemImage: String {
         switch self {
         case .general: "gearshape"
+        case .shortcuts: "keyboard"
         case .importOptions: "tray.and.arrow.down"
         case .privacy: "hand.raised"
         case .formats: "film.stack"

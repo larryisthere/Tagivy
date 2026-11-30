@@ -89,12 +89,12 @@ final class SidebarFilterNode {
     let filter: LibraryFilter
     let videoCount: Int
 
-    var shortcutHint: String? {
+    @MainActor var shortcutHint: String? {
         switch filter {
-        case .all: "⌘1"
-        case .recent: "⌘2"
-        case .untagged: "⌘3"
-        case .unavailable: "⌘4"
+        case .all: ShortcutHints.text(for: #selector(MainMenuActions.showAllVideos), default: "⌘1")
+        case .recent: ShortcutHints.text(for: #selector(MainMenuActions.showRecentVideos), default: "⌘2")
+        case .untagged: ShortcutHints.text(for: #selector(MainMenuActions.showUntaggedVideos), default: "⌘3")
+        case .unavailable: ShortcutHints.text(for: #selector(MainMenuActions.showUnavailableVideos), default: "⌘4")
         case .tag, .tags: nil
         }
     }

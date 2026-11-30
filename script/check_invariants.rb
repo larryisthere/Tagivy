@@ -117,7 +117,8 @@ ALERT_PRESENTERS = [
   "Features/Library/InspectorViewController.swift", # remove unavailable videos
   "Features/Library/LibrarySplitViewController.swift", # smart filter save / leave / delete
   "Features/Library/SidebarViewController.swift", # name a new tag
-  "Features/Library/VideoGridViewController.swift" # remove records
+  "Features/Library/VideoGridViewController.swift", # remove records
+  "Features/Settings/ShortcutsSettingsViewController.swift" # replace a taken shortcut / restore defaults
 ].freeze
 
 check("NSAlert is only for prompts that need a decision; notices use the shared transient notice") do

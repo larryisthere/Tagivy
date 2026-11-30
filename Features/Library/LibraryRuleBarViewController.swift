@@ -45,6 +45,17 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     private let chipStack = NSStackView()
     private let actionStack = NSStackView()
     private weak var addFilterButton: NSButton?
+
+    func refreshShortcutHints() {
+        addFilterButton?.toolTip = Self.addFilterToolTip()
+    }
+
+    private static func addFilterToolTip() -> String {
+        guard let shortcut = ShortcutHints.text(for: #selector(MainMenuActions.presentAddFilterMenu), default: "⇧⌘F") else {
+            return String(localized: "filter.addTooltip", defaultValue: "Add Filter Condition")
+        }
+        return String(localized: "filter.addShortcutTooltip", defaultValue: "Add Filter Condition (\(shortcut))")
+    }
     private var activePopover: NSPopover?
 
     override func loadView() {
@@ -215,10 +226,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             addFilter.action = #selector(showAddFilterMenu(_:))
             addFilter.setAccessibilityLabel(addFilterTitle)
         }
-        addFilter.toolTip = String(
-            localized: "filter.addShortcutTooltip",
-            defaultValue: "Add Filter Condition (⇧⌘F)"
-        )
+        addFilter.toolTip = Self.addFilterToolTip()
         addFilterButton = addFilter
         chipStack.addArrangedSubview(addFilter)
 
