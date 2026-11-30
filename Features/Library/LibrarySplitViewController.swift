@@ -1544,7 +1544,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         set { inspectorViewController.onShowFormatsSettings = newValue }
     }
 
-    /// Reads the camera and location of the video Details shows.
     var captureInfo: ((VideoRecord) async -> VideoCaptureInfo?)? {
         get { inspectorViewController.loadCaptureInfo }
         set { inspectorViewController.loadCaptureInfo = newValue }

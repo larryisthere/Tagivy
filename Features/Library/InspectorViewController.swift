@@ -156,6 +156,7 @@ final class InspectorViewController: NSViewController {
         map.toolTip = String(localized: "detail.showInMaps", defaultValue: "Show in Maps")
         map.setAccessibilityLabel(String(localized: "detail.showInMaps", defaultValue: "Show in Maps"))
         map.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(showLocationInMaps)))
+        map.onPress = { [weak self] in self?.showLocationInMaps() }
         map.heightAnchor.constraint(equalToConstant: 140).isActive = true
         return map
     }()
@@ -484,17 +485,7 @@ final class InspectorViewController: NSViewController {
         )
         // Shown only for some videos, so they come last and the sections above keep their place.
         if let captureInfo = captureInfo(for: video) {
-            if let camera = captureInfo.camera {
-                addDetailSection(.capture, fields: [(String(localized: "detail.camera", defaultValue: "Camera"), camera)])
-            }
-            if let coordinate = captureInfo.coordinate {
-                // A collapsed Location doesn't load its map.
-                addDetailSection(
-                    .location,
-                    fields: [],
-                    accessory: collapsedDetailSections.contains(.location) ? nil : locationView(showing: coordinate)
-                )
-            }
+            addCaptureSections(captureInfo)
         }
         updateDetailDisclosureButton()
         updateScrollDocumentSize()
@@ -868,6 +859,20 @@ final class InspectorViewController: NSViewController {
 
     /// The capture info of the video, once read; the first call for a video starts reading it and shows
     /// Details again when it arrives.
+    private func addCaptureSections(_ captureInfo: VideoCaptureInfo) {
+        if let camera = captureInfo.camera {
+            addDetailSection(.capture, fields: [(String(localized: "detail.camera", defaultValue: "Camera"), camera)])
+        }
+        if let coordinate = captureInfo.coordinate {
+            // A collapsed Location doesn't load its map.
+            addDetailSection(
+                .location,
+                fields: [],
+                accessory: collapsedDetailSections.contains(.location) ? nil : locationView(showing: coordinate)
+            )
+        }
+    }
+
     private func captureInfo(for video: VideoRecord) -> VideoCaptureInfo? {
         // The read status is part of the key: once a media extension makes the video readable, read again.
         let key = "\(video.id)|\(String(describing: video.modificationDate))|\(video.metadataStatus)"
@@ -879,17 +884,23 @@ final class InspectorViewController: NSViewController {
             let info = await loadCaptureInfo(video)
             guard let self, !Task.isCancelled else { return }
             captureInfoLoadingKey = nil
-            guard let info else { return }
+            // A file that can't be read now isn't read again on every redraw; the key changes once its
+            // media becomes readable.
+            let info = info ?? VideoCaptureInfo()
             if captureInfoCache.count > 500 { captureInfoCache.removeAll() }
             captureInfoCache[key] = info
-            if !info.isEmpty, selectedVideo?.id == video.id, mode == .details {
-                renderSelection()
-            }
+            // The sections are added below the ones already shown, so a text selection there stays.
+            guard !info.isEmpty, selectedVideo?.id == video.id, mode == .details,
+                  renderedDetailSections.contains(.file),
+                  !renderedDetailSections.contains(.capture), !renderedDetailSections.contains(.location)
+            else { return }
+            addCaptureSections(info)
+            updateDetailDisclosureButton()
+            updateScrollDocumentSize()
         }
         return nil
     }
 
-    /// The map with the point's coordinates under it.
     private func locationView(showing coordinate: CaptureCoordinate) -> NSView {
         let coordinates = NSTextField(labelWithString: coordinate.displayString)
         coordinates.font = .systemFont(ofSize: 11)
@@ -916,7 +927,6 @@ final class InspectorViewController: NSViewController {
         return map
     }
 
-    /// Clicking the map opens the point in the Maps app.
     @objc private func showLocationInMaps() {
         guard let mapCoordinate,
               let point = Optional(String(format: "%.6f,%.6f", locale: Locale(identifier: "en_US_POSIX"), mapCoordinate.latitude, mapCoordinate.longitude)),
@@ -1761,6 +1771,8 @@ enum InspectorTagList {
 /// The Location map. Its region is applied once the view has its size, since MapKit fits a region to
 /// the view's shape and a region set while it is still zero-sized can come out at the wrong zoom.
 private final class LocationMapView: MKMapView {
+    /// VoiceOver's press, which doesn't reach the click gesture.
+    var onPress: (() -> Void)?
     var shownRegion: MKCoordinateRegion? {
         didSet { applyRegion() }
     }
@@ -1769,6 +1781,11 @@ private final class LocationMapView: MKMapView {
     override func layout() {
         super.layout()
         if bounds.size != appliedSize { applyRegion() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPress?()
+        return onPress != nil
     }
 
     private func applyRegion() {
