@@ -409,6 +409,7 @@ final class LibraryAccessCoordinator {
     private var relocationCaptureTask: Task<Void, Never>?
     private var maintenanceReplay = RecoveryMaintenanceReplay()
     private var recoveredMediaExclusions = RecoveryMediaExclusions()
+    private var clearsThumbnailCacheAfterRecovery = false
     private var maintenanceGeneration: UUID?
     private var maintenanceTask: Task<Void, Never>?
     private var maintenanceDebounceTask: Task<Void, Never>?
@@ -666,6 +667,10 @@ final class LibraryAccessCoordinator {
                     relocationEvents[key]?.resumeAfterRecovery(at: ContinuousClock().now)
                 }
                 if maintenanceReplay.takePending() { scheduleMaintenance() }
+                if clearsThumbnailCacheAfterRecovery {
+                    clearsThumbnailCacheAfterRecovery = false
+                    await clearThumbnailCache()
+                }
                 publishRecoveryStatus()
                 if let locations = try? await database.fetchVideoLocations() {
                     scheduleIndexedRelocationCapture(locations: locations, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys))
@@ -1809,6 +1814,46 @@ final class LibraryAccessCoordinator {
         offlineSourceNameByVideoID[video.id]
     }
 
+    /// The folder of cached thumbnails, shown in Settings.
+    var thumbnailCacheDirectory: URL? { mediaService?.thumbnailDirectory }
+
+    func thumbnailCacheSize() async -> Int64? {
+        try? await mediaService?.cacheSize()
+    }
+
+    /// Removes the cached thumbnails and creates them again for the videos that can be read now.
+    /// The rest get theirs back when they become available, as with any missing thumbnail.
+    /// Access recovery holds media work, so a clear during recovery runs when recovery ends, and
+    /// videos that recovery restored keep their thumbnails, since they stay out of background reads.
+    func clearThumbnailCache() async {
+        guard recoveryTask == nil else {
+            clearsThumbnailCacheAfterRecovery = true
+            return
+        }
+        guard let mediaService,
+              let videos = try? await database.fetchVideos(libraryID: LibraryRecord.primaryID, includeMissing: true)
+        else { return }
+        let heldIDs = recoveredMediaExclusions.blockedIDs
+        var keptThumbnailIDs = Set(videos.filter { heldIDs.contains($0.id) }.compactMap(\.thumbnailID))
+        // A held video removed with Undo still available comes back with the thumbnail it had.
+        if case let .videoRemoval(snapshot) = lastUndoMutation {
+            keptThumbnailIDs.formUnion(snapshot.videos.filter { heldIDs.contains($0.id) }.compactMap(\.thumbnailID))
+        }
+        do {
+            try await mediaService.removeUnreferencedThumbnails(retaining: keptThumbnailIDs)
+        } catch {
+            AppLogger.library.error(
+                "Clearing the thumbnail cache failed with category: \(String(describing: type(of: error)), privacy: .public)"
+            )
+        }
+        // Recovery may have started while the files were removed; queue the videos once it ends.
+        guard recoveryTask == nil else {
+            clearsThumbnailCacheAfterRecovery = true
+            return
+        }
+        startMediaProcessing(videos: videos)
+    }
+
     func thumbnailURL(for video: VideoRecord) -> URL? {
         guard let thumbnailID = video.thumbnailID else { return nil }
         return mediaService?.thumbnailURL(for: thumbnailID)
@@ -2458,6 +2503,13 @@ final class LibraryAccessCoordinator {
                 undoManager.removeAllActions()
                 lastUndoMutation = nil
                 onVideoRemovalRestored?(restoredVideoIDs)
+                // A thumbnail may have been cleared or pruned while the videos were removed;
+                // processing recreates only the missing ones.
+                var restoredVideos: [VideoRecord] = []
+                for id in restoredVideoIDs {
+                    if let video = try? await database.fetchVideo(id: id) { restoredVideos.append(video) }
+                }
+                startMediaProcessing(videos: restoredVideos)
             } catch {
                 undoManager.removeAllActions()
                 installVideoRemovalUndo(snapshot)

@@ -101,6 +101,8 @@ private struct SettingsPaneForm<Content: View>: View {
 
 struct GeneralSettingsView: View {
     @ObservedObject var preferences: PreferencesStore
+    @ObservedObject var thumbnailCache: ThumbnailCacheModel
+    @State private var confirmsClearingCache = false
 
     var body: some View {
         SettingsPaneForm {
@@ -111,7 +113,88 @@ struct GeneralSettingsView: View {
                     }
                 }
             }
+
+            Section {
+                LabeledContent {
+                    HStack {
+                        Button(String(localized: "settings.thumbnailCache.showInFinder", defaultValue: "Show in Finder")) {
+                            thumbnailCache.showInFinder()
+                        }
+                        Button(String(localized: "settings.thumbnailCache.clear", defaultValue: "Clear…")) {
+                            confirmsClearingCache = true
+                        }
+                        .disabled(thumbnailCache.size == 0)
+                    }
+                } label: {
+                    Text(String(localized: "settings.thumbnailCache", defaultValue: "Thumbnail Cache"))
+                    Text(thumbnailCache.size.map {
+                        ByteCountFormatter.string(fromByteCount: $0, countStyle: .file)
+                    } ?? " ")
+                }
+            }
         }
+        .task { await thumbnailCache.refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
+            Task { await thumbnailCache.refresh() }
+        }
+        .alert(
+            String(localized: "settings.thumbnailCache.clear.title", defaultValue: "Clear the thumbnail cache?"),
+            isPresented: $confirmsClearingCache
+        ) {
+            Button(String(localized: "settings.thumbnailCache.clear.confirm", defaultValue: "Clear"), role: .destructive) {
+                Task { await thumbnailCache.clear() }
+            }
+            Button(String(localized: "settings.thumbnailCache.clear.cancel", defaultValue: "Cancel"), role: .cancel) {}
+        } message: {
+            Text(String(
+                localized: "settings.thumbnailCache.clear.message",
+                defaultValue: "Tagivy creates the thumbnails again from your videos. Videos on a disconnected drive or still in iCloud get theirs back when they're available."
+            ))
+        }
+    }
+}
+
+/// The size of the thumbnail cache, and clearing it, for the General pane.
+@MainActor
+final class ThumbnailCacheModel: ObservableObject {
+    @Published private(set) var size: Int64?
+    private let measure: () async -> Int64?
+    private let clearCache: () async -> Void
+    private let directory: () -> URL?
+
+    init(
+        measure: @escaping () async -> Int64?,
+        clear: @escaping () async -> Void,
+        directory: @escaping () -> URL?
+    ) {
+        self.measure = measure
+        clearCache = clear
+        self.directory = directory
+    }
+
+    func refresh() async {
+        let size = await measure()
+        if self.size != size { self.size = size }
+    }
+
+    /// Clears the cache, then follows the size while thumbnails are created again, until it settles.
+    /// The first thumbnail can take a while, so an empty cache keeps being checked for up to a minute.
+    func clear() async {
+        await clearCache()
+        var unchangedChecks = 0
+        var checks = 0
+        while unchangedChecks < 3, checks < 30 {
+            let previous = size
+            await refresh()
+            checks += 1
+            unchangedChecks = size == previous && size != 0 ? unchangedChecks + 1 : 0
+            try? await Task.sleep(for: .seconds(2))
+        }
+    }
+
+    func showInFinder() {
+        guard let directory = directory() else { return }
+        NSWorkspace.shared.activateFileViewerSelecting([directory])
     }
 }
 

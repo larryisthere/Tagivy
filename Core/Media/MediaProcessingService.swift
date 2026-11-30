@@ -64,7 +64,8 @@ enum SharpThumbnailSize {
 actor MediaProcessingService {
     static let defaultMaximumCacheBytes: Int64 = 2 * 1_024 * 1_024 * 1_024
 
-    private let thumbnailDirectory: URL
+    /// The folder that holds the cached thumbnails.
+    nonisolated let thumbnailDirectory: URL
     private let maximumCacheBytes: Int64
     private var lastPrunedAt = Date()
 
@@ -578,6 +579,17 @@ actor MediaProcessingService {
             if fileManager.fileExists(atPath: url.path) {
                 try fileManager.removeItem(at: url)
             }
+        }
+    }
+
+    /// The size of the cached thumbnails on disk.
+    func cacheSize(fileManager: FileManager = .default) throws -> Int64 {
+        try fileManager.contentsOfDirectory(
+            at: thumbnailDirectory,
+            includingPropertiesForKeys: [.totalFileAllocatedSizeKey],
+            options: [.skipsHiddenFiles]
+        ).reduce(Int64(0)) { total, url in
+            total + Int64((try? url.resourceValues(forKeys: [.totalFileAllocatedSizeKey]))?.totalFileAllocatedSize ?? 0)
         }
     }
 

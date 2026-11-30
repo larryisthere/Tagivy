@@ -751,4 +751,27 @@ final class ModeSearchFieldCell: NSSearchFieldCell {
     override func cancelButtonRect(forBounds rect: NSRect) -> NSRect {
         super.cancelButtonRect(forBounds: rect).offsetBy(dx: -Self.modeButtonWidth, dy: 0)
     }
+
+    /// The standard bezel draws a ring outside the field's frame, which makes the field look taller than
+    /// the segmented control beside it. This capsule stays inside the frame, as the shortcut field does.
+    override func draw(withFrame cellFrame: NSRect, in controlView: NSView) {
+        let path = Self.capsule(in: cellFrame.insetBy(dx: 0.5, dy: 0.5))
+        NSColor.textBackgroundColor.setFill()
+        path.fill()
+        NSColor.separatorColor.setStroke()
+        path.stroke()
+        drawInterior(withFrame: cellFrame, in: controlView)
+    }
+
+    override func drawFocusRingMask(withFrame cellFrame: NSRect, in controlView: NSView) {
+        Self.capsule(in: cellFrame).fill()
+    }
+
+    override func focusRingMaskBounds(forFrame cellFrame: NSRect, in controlView: NSView) -> NSRect {
+        cellFrame
+    }
+
+    private static func capsule(in rect: NSRect) -> NSBezierPath {
+        NSBezierPath(roundedRect: rect, xRadius: rect.height / 2, yRadius: rect.height / 2)
+    }
 }
