@@ -1739,6 +1739,16 @@ final class LibraryAccessCoordinator {
         )
     }
 
+    /// The camera and location the video was shot with, read from the file when Details shows it.
+    func captureInfo(for video: VideoRecord) async -> VideoCaptureInfo? {
+        guard video.availability == .available,
+              recoveredMediaExclusions.permitsAutomaticWork(video.id),
+              let mediaService,
+              let fileURL = resolvedVideoURLs[video.id],
+              await mediaService.hasLocalMedia(at: fileURL) else { return nil }
+        return await VideoCaptureInfo.load(fileURL: fileURL)
+    }
+
     /// The videos in the scopes, as a drag out of Tagivy or an export to an editing app hands them over.
     func resolveVideos(in scopes: [VideoScope]) async throws -> ResolvedVideos {
         let database = database

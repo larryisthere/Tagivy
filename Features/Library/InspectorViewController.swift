@@ -1,5 +1,6 @@
 import AppKit
 import Combine
+import MapKit
 
 enum InspectorBrowsingContext: Equatable {
     case library
@@ -19,9 +20,13 @@ final class InspectorViewController: NSViewController {
         case file
         case video
         case audio
+        case capture
+        case location
 
         var title: String {
             switch self {
+            case .capture: String(localized: "detail.section.capture", defaultValue: "Capture")
+            case .location: String(localized: "detail.location", defaultValue: "Location")
             case .file: String(localized: .detailSectionFile)
             case .video: String(localized: .detailSectionVideo)
             case .audio: String(localized: .detailSectionAudio)
@@ -112,10 +117,50 @@ final class InspectorViewController: NSViewController {
     private var tagSearchText = ""
     private var newTagPopover: NSPopover?
     private var collapsedDetailSections: Set<DetailSection> = []
+    /// The sections Details shows for the current video, in order.
+    private var renderedDetailSections: [DetailSection] = []
+    private let detailDisclosureButton: NSButton = {
+        let button = NSButton(title: "", target: nil, action: nil)
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.contentTintColor = .secondaryLabelColor
+        return button
+    }()
     private var browsingContext: InspectorBrowsingContext = .library
     private var relinkingVideoID: String?
     var onVideoRemoved: ((Int) -> Void)?
     var onShowFormatsSettings: (() -> Void)?
+    /// Reads where and with what the video was shot; nil when the file can't be read now.
+    var loadCaptureInfo: ((VideoRecord) async -> VideoCaptureInfo?)?
+    private var captureInfoCache: [String: VideoCaptureInfo] = [:]
+    private var captureInfoLoadingKey: String?
+    private var captureInfoUnreadableKey: String?
+    private var captureInfoTask: Task<Void, Never>?
+    private var mapCoordinate: CaptureCoordinate?
+    private var copyFeedbackGeneration = 0
+    private weak var copyButtonOnScreen: NSButton?
+    /// The video whose file name was just copied, and until when its copy button shows a checkmark,
+    /// kept across redraws of Details.
+    private var copyFeedback: (videoID: String, until: Date)?
+    /// One map, reused for each video, so Details doesn't load a new map on every redraw.
+    private lazy var locationMapView: LocationMapView = {
+        let map = LocationMapView()
+        map.isZoomEnabled = false
+        map.isScrollEnabled = false
+        map.isRotateEnabled = false
+        map.isPitchEnabled = false
+        map.showsCompass = false
+        map.showsZoomControls = false
+        map.wantsLayer = true
+        map.layer?.cornerRadius = 6
+        map.layer?.masksToBounds = true
+        map.toolTip = String(localized: "detail.showInMaps", defaultValue: "Show in Maps")
+        map.setAccessibilityLabel(String(localized: "detail.showInMaps", defaultValue: "Show in Maps"))
+        map.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(showLocationInMaps)))
+        map.onPress = { [weak self] in self?.showLocationInMaps() }
+        map.heightAnchor.constraint(equalToConstant: 140).isActive = true
+        return map
+    }()
     /// A field Tagivy couldn't read. One the video's media just doesn't have is a dash, as in Finder's
     /// Get Info; the full sentence is for a video whose media couldn't be read at all.
     private var unknownFieldValue = "—"
@@ -210,6 +255,7 @@ final class InspectorViewController: NSViewController {
         selectedVideos = videos
         selectedVideo = videos.count == 1 ? videos[0] : nil
         if selectionChanged {
+            captureInfoUnreadableKey = nil
             closeNewTagPopover()
         }
         // Clicking another video deselects the old one before selecting the new one. Hold the tag list
@@ -385,7 +431,9 @@ final class InspectorViewController: NSViewController {
         }
 
         unknownFieldValue = video.metadataStatus == .completed ? "—" : String(localized: .detailMediaUnavailable)
-        addFilename(video.filename)
+        detailDisclosureButton.target = self
+        detailDisclosureButton.action = #selector(toggleAllDetailSections)
+        addFilename(video.filename, trailing: detailDisclosureButton)
         let media = video.mediaSourceInfo
         let lastKnownLocation = lastKnownLocationDisplay(for: video)
         let fileFields: [(String, String)] = [
@@ -437,6 +485,11 @@ final class InspectorViewController: NSViewController {
                 (String(localized: .detailBitRate), formattedBitRate(media?.audioBitRate)),
             ]
         )
+        // Shown only for some videos, so they come last and the sections above keep their place.
+        if let captureInfo = captureInfo(for: video) {
+            addCaptureSections(captureInfo)
+        }
+        updateDetailDisclosureButton()
         updateScrollDocumentSize()
     }
 
@@ -716,7 +769,8 @@ final class InspectorViewController: NSViewController {
         contentStack.addArrangedSubview(label)
     }
 
-    private func addFilename(_ filename: String) {
+    /// The file name with its copy button, and an optional control at the end of the row.
+    private func addFilename(_ filename: String, trailing: NSView? = nil) {
         let label = NSTextField(wrappingLabelWithString: filename)
         label.font = .systemFont(ofSize: 14, weight: .medium)
         label.isSelectable = true
@@ -725,18 +779,32 @@ final class InspectorViewController: NSViewController {
             systemSymbolName: "doc.on.doc",
             accessibilityDescription: String(localized: .accessibilityCopyFilename)
         ) ?? NSImage()
-        let copyButton = NSButton(image: image, target: self, action: #selector(copyFilename))
+        let copyButton = NSButton(image: image, target: self, action: #selector(copyFilename(_:)))
+        copyButtonOnScreen = copyButton
         copyButton.title = ""
         copyButton.imagePosition = .imageOnly
         copyButton.isBordered = false
         copyButton.controlSize = .small
         copyButton.contentTintColor = .secondaryLabelColor
         copyButton.toolTip = String(localized: .accessibilityCopyFilename)
+        if let copyFeedback, copyFeedback.videoID == selectedVideo?.id, copyFeedback.until > Date() {
+            let copied = String(localized: "detail.copied", defaultValue: "Copied")
+            copyButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: copied)
+            copyButton.toolTip = copied
+        }
         copyButton.setAccessibilityLabel(String(localized: .accessibilityCopyFilename))
         copyButton.setContentHuggingPriority(.required, for: .horizontal)
         copyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let filenameRow = NSStackView(views: [label, copyButton])
+        if let trailing {
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            trailing.setContentHuggingPriority(.required, for: .horizontal)
+            trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
+            filenameRow.addArrangedSubview(spacer)
+            filenameRow.addArrangedSubview(trailing)
+        }
         filenameRow.orientation = .horizontal
         filenameRow.alignment = .centerY
         filenameRow.spacing = 6
@@ -791,7 +859,108 @@ final class InspectorViewController: NSViewController {
         contentStack.addArrangedSubview(fieldStack)
     }
 
-    private func addDetailSection(_ section: DetailSection, fields: [(String, String)], stackedField: (String, String)? = nil) {
+    /// The capture info of the video, once read; the first call for a video starts reading it and shows
+    /// Details again when it arrives.
+    private func addCaptureSections(_ captureInfo: VideoCaptureInfo) {
+        if let camera = captureInfo.camera {
+            addDetailSection(.capture, fields: [(String(localized: "detail.camera", defaultValue: "Camera"), camera)])
+        }
+        if let coordinate = captureInfo.coordinate {
+            // A collapsed Location doesn't load its map.
+            addDetailSection(
+                .location,
+                fields: [],
+                accessory: collapsedDetailSections.contains(.location) ? nil : locationView(showing: coordinate)
+            )
+        }
+    }
+
+    private func captureInfo(for video: VideoRecord) -> VideoCaptureInfo? {
+        // The read status is part of the key: once a media extension makes the video readable, read again.
+        let key = "\(video.id)|\(String(describing: video.modificationDate))|\(video.metadataStatus)|\(video.availability)"
+        if let cached = captureInfoCache[key] { return cached }
+        guard let loadCaptureInfo, captureInfoLoadingKey != key, captureInfoUnreadableKey != key else { return nil }
+        captureInfoLoadingKey = key
+        captureInfoTask?.cancel()
+        captureInfoTask = Task { [weak self] in
+            let loaded = await loadCaptureInfo(video)
+            guard let self, !Task.isCancelled else { return }
+            captureInfoLoadingKey = nil
+            // A file that can't be read now, such as one still in iCloud, isn't read again on every
+            // redraw, but is tried again the next time it's selected.
+            guard let info = loaded else {
+                captureInfoUnreadableKey = key
+                return
+            }
+            if captureInfoCache.count > 500 { captureInfoCache.removeAll() }
+            captureInfoCache[key] = info
+            // The sections are added below the ones already shown, so a text selection there stays.
+            guard !info.isEmpty, selectedVideo?.id == video.id, mode == .details,
+                  renderedDetailSections.contains(.file),
+                  !renderedDetailSections.contains(.capture), !renderedDetailSections.contains(.location)
+            else { return }
+            addCaptureSections(info)
+            updateDetailDisclosureButton()
+            updateScrollDocumentSize()
+        }
+        return nil
+    }
+
+    private func locationView(showing coordinate: CaptureCoordinate) -> NSView {
+        let coordinates = NSTextField(labelWithString: coordinate.displayString)
+        coordinates.font = .systemFont(ofSize: 11)
+        coordinates.textColor = .secondaryLabelColor
+        coordinates.isSelectable = true
+        let stack = NSStackView(views: [locationMap(showing: coordinate), coordinates])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.arrangedSubviews[0].widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        return stack
+    }
+
+    private func locationMap(showing coordinate: CaptureCoordinate) -> NSView {
+        let map = locationMapView
+        if mapCoordinate != coordinate {
+            mapCoordinate = coordinate
+            map.removeAnnotations(map.annotations)
+            let pin = MKPointAnnotation()
+            pin.coordinate = CLLocationCoordinate2D(latitude: coordinate.latitude, longitude: coordinate.longitude)
+            map.addAnnotation(pin)
+            map.shownRegion = MKCoordinateRegion(center: pin.coordinate, latitudinalMeters: 2000, longitudinalMeters: 2000)
+        }
+        return map
+    }
+
+    @objc private func showLocationInMaps() {
+        guard let mapCoordinate,
+              let point = Optional(String(format: "%.6f,%.6f", locale: Locale(identifier: "en_US_POSIX"), mapCoordinate.latitude, mapCoordinate.longitude)),
+              let url = URL(string: "maps://?q=\(point)&ll=\(point)")
+        else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// The section title's chevron, drawn in a fixed square so the title doesn't move when it turns.
+    private static func disclosureImage(expanded: Bool) -> NSImage {
+        let symbol = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)) ?? NSImage()
+        let side: CGFloat = 12
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let size = symbol.size
+            symbol.draw(in: NSRect(x: (rect.width - size.width) / 2, y: (rect.height - size.height) / 2, width: size.width, height: size.height))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private func addDetailSection(
+        _ section: DetailSection,
+        fields: [(String, String)],
+        stackedField: (String, String)? = nil,
+        accessory: NSView? = nil
+    ) {
+        renderedDetailSections.append(section)
         let header = NSButton(
             title: section.title,
             target: self,
@@ -803,29 +972,35 @@ final class InspectorViewController: NSViewController {
         header.font = .systemFont(ofSize: 12, weight: .semibold)
         header.alignment = .left
         header.imagePosition = .imageLeading
-        header.image = NSImage(
-            systemSymbolName: collapsedDetailSections.contains(section) ? "chevron.right" : "chevron.down",
-            accessibilityDescription: nil
-        )
+        header.image = Self.disclosureImage(expanded: !collapsedDetailSections.contains(section))
         header.contentTintColor = .secondaryLabelColor
         header.setAccessibilityLabel(section.title)
 
-        let grid = makeFieldGrid(fields)
-        grid.isHidden = collapsedDetailSections.contains(section)
-
-        let group = NSStackView(views: [header, grid])
+        let isCollapsed = collapsedDetailSections.contains(section)
+        let group = NSStackView(views: [header])
         group.orientation = .vertical
         group.alignment = .leading
         group.spacing = 7
         contentStack.addArrangedSubview(group)
         group.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
         header.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-        grid.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        // A section can hold only an accessory, such as Location's map; an empty grid has no columns to set up.
+        if fields.isEmpty == false {
+            let grid = makeFieldGrid(fields)
+            grid.isHidden = isCollapsed
+            group.addArrangedSubview(grid)
+            grid.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        }
         if let (title, value) = stackedField {
             let field = makeStackedField(title: title, value: value)
-            field.isHidden = grid.isHidden
+            field.isHidden = isCollapsed
             group.addArrangedSubview(field)
             field.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        }
+        if let accessory {
+            accessory.isHidden = isCollapsed
+            group.addArrangedSubview(accessory)
+            accessory.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
         }
 
         let separator = NSBox()
@@ -863,8 +1038,39 @@ final class InspectorViewController: NSViewController {
         grid.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
     }
 
+    private var allRenderedDetailSectionsCollapsed: Bool {
+        renderedDetailSections.allSatisfy(collapsedDetailSections.contains)
+    }
+
+    private func updateDetailDisclosureButton() {
+        let expands = allRenderedDetailSectionsCollapsed
+        let title = expands
+            ? String(localized: "detail.expandAll", defaultValue: "Expand All")
+            : String(localized: "detail.collapseAll", defaultValue: "Collapse All")
+        detailDisclosureButton.image = NSImage(
+            systemSymbolName: expands ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+            accessibilityDescription: title
+        )
+        detailDisclosureButton.toolTip = title
+    }
+
+    @objc private func toggleAllDetailSections() {
+        if allRenderedDetailSectionsCollapsed {
+            collapsedDetailSections.removeAll()
+        } else {
+            collapsedDetailSections = Set(DetailSection.allCases)
+        }
+        renderSelection()
+    }
+
     @objc private func toggleDetailSection(_ sender: NSButton) {
         guard let section = DetailSection(rawValue: sender.tag) else { return }
+        // Option-click opens or closes every section, as disclosure triangles do across macOS.
+        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+            collapsedDetailSections = collapsedDetailSections.contains(section) ? [] : Set(DetailSection.allCases)
+            renderSelection()
+            return
+        }
         if collapsedDetailSections.contains(section) {
             collapsedDetailSections.remove(section)
         } else {
@@ -1227,10 +1433,36 @@ final class InspectorViewController: NSViewController {
         return names.joined(separator: " › ")
     }
 
-    @objc private func copyFilename() {
+    @objc private func copyFilename(_ sender: NSButton) {
         guard let filename = selectedVideo?.filename else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(filename, forType: .string)
+        showCopied(on: sender)
+    }
+
+    /// The copy button turns into a checkmark for a moment, so the copy is seen where it was clicked.
+    private func showCopied(on button: NSButton) {
+        let copied = String(localized: "detail.copied", defaultValue: "Copied")
+        let copyTitle = String(localized: .accessibilityCopyFilename)
+        copyFeedbackGeneration += 1
+        let generation = copyFeedbackGeneration
+        copyFeedback = selectedVideo.map { ($0.id, Date().addingTimeInterval(1.5)) }
+        button.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: copied)
+        button.toolTip = copied
+        NSAccessibility.post(
+            element: button,
+            notification: .announcementRequested,
+            userInfo: [.announcement: copied, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+        )
+        // A second click restarts the moment rather than restoring the checkmark later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak button] in
+            guard let self, generation == copyFeedbackGeneration else { return }
+            copyFeedback = nil
+            // Details may have been redrawn meanwhile, with a new button in the file name row.
+            guard let button = self.copyButtonOnScreen ?? button else { return }
+            button.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: copyTitle)
+            button.toolTip = copyTitle
+        }
     }
 
     private func scheduleInitialTagStateLoadIfNeeded() {
@@ -1250,6 +1482,7 @@ final class InspectorViewController: NSViewController {
     }
 
     private func clearContent() {
+        renderedDetailSections = []
         tagCapsules = [:]
         tagCapsuleFocusOrder = []
         isShowingTagList = false
@@ -1537,5 +1770,37 @@ enum InspectorTagList {
         case .mixed: .mixed
         case .on: .on
         }
+    }
+}
+
+/// The Location map. Its region is applied once the view has its size, since MapKit fits a region to
+/// the view's shape and a region set while it is still zero-sized can come out at the wrong zoom.
+private final class LocationMapView: MKMapView {
+    /// VoiceOver's press, which doesn't reach the click gesture.
+    var onPress: (() -> Void)?
+    var shownRegion: MKCoordinateRegion? {
+        didSet { applyRegion() }
+    }
+    private var appliedSize: NSSize = .zero
+
+    override func layout() {
+        super.layout()
+        if bounds.size != appliedSize { applyRegion() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPress?()
+        return onPress != nil
+    }
+
+    /// The map doesn't pan, so scrolling over it scrolls Details.
+    override func scrollWheel(with event: NSEvent) {
+        nextResponder?.scrollWheel(with: event)
+    }
+
+    private func applyRegion() {
+        guard let shownRegion, bounds.width > 0, bounds.height > 0 else { return }
+        appliedSize = bounds.size
+        setRegion(shownRegion, animated: false)
     }
 }

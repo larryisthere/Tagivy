@@ -12,6 +12,8 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Settings has a General pane with an Appearance option: Automatic follows the system, or choose Light or Dark for Tagivy only. The change applies right away.
 - The Color menu for tags shows each color next to its name.
 - Tagivy imports MXF video, and reads MXF, MKV, and WebM through media extensions installed on your Mac. A new Formats pane in Settings shows whether each of these formats is supported and which extension adds it, then lists Apple Pro Video Formats and QuickLook Video with what each one adds. Install downloads Apple Pro Video Formats from Apple and opens Apple's installer; Get opens QuickLook Video in the App Store, with a link to its free build on GitHub, and Enable opens System Settings once it's installed. Videos that Tagivy can't read yet are still added to the library and can be tagged; they show a placeholder thumbnail, and Details names the extension to install, with a button to the Formats pane. Once an extension is working, Tagivy reads those videos again and adds their thumbnails and media information.
+- Details shows the camera a video was shot with, and where: a Location section with a map of the spot and its coordinates; click the map to open it in Maps. They appear for videos whose files record them, such as iPhone videos, and for Canon XF clips, whose camera is read from the clip's XML file. Tagivy reads them from the file when Details opens and doesn't store or change them. The map is loaded from Apple Maps.
+- Details sections can all be collapsed or expanded at once with the button next to the file name, or by Option-clicking a section's title. The copy button next to the file name shows a checkmark after copying.
 
 ### Changed
 

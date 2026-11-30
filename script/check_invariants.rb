@@ -66,14 +66,17 @@ check("App entitlements are only sandbox, user-selected read-write files, app-sc
   problems
 end
 
-# The app itself connects only to Apple: to download Apple Pro Video Formats when the user clicks Install.
+# The app itself connects only to Apple: to download Apple Pro Video Formats when the user clicks Install,
+# and Apple Maps for the Location map in Details.
 NETWORK_CLIENTS = ["Core/Media/ProVideoFormatsInstaller.swift"].freeze
+MAP_CLIENTS = ["Features/Library/InspectorViewController.swift"].freeze
 
 check("App code connects only to Apple services, from the listed files") do
   problems = offenders(
     /\b(URLSession|NWConnection|NWListener|NWBrowser|WKWebView|CFSocket|CFStream|URLConnection)\b|^\s*import\s+(Network|WebKit)\b/,
     allowed: NETWORK_CLIENTS
   )
+  problems += offenders(/\bMK[A-Z][A-Za-z]*View\b|^\s*import\s+MapKit\b/, allowed: MAP_CLIENTS)
   NETWORK_CLIENTS.each do |path|
     read(path).scan(%r{https?://([A-Za-z0-9.-]+)}).flatten.each do |host|
       problems << "#{path}: #{host} is not an Apple host" unless host.match?(/\A([a-z0-9-]+\.)*(apple\.com|cdn-apple\.com)\z/)

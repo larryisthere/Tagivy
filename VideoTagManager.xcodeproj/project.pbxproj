@@ -79,6 +79,8 @@
 		F28A0932B7510114E8910211 /* SyntheticThumbnailFixture.m4v in Resources */ = {isa = PBXBuildFile; fileRef = F28A0932B7510114E8910212 /* SyntheticThumbnailFixture.m4v */; };
 		FB5A6C208920BAFEF1328F9D /* AppUpdateController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 28EE52ACCC723EABBA98ECF0 /* AppUpdateController.swift */; };
 		FF593B1591B6EA0348CA8F92 /* AppUpdateFlow.swift in Sources */ = {isa = PBXBuildFile; fileRef = BE454120272DA2EE5504ABDC /* AppUpdateFlow.swift */; };
+		89731432487469F5EA28A59E /* VideoCaptureInfo.swift in Sources */ = {isa = PBXBuildFile; fileRef = D79C7022EED71F177DCDA8B5 /* VideoCaptureInfo.swift */; };
+		006CB5F4C452350C3F8D8FC4 /* VideoCaptureInfoTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 4F06E50C563F4F21BD1663A1 /* VideoCaptureInfoTests.swift */; };
 		E1047FADC3C5EDC206FAC32D /* KeyboardShortcuts.swift in Sources */ = {isa = PBXBuildFile; fileRef = 77E7FB9F5FA0AF249303F164 /* KeyboardShortcuts.swift */; };
 		AD136D5C1C90FB5715B04A12 /* ShortcutsSettingsViewController.swift in Sources */ = {isa = PBXBuildFile; fileRef = 6BC9DBDA2A1A680580D578B9 /* ShortcutsSettingsViewController.swift */; };
 		3F831F3913870D2C0A76298E /* KeyboardShortcutsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9800958BE808AB321C67429B /* KeyboardShortcutsTests.swift */; };
@@ -169,6 +171,8 @@
 		F11D00000000000000000002 /* FolderImportMethodPresenter.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = FolderImportMethodPresenter.swift; sourceTree = "<group>"; };
 		F28A0932B7510114E8910212 /* SyntheticThumbnailFixture.m4v */ = {isa = PBXFileReference; lastKnownFileType = file; path = SyntheticThumbnailFixture.m4v; sourceTree = "<group>"; };
 		FEFBAF600C86686F674B5B51 /* DatabaseError.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DatabaseError.swift; path = Database/DatabaseError.swift; sourceTree = "<group>"; };
+		D79C7022EED71F177DCDA8B5 /* VideoCaptureInfo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = VideoCaptureInfo.swift; path = Media/VideoCaptureInfo.swift; sourceTree = "<group>"; };
+		4F06E50C563F4F21BD1663A1 /* VideoCaptureInfoTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = VideoCaptureInfoTests.swift; sourceTree = "<group>"; };
 		77E7FB9F5FA0AF249303F164 /* KeyboardShortcuts.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = KeyboardShortcuts.swift; path = Preferences/KeyboardShortcuts.swift; sourceTree = "<group>"; };
 		6BC9DBDA2A1A680580D578B9 /* ShortcutsSettingsViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = ShortcutsSettingsViewController.swift; path = Settings/ShortcutsSettingsViewController.swift; sourceTree = "<group>"; };
 		9800958BE808AB321C67429B /* KeyboardShortcutsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardShortcutsTests.swift; sourceTree = "<group>"; };
@@ -248,6 +252,7 @@
 				44AF8E8E0BCA58C395F60A5F /* DatabaseStoreTests.swift */,
 				935F50B9F553D34C8563B4C9 /* LockCoordinatorTests.swift */,
 				C6074EECBDF10CF9B772C1A5 /* MediaProcessingServiceTests.swift */,
+				4F06E50C563F4F21BD1663A1 /* VideoCaptureInfoTests.swift */,
 				F28A0932B7510114E8910212 /* SyntheticThumbnailFixture.m4v */,
 				97EB9F42F6AE50FE1F8671DE /* PreferencesStoreTests.swift */,
 				9800958BE808AB321C67429B /* KeyboardShortcutsTests.swift */,
@@ -301,6 +306,7 @@
 				9DB6000E03913CDFF89032FF /* SecurityScopedResource.swift */,
 				8CB7F93F07756F716819CAB2 /* AppLogger.swift */,
 				EC01ADC3215507585598FE5D /* MediaProcessingService.swift */,
+				D79C7022EED71F177DCDA8B5 /* VideoCaptureInfo.swift */,
 				11D83A96E7A2BC52803CC7D9 /* PreferencesStore.swift */,
 				77E7FB9F5FA0AF249303F164 /* KeyboardShortcuts.swift */,
 				9E2C6570CE48CDD9E241BA29 /* DiscoveredVideo.swift */,
@@ -469,6 +475,7 @@
 				E8BCC961F2C8724F76B141E4 /* SecurityScopedResource.swift in Sources */,
 				26EDD4D529BFD1ECF201FC6A /* AppLogger.swift in Sources */,
 				AC4206539E27EB777B8523C7 /* MediaProcessingService.swift in Sources */,
+				89731432487469F5EA28A59E /* VideoCaptureInfo.swift in Sources */,
 				E1832C337F43FF646B3C1252 /* PreferencesStore.swift in Sources */,
 				E1047FADC3C5EDC206FAC32D /* KeyboardShortcuts.swift in Sources */,
 				166E1B59532BD73E7703EEB5 /* DiscoveredVideo.swift in Sources */,
@@ -510,6 +517,7 @@
 				6CC92A5E13172166B54CDEB7 /* DatabaseStoreTests.swift in Sources */,
 				3CAA3D40356EDCAAA5BBC500 /* LockCoordinatorTests.swift in Sources */,
 				0FF78C6B4BF2B5E23A6B00C1 /* MediaProcessingServiceTests.swift in Sources */,
+				006CB5F4C452350C3F8D8FC4 /* VideoCaptureInfoTests.swift in Sources */,
 				DF49AD9A88819521E8985E78 /* PreferencesStoreTests.swift in Sources */,
 				3F831F3913870D2C0A76298E /* KeyboardShortcutsTests.swift in Sources */,
 				A1C0E5F7B2D4436C9E81F001 /* SettingsTests.swift in Sources */,

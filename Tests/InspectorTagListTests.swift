@@ -1,4 +1,5 @@
 import AppKit
+import MapKit
 import XCTest
 @testable import Tagivy
 
@@ -84,6 +85,61 @@ final class InspectorTagListTests: XCTestCase {
         window.contentView?.layoutSubtreeIfNeeded()
         _ = window.contentView?.hitTest(NSPoint(x: 140, y: 350))
         window.close()
+    }
+
+    // Details for a video shot with a camera and a location lays out, with the map, and redraws.
+    @MainActor
+    func testDetailsLayOutForAVideoWithCameraAndLocation() async {
+        let video = makeVideo(id: "located", availability: .available)
+        let inspector = InspectorViewController(
+            onApplyTagDraft: { _, _, _, completion in completion(true) },
+            loadTagStates: { _, completion in completion([:]) },
+            filePath: { _ in "/Movies/IMG_0001.MOV" },
+            offlineSourceName: { _ in nil },
+            onRelinkVideo: { _ in },
+            onRemoveVideos: { _, completion in completion(false) }
+        )
+        var loaded = false
+        inspector.loadCaptureInfo = { _ in
+            loaded = true
+            return VideoCaptureInfo(
+                cameraMake: "Apple",
+                cameraModel: "iPhone 16 Pro",
+                coordinate: CaptureCoordinate(latitude: 25.9901, longitude: 119.3803)
+            )
+        }
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 280, height: 900),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        // Not ordered front: closing the app's only visible window would quit the test host.
+        window.contentViewController = inspector
+        inspector.setSelection([video])
+        inspector.sectionControl.selectedSegment = 1
+        _ = inspector.sectionControl.sendAction(inspector.sectionControl.action, to: inspector.sectionControl.target)
+        // Wait for the read and the redraw it starts, without a fixed delay.
+        func showsCamera() -> Bool {
+            window.contentView?.layoutSubtreeIfNeeded()
+            return (window.contentView.map(Self.allSubviews) ?? []).contains {
+                ($0 as? NSTextField)?.stringValue == "Apple iPhone 16 Pro"
+            }
+        }
+        let deadline = Date().addingTimeInterval(10)
+        while !showsCamera(), Date() < deadline { try? await Task.sleep(for: .milliseconds(20)) }
+        window.displayIfNeeded()
+        XCTAssertTrue(loaded)
+        let views = window.contentView.map(Self.allSubviews) ?? []
+        XCTAssertTrue(views.contains { ($0 as? NSTextField)?.stringValue == "Apple iPhone 16 Pro" }, "Capture shows the camera")
+        XCTAssertTrue(views.contains { $0 is MKMapView }, "Location shows the map")
+        XCTAssertTrue(views.contains { ($0 as? NSTextField)?.stringValue == "25.9901° N, 119.3803° E" }, "Location shows the coordinates")
+        window.close()
+    }
+
+    private static func allSubviews(of view: NSView) -> [NSView] {
+        view.subviews + view.subviews.flatMap(allSubviews)
     }
 
     private func makeVideo(id: String, availability: VideoRecord.Availability) -> VideoRecord {

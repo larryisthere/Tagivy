@@ -266,6 +266,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.sharpThumbnail = { [weak self] video, pixelSize in
             await self?.libraryAccessCoordinator?.sharpThumbnail(for: video, maximumPixelSize: pixelSize)
         }
+        libraryViewController.captureInfo = { [weak self] video in
+            await self?.libraryAccessCoordinator?.captureInfo(for: video)
+        }
         libraryViewController.onExportToEditor = { [weak self] scope, format in
             self?.exportToEditor(scope, format: format)
         }

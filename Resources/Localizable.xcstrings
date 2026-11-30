@@ -1,6 +1,9 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "detail.copied" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Copied" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已拷贝" } } } },
+    "detail.expandAll" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Expand All" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全部展开" } } } },
+    "detail.collapseAll" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Collapse All" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全部收起" } } } },
     "filter.searchTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search filenames" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名" } } } },
     "filter.addTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Filter Condition" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加筛选条件" } } } },
     "shortcuts.reserved.emoji" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Emoji & Symbols" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "表情与符号" } } } },
@@ -38,6 +41,10 @@
     "settings.formats.installed" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Installed" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已安装" } } } },
     "detail.formatNeedsOne" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "To read %1$@ video, install %2$@." } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "要读取 %1$@ 视频，请安装 %2$@。" } } } },
     "detail.openFormatsSettings" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open Formats Settings" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "打开“格式”设置" } } } },
+    "detail.section.capture" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Capture" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "拍摄" } } } },
+    "detail.camera" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Camera" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "相机" } } } },
+    "detail.location" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Location" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "位置" } } } },
+    "detail.showInMaps" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Show in Maps" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "在地图中显示" } } } },
     "settings.shortcuts" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Shortcuts" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "快捷键" } } } },
     "shortcuts.search" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search Commands" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索命令" } } } },
     "shortcuts.searchByKey" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search by Shortcut" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "按快捷键搜索" } } } },
