@@ -151,7 +151,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)?
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
     /// A key press in the grid and the selected videos' ids; returns whether a shortcut used it.
-    var onShortcutKey: ((NSEvent, [String]) -> Bool)?
+    var onShortcutKey: ((NSEvent, () -> [String]) -> Bool)?
+    /// Remove's current shortcut, shown on the Remove items of the grid's shortcut menus.
+    var removeShortcut: () -> KeyShortcut? = { KeyShortcut(key: "\u{8}", modifiers: [.command]) }
 
     private let emptyState = NSStackView()
     private let emptyTitleLabel = NSTextField(labelWithString: String(localized: .importEmptyTitle))
@@ -255,7 +257,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         collectionView.onShortcutKey = { [weak self] event in
             guard let self, let onShortcutKey else { return false }
-            return onShortcutKey(event, selectedVideos().map(\.id))
+            return onShortcutKey(event) { [weak self] in self?.selectedVideos().map(\.id) ?? [] }
         }
 
         scrollViewport.translatesAutoresizingMaskIntoConstraints = false
@@ -1504,9 +1506,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let removeItem = NSMenuItem(
             title: Self.removeTitle(count: selectedCount, unavailable: false),
             action: #selector(removeVideosFromContextMenu(_:)),
-            keyEquivalent: "\u{8}"
+            keyEquivalent: removeShortcut()?.key ?? ""
         )
-        removeItem.keyEquivalentModifierMask = [.command]
+        removeItem.keyEquivalentModifierMask = removeShortcut()?.modifierFlags ?? []
         removeItem.target = self
         removeItem.isEnabled = selectedCount > 0
         menu.addItem(removeItem)
@@ -1543,9 +1545,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let removeItem = NSMenuItem(
             title: Self.removeTitle(count: selected.count, unavailable: true),
             action: #selector(removeVideosFromContextMenu(_:)),
-            keyEquivalent: "\u{8}"
+            keyEquivalent: removeShortcut()?.key ?? ""
         )
-        removeItem.keyEquivalentModifierMask = [.command]
+        removeItem.keyEquivalentModifierMask = removeShortcut()?.modifierFlags ?? []
         removeItem.target = self
         removeItem.isEnabled = true
         menu.addItem(removeItem)

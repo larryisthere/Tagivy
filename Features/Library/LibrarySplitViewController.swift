@@ -33,8 +33,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
     /// A key press in the video grid and the selected videos' ids; returns whether a shortcut used it.
-    var onGridShortcutKey: ((NSEvent, [String]) -> Bool)? {
+    var onGridShortcutKey: ((NSEvent, () -> [String]) -> Bool)? {
         didSet { videoGridViewController.onShortcutKey = onGridShortcutKey }
+    }
+    var removeShortcut: () -> KeyShortcut? {
+        get { videoGridViewController.removeShortcut }
+        set { videoGridViewController.removeShortcut = newValue }
     }
     /// The query, whether to debounce it, and its filter-change generation.
     private let onQueryChanged: (LibraryQueryRequest, Bool, Int) -> Void

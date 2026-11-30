@@ -77,6 +77,8 @@ final class KeyboardShortcutsTests: XCTestCase {
             KeyShortcut(key: "z", modifiers: [.command]),
             KeyShortcut(key: String(UnicodeScalar(NSLeftArrowFunctionKey)!), modifiers: [.option]),
             KeyShortcut(key: "\u{8}", modifiers: [.option]),
+            KeyShortcut(key: "d", modifiers: [.control]),
+            KeyShortcut(key: " ", modifiers: [.control, .command]),
         ] {
             XCTAssertNotNil(catalog.reserved[reserved], reserved.displayString)
         }
@@ -185,6 +187,12 @@ final class KeyboardShortcutsTests: XCTestCase {
         let remove = try command(#selector(MainMenuActions.removeSelectedVideos), in: catalog)
         XCTAssertTrue(ShortcutBindings(catalog: catalog, tags: [], store: store)
             .usesDefaultShortcut(action: #selector(MainMenuActions.removeSelectedVideos)))
+        store.set([(remove, KeyShortcut(key: "r", modifiers: [.command, .option]))])
+        XCTAssertEqual(
+            ShortcutBindings(catalog: catalog, tags: [], store: store)
+                .shortcut(forAction: #selector(MainMenuActions.removeSelectedVideos)),
+            KeyShortcut(key: "r", modifiers: [.command, .option])
+        )
         store.set([(remove, nil)])
         XCTAssertFalse(ShortcutBindings(catalog: catalog, tags: [], store: store)
             .usesDefaultShortcut(action: #selector(MainMenuActions.removeSelectedVideos)))

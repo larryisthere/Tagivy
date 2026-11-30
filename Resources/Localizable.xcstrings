@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "shortcuts.reserved.emoji" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Emoji & Symbols" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "表情与符号" } } } },
     "shortcuts.reserved.textEditing" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Text Editing" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "文本编辑" } } } },
     "shortcuts.searchingByKey" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Searching by shortcut" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在按快捷键搜索" } } } },
     "shortcuts.searchingByName" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Searching by name" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正在按名称搜索" } } } },

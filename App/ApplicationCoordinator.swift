@@ -314,6 +314,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.onGridShortcutKey = { [weak self] event, videoIDs in
             self?.performGridShortcut(event, videoIDs: videoIDs) ?? false
         }
+        libraryViewController.removeShortcut = { [weak self] in
+            self?.shortcutBindings().shortcut(forAction: #selector(MainMenuActions.removeSelectedVideos))
+        }
         libraryAccessCoordinator?.onSmartCollectionsChanged = { [weak self] collections in
             self?.libraryViewController.setSmartCollections(collections)
         }
@@ -1026,7 +1029,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
 
     /// Runs the command whose shortcut works only in the video grid: a tag's, or a menu command set to a
     /// key without Command, Control or Option.
-    private func performGridShortcut(_ event: NSEvent, videoIDs: [String]) -> Bool {
+    private func performGridShortcut(_ event: NSEvent, videoIDs selectedVideoIDs: () -> [String]) -> Bool {
         guard lockCoordinator.state == .unlocked else { return false }
         let bindings = shortcutBindings()
         guard let command = bindings.gridCommand(for: event) else {
@@ -1042,6 +1045,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case let .tag(tagID):
             // Holding the key down toggles once, not on every repeat.
             guard !event.isARepeat else { return true }
+            let videoIDs = selectedVideoIDs()
             guard !videoIDs.isEmpty else {
                 NSSound.beep()
                 return true

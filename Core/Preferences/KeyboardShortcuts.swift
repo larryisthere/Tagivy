@@ -73,7 +73,7 @@ struct KeyShortcut: Hashable, Sendable {
             let modifierState = shifted ? UInt32(shiftKey >> 8) & 0xFF : 0
             let status = UCKeyTranslate(
                 layout, keyCode, UInt16(kUCKeyActionDisplay), modifierState, UInt32(LMGetKbdType()),
-                OptionBits(kUCKeyTranslateNoDeadKeysBit), &deadKeyState, characters.count, &length, &characters
+                OptionBits(kUCKeyTranslateNoDeadKeysMask), &deadKeyState, characters.count, &length, &characters
             )
             guard status == noErr, length > 0 else { return nil }
             return String(utf16CodeUnits: characters, count: length)
@@ -249,14 +249,14 @@ struct ShortcutCatalog {
                 reserved[KeyShortcut(key: arrow, modifiers: modifiers)] = textEditing
             }
         }
-        for shortcut in [
-            KeyShortcut(key: "\u{8}", modifiers: [.option]),
-            KeyShortcut(key: "a", modifiers: [.control]),
-            KeyShortcut(key: "e", modifiers: [.control]),
-            KeyShortcut(key: "k", modifiers: [.control]),
-        ] {
-            reserved[shortcut] = textEditing
+        reserved[KeyShortcut(key: "\u{8}", modifiers: [.option])] = textEditing
+        // The Control-letter bindings text fields have by default (Emacs-style editing).
+        for letter in "abdefhknoptvy" {
+            reserved[KeyShortcut(key: String(letter), modifiers: [.control])] = textEditing
         }
+        // AppKit adds Emoji & Symbols to the Edit menu after the menu is built.
+        reserved[KeyShortcut(key: " ", modifiers: [.control, .command])] =
+            String(localized: "shortcuts.reserved.emoji", defaultValue: "Emoji & Symbols")
         reserved.merge([
             // The grid opens the selected videos with Command-Down Arrow, as Finder does.
             KeyShortcut(key: String(UnicodeScalar(NSDownArrowFunctionKey)!), modifiers: [.command]):
@@ -409,6 +409,11 @@ struct ShortcutBindings {
     }
 
     func shortcut(for command: ShortcutCommand) -> KeyShortcut? { shortcuts[command.id] }
+
+    func shortcut(forAction action: Selector) -> KeyShortcut? {
+        let id = ShortcutCommand.menuID(action: action, exportFormat: nil)
+        return commands.first { $0.id == id }.flatMap(shortcut(for:))
+    }
 
     /// Whether the menu command still has its default shortcut.
     func usesDefaultShortcut(action: Selector) -> Bool {

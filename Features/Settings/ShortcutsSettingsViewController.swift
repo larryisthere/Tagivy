@@ -368,12 +368,22 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
 
     // MARK: Search and filter
 
+    /// A row recording a shortcut stops before the rows are rebuilt under it.
+    private func endRecordingInRows() {
+        if recordingCommandID != nil, let recorder = view.window?.firstResponder as? ShortcutRecorderView,
+           recorder !== keySearchRecorder {
+            view.window?.makeFirstResponder(nil)
+        }
+        recordingCommandID = nil
+    }
+
     @objc private func searchChanged() {
         searchText = searchField.stringValue
         reloadRows()
     }
 
     @objc private func filterChanged() {
+        endRecordingInRows()
         showsModifiedOnly = filterControl.selectedSegment == 1
         reloadRows()
     }
