@@ -138,8 +138,9 @@ final class InspectorViewController: NSViewController {
     private var mapCoordinate: CaptureCoordinate?
     private var copyFeedbackGeneration = 0
     private weak var copyButtonOnScreen: NSButton?
-    /// Until when the copy button shows its checkmark, kept across redraws of Details.
-    private var copyFeedbackUntil: Date?
+    /// The video whose file name was just copied, and until when its copy button shows a checkmark,
+    /// kept across redraws of Details.
+    private var copyFeedback: (videoID: String, until: Date)?
     /// One map, reused for each video, so Details doesn't load a new map on every redraw.
     private lazy var locationMapView: LocationMapView = {
         let map = LocationMapView()
@@ -487,7 +488,12 @@ final class InspectorViewController: NSViewController {
                 addDetailSection(.capture, fields: [(String(localized: "detail.camera", defaultValue: "Camera"), camera)])
             }
             if let coordinate = captureInfo.coordinate {
-                addDetailSection(.location, fields: [], accessory: locationView(showing: coordinate))
+                // A collapsed Location doesn't load its map.
+                addDetailSection(
+                    .location,
+                    fields: [],
+                    accessory: collapsedDetailSections.contains(.location) ? nil : locationView(showing: coordinate)
+                )
             }
         }
         updateDetailDisclosureButton()
@@ -788,7 +794,7 @@ final class InspectorViewController: NSViewController {
         copyButton.controlSize = .small
         copyButton.contentTintColor = .secondaryLabelColor
         copyButton.toolTip = String(localized: .accessibilityCopyFilename)
-        if let copyFeedbackUntil, copyFeedbackUntil > Date() {
+        if let copyFeedback, copyFeedback.videoID == selectedVideo?.id, copyFeedback.until > Date() {
             let copied = String(localized: "detail.copied", defaultValue: "Copied")
             copyButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: copied)
             copyButton.toolTip = copied
@@ -863,7 +869,8 @@ final class InspectorViewController: NSViewController {
     /// The capture info of the video, once read; the first call for a video starts reading it and shows
     /// Details again when it arrives.
     private func captureInfo(for video: VideoRecord) -> VideoCaptureInfo? {
-        let key = "\(video.id)|\(String(describing: video.modificationDate))"
+        // The read status is part of the key: once a media extension makes the video readable, read again.
+        let key = "\(video.id)|\(String(describing: video.modificationDate))|\(video.metadataStatus)"
         if let cached = captureInfoCache[key] { return cached }
         guard let loadCaptureInfo, captureInfoLoadingKey != key else { return nil }
         captureInfoLoadingKey = key
@@ -1424,7 +1431,7 @@ final class InspectorViewController: NSViewController {
         let copyTitle = String(localized: .accessibilityCopyFilename)
         copyFeedbackGeneration += 1
         let generation = copyFeedbackGeneration
-        copyFeedbackUntil = Date().addingTimeInterval(1.5)
+        copyFeedback = selectedVideo.map { ($0.id, Date().addingTimeInterval(1.5)) }
         button.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: copied)
         button.toolTip = copied
         NSAccessibility.post(
@@ -1435,7 +1442,7 @@ final class InspectorViewController: NSViewController {
         // A second click restarts the moment rather than restoring the checkmark later.
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak button] in
             guard let self, generation == copyFeedbackGeneration else { return }
-            copyFeedbackUntil = nil
+            copyFeedback = nil
             // Details may have been redrawn meanwhile, with a new button in the file name row.
             guard let button = self.copyButtonOnScreen ?? button else { return }
             button.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: copyTitle)

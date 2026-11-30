@@ -35,6 +35,7 @@ final class VideoCaptureInfoTests: XCTestCase {
         XCTAssertNil(CaptureCoordinate(iso6709: "+00.0000+000.0000/"))
         XCTAssertNil(CaptureCoordinate(iso6709: "+95.0000+010.0000/"))
         XCTAssertNil(CaptureCoordinate(iso6709: "garbage"))
+        XCTAssertNil(CaptureCoordinate(iso6709: "+3575.000+13944.724/"), "Minutes run to 59")
     }
 
     func testCameraNameAvoidsRepeatingTheMaker() {

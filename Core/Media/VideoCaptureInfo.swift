@@ -76,11 +76,13 @@ struct CaptureCoordinate: Equatable, Sendable {
             case degreeDigits + 2:
                 let degrees = (integerValue / 100).rounded(.down)
                 let minutes = integerValue - degrees * 100 + fraction
+                guard minutes < 60 else { return nil }
                 return sign * (degrees + minutes / 60)
             case degreeDigits + 4:
                 let degrees = (integerValue / 10_000).rounded(.down)
                 let minutes = ((integerValue - degrees * 10_000) / 100).rounded(.down)
                 let seconds = integerValue - degrees * 10_000 - minutes * 100 + fraction
+                guard minutes < 60, seconds < 60 else { return nil }
                 return sign * (degrees + minutes / 60 + seconds / 3600)
             default:
                 return nil
@@ -163,7 +165,9 @@ extension VideoCaptureInfo {
         for candidate in stems {
             for pathExtension in ["XML", "xml"] {
                 let url = folder.appendingPathComponent(candidate).appendingPathExtension(pathExtension)
-                guard let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
+                // A clip XML still in iCloud would download just to show Details; skip it.
+                guard !VideoCloudReadiness.isPlaceholder(at: url),
+                      let size = try? url.resourceValues(forKeys: [.fileSizeKey]).fileSize,
                       size < 1_000_000,
                       let data = try? Data(contentsOf: url),
                       let device = canonClipDevice(xml: data) else { continue }
