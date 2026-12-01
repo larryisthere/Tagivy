@@ -1612,6 +1612,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         set { inspectorViewController.loadCaptureInfo = newValue }
     }
 
+    /// The codecs of the library's videos, which a codec filter offers.
+    var videoCodecTags: (() async -> [String])? {
+        get { ruleBarViewController.loadVideoCodecTags }
+        set { ruleBarViewController.loadVideoCodecTags = newValue }
+    }
+
     var recentlyAssignedTagIDs: (() async -> [String])? {
         get { inspectorViewController.loadRecentlyAssignedTagIDs }
         set { inspectorViewController.loadRecentlyAssignedTagIDs = newValue }

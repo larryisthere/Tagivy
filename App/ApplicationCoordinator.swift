@@ -276,6 +276,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.captureInfo = { [weak self] video in
             await self?.libraryAccessCoordinator?.captureInfo(for: video)
         }
+        libraryViewController.videoCodecTags = { [weak self] in
+            await self?.libraryAccessCoordinator?.videoCodecTags() ?? []
+        }
         libraryViewController.recentlyAssignedTagIDs = { [weak self] in
             await self?.libraryAccessCoordinator?.recentlyAssignedTagIDs() ?? []
         }

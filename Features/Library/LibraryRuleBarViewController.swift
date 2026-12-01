@@ -30,6 +30,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     var onRevert: (() -> Void)?
     var onUpdate: (() -> Void)?
     var onGroupingChanged: ((VideoGroupingPreference) -> Void)?
+    /// The codecs of the library's videos, which a codec filter offers.
+    var loadVideoCodecTags: (() async -> [String])?
 
     private var context = LibraryRuleBarContext(
         scopeTitle: nil,
@@ -57,6 +59,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         return String(localized: "filter.addShortcutTooltip", defaultValue: "Add Filter Condition (\(shortcut))")
     }
     private var activePopover: NSPopover?
+    private weak var activeEditor: LibraryRuleEditorViewController?
+    private var videoCodecTags: [String] = []
 
     override func loadView() {
         let root = RuleBarBackgroundView()
@@ -476,10 +480,13 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             return String(localized: "filter.addedDays", defaultValue: "Added in last \(days) days")
         case let .createdWithinDays(days):
             return String(localized: "filter.createdDays", defaultValue: "Created in last \(days) days")
-        case .durationRange, .fileSizeRange, .resolutionTierRange:
+        case .durationRange, .fileSizeRange, .resolutionTierRange, .frameRateRange:
             return NumericConditionKind.label(for: condition) ?? ""
         case let .orientation(orientation):
             return orientation.title
+        case let .videoCodec(tag):
+            let name = VideoCodec.name(tag: tag) ?? tag
+            return String(localized: "filter.codecIs", defaultValue: "Codec: \(name)")
         }
     }
 
@@ -686,6 +693,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     @objc private func showAddFilterMenu(_ sender: NSButton) {
+        // Read the library's codecs while the menu is open, so a codec filter can offer them at once.
+        Task { [weak self] in await self?.refreshVideoCodecTags() }
         let menu = NSMenu()
         menu.autoenablesItems = false
         let entries: [(String, String)] = [
@@ -698,6 +707,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             ("fileSize", String(localized: "filter.type.fileSize", defaultValue: "File Size")),
             ("resolution", String(localized: "filter.type.resolution", defaultValue: "Resolution")),
             ("orientation", String(localized: "filter.type.orientation", defaultValue: "Orientation")),
+            ("codec", String(localized: "filter.type.codec", defaultValue: "Codec")),
+            ("frameRate", String(localized: "filter.type.frameRate", defaultValue: "Frame Rate")),
         ]
         for (kind, title) in entries {
             let item = NSMenuItem(title: title, action: #selector(addFilter(_:)), keyEquivalent: "")
@@ -751,6 +762,11 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             condition = NumericConditionKind.resolution.defaultCondition
         case "orientation":
             condition = .orientation(.portrait)
+        case "codec":
+            // Offers the codecs read last; the editor takes the library's current list when it arrives.
+            condition = .videoCodec(videoCodecTags.first ?? "")
+        case "frameRate":
+            condition = NumericConditionKind.frameRate.defaultCondition
         default:
             return
         }
@@ -804,6 +820,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             mode: mode,
             rule: editorRule,
             tags: context.tags,
+            videoCodecTags: videoCodecTags,
             isNew: isNew,
             isDuplicate: { [weak self] rule in
                 self?.hasDuplicateCondition(in: rule, editing: mode) ?? false
@@ -819,9 +836,20 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         popover.delegate = self
         popover.contentViewController = editor
         activePopover = popover
+        activeEditor = editor
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
         // A new condition that is complete as offered, such as a default duration, filters right away.
         if isNew { editor.applyDraftIfValid() }
+        // Codecs can change as videos are added or read; the editor takes the fresh list when it arrives.
+        Task { [weak self] in await self?.refreshVideoCodecTags() }
+    }
+
+    private func refreshVideoCodecTags() async {
+        guard let loadVideoCodecTags else { return }
+        let tags = await loadVideoCodecTags()
+        guard tags != videoCodecTags else { return }
+        videoCodecTags = tags
+        activeEditor?.updateVideoCodecTags(tags)
     }
 
     /// Edits in the popover filter the library as they happen; closing it keeps the last valid edit.
@@ -1189,6 +1217,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
     private let mode: Mode
     private var rule: LibraryQueryRule
     private let tags: [TagRecord]
+    private var videoCodecTags: [String]
     private let isNew: Bool
     private let isDuplicate: (LibraryQueryRule) -> Bool
     private let onApply: (LibraryQueryRule) -> Void
@@ -1200,6 +1229,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         mode: Mode,
         rule: LibraryQueryRule,
         tags: [TagRecord],
+        videoCodecTags: [String],
         isNew: Bool,
         isDuplicate: @escaping (LibraryQueryRule) -> Bool,
         onApply: @escaping (LibraryQueryRule) -> Void,
@@ -1208,6 +1238,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         self.mode = mode
         self.rule = rule
         self.tags = tags
+        self.videoCodecTags = videoCodecTags
         self.isNew = isNew
         self.isDuplicate = isDuplicate
         self.onApply = onApply
@@ -1426,6 +1457,8 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             ("fileSize", String(localized: "filter.type.fileSize", defaultValue: "File Size")),
             ("resolution", String(localized: "filter.type.resolution", defaultValue: "Resolution")),
             ("orientation", String(localized: "filter.type.orientation", defaultValue: "Orientation")),
+            ("codec", String(localized: "filter.type.codec", defaultValue: "Codec")),
+            ("frameRate", String(localized: "filter.type.frameRate", defaultValue: "Frame Rate")),
         ]
         types.forEach { key, title in
             typePopup.addItem(withTitle: title)
@@ -1471,8 +1504,27 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         case .untagged:
             break
         case .addedWithinDays, .createdWithinDays, .durationRange, .fileSizeRange,
-             .resolutionTierRange:
+             .resolutionTierRange, .frameRateRange:
             addNumericEditor(for: condition, to: stack)
+        case let .videoCodec(selected):
+            let codecPopup = NSPopUpButton()
+            // A saved codec stays listed after its videos leave the library.
+            let codecs = videoCodecTags.contains(selected) || selected.isEmpty
+                ? videoCodecTags
+                : videoCodecTags + [selected]
+            for tag in codecs {
+                codecPopup.addItem(withTitle: VideoCodec.name(tag: tag) ?? tag)
+                codecPopup.lastItem?.representedObject = tag
+            }
+            codecPopup.isEnabled = codecs.isEmpty == false
+            codecPopup.selectItem(at: codecs.firstIndex(of: selected) ?? 0)
+            codecPopup.target = self
+            codecPopup.action = #selector(changeVideoCodec(_:))
+            addLabeledControl(
+                codecPopup,
+                title: String(localized: "filter.type.codec", defaultValue: "Codec"),
+                to: stack
+            )
         case let .orientation(selected):
             let orientationPopup = NSPopUpButton()
             for orientation in VideoOrientation.allCases {
@@ -1603,6 +1655,8 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         case .fileSizeRange: "fileSize"
         case .resolutionTierRange: "resolution"
         case .orientation: "orientation"
+        case .videoCodec: "codec"
+        case .frameRateRange: "frameRate"
         }
     }
 
@@ -1706,6 +1760,12 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
                     defaultValue: "Select at least one tag."
                 )
             }
+            if case .videoCodec("") = editedCondition {
+                return String(
+                    localized: "filter.validation.noCodecs",
+                    defaultValue: "No videos have codec information yet."
+                )
+            }
         case .sort:
             if isNew, rule.sort == .standard {
                 return String(
@@ -1774,6 +1834,8 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         case "fileSize": condition = NumericConditionKind.fileSize.defaultCondition
         case "resolution": condition = NumericConditionKind.resolution.defaultCondition
         case "orientation": condition = .orientation(.portrait)
+        case "codec": condition = .videoCodec(videoCodecTags.first ?? "")
+        case "frameRate": condition = NumericConditionKind.frameRate.defaultCondition
         default: return
         }
         setEditedCondition(condition)
@@ -1794,6 +1856,24 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
               let orientation = VideoOrientation(rawValue: rawValue) else { return }
         setEditedCondition(.orientation(orientation))
         draftDidChange()
+    }
+
+    @objc private func changeVideoCodec(_ sender: NSPopUpButton) {
+        guard case .videoCodec = editedCondition,
+              let tag = sender.selectedItem?.representedObject as? String else { return }
+        setEditedCondition(.videoCodec(tag))
+        draftDidChange()
+    }
+
+    /// Takes the library's codecs read after the editor opened. A codec filter that had none to
+    /// offer starts on the first one.
+    func updateVideoCodecTags(_ tags: [String]) {
+        videoCodecTags = tags
+        guard isViewLoaded, case let .videoCodec(selected) = editedCondition else { return }
+        if selected.isEmpty, let first = tags.first {
+            setEditedCondition(.videoCodec(first))
+        }
+        draftDidChange(rebuild: true)
     }
 
     @objc private func changeTagOperator(_ sender: NSPopUpButton) {

@@ -1553,6 +1553,43 @@ actor DatabaseStore {
             return predicate == "1" ? "\(ResolutionTier.sql) IS NOT NULL" : predicate
         case let .orientation(orientation):
             return "(\(orientation.sql))"
+        case let .videoCodec(tag):
+            // Videos whose codec is unknown have no tag and match no codec.
+            let tags = VideoCodec.tags(matching: tag)
+            bindings.append(contentsOf: tags.map { .text($0) })
+            let placeholders = Array(repeating: "?", count: tags.count).joined(separator: ", ")
+            return "(\(VideoCodec.sql)) IN (\(placeholders))"
+        case let .frameRateRange(low, high):
+            let predicate = rangePredicate(
+                column: "(\(FrameRate.sql))",
+                min: low.map { .double(FrameRate.lowerLimit(forMin: $0)) },
+                max: high.map { .double(FrameRate.upperLimit(forMax: $0)) },
+                bindings: &bindings
+            )
+            return predicate == "1" ? "(\(FrameRate.sql)) IS NOT NULL" : predicate
+        }
+    }
+
+    /// The codecs of the library's available videos, each by the tag `LibraryFilterCondition.videoCodec`
+    /// stores, in the order of their names.
+    func fetchVideoCodecTags(libraryID: String) throws -> [String] {
+        try prepareIfNeeded()
+        let statement = try prepare(
+            """
+            SELECT DISTINCT \(VideoCodec.sql)
+            FROM videos
+            WHERE videos.library_id = ? AND videos.availability_status = 'available'
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(libraryID, to: 1, in: statement)
+        var tags = Set<String>()
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let tag = text(at: 0, in: statement), tag.isEmpty == false else { continue }
+            tags.insert(VideoCodec.canonicalTag(for: tag))
+        }
+        return tags.sorted {
+            (VideoCodec.name(tag: $0) ?? $0).localizedStandardCompare(VideoCodec.name(tag: $1) ?? $1) == .orderedAscending
         }
     }
 
