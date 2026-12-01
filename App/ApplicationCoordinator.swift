@@ -273,6 +273,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.sharpThumbnail = { [weak self] video, pixelSize in
             await self?.libraryAccessCoordinator?.sharpThumbnail(for: video, maximumPixelSize: pixelSize)
         }
+        libraryViewController.skimmingFrames = { [weak self] video, pixelSize in
+            await self?.libraryAccessCoordinator?.skimmingFrames(for: video, pixelSize: pixelSize)
+        }
         libraryViewController.captureInfo = { [weak self] video in
             await self?.libraryAccessCoordinator?.captureInfo(for: video)
         }
@@ -868,7 +871,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         preferencesStore.floatsMainWindowOnTop.toggle()
     }
 
-    /// Appearance and Float on Top take effect at launch, before the window shows, and whenever they change.
+    /// Appearance, Float on Top and Skimming take effect at launch, before the window shows, and whenever they change.
     private func applyWindowPreferences() {
         preferencesStore.$appearance
             .sink { appearance in NSApp.appearance = appearance.nsAppearance }
@@ -881,6 +884,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                 presentedSettingsWindow?.level = windowController.window?.level ?? .normal
                 quickLookCoordinator.followHostWindowLevel()
             }
+            .store(in: &preferenceSubscriptions)
+        preferencesStore.$skimmingEnabled
+            .sink { [weak self] enabled in self?.libraryViewController.skimsVideos = enabled }
             .store(in: &preferenceSubscriptions)
     }
 
@@ -902,6 +908,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     @objc func toggleAspectRatioGrid() {
         guard libraryCommandsAvailable else { return }
         libraryViewController.toggleAspectRatioGrid()
+    }
+
+    @objc func toggleSkimming() {
+        preferencesStore.skimmingEnabled.toggle()
     }
 
     @objc func saveAsSmartCollection() {
@@ -1067,6 +1077,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case #selector(toggleAspectRatioGrid):
             menuItem.state = libraryViewController.showsAspectRatioGrid ? .on : .off
             return libraryCommandsAvailable
+        case #selector(toggleSkimming):
+            menuItem.state = preferencesStore.skimmingEnabled ? .on : .off
+            return true
         case #selector(saveAsSmartCollection):
             return libraryCommandsAvailable && databaseStore != nil
                 && libraryViewController.canSaveAsSmartCollection

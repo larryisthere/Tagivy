@@ -408,3 +408,149 @@ final class SharpThumbnailSizeTests: XCTestCase {
         XCTAssertEqual(tiers, [1920])
     }
 }
+
+final class SkimmingFramesTests: XCTestCase {
+    func testPointerPositionPicksOneOfTenFramesFromLeftToRight() {
+        XCTAssertEqual(SkimmingFrames.index(forX: 0, width: 200), 0)
+        XCTAssertEqual(SkimmingFrames.index(forX: 19.9, width: 200), 0)
+        XCTAssertEqual(SkimmingFrames.index(forX: 20, width: 200), 1)
+        XCTAssertEqual(SkimmingFrames.index(forX: 100, width: 200), 5)
+        XCTAssertEqual(SkimmingFrames.index(forX: 199.9, width: 200), 9)
+        // The right edge, and a pointer just past either edge, stay on the last and first frames.
+        XCTAssertEqual(SkimmingFrames.index(forX: 200, width: 200), 9)
+        XCTAssertEqual(SkimmingFrames.index(forX: 205, width: 200), 9)
+        XCTAssertEqual(SkimmingFrames.index(forX: -3, width: 200), 0)
+        XCTAssertEqual(SkimmingFrames.index(forX: 10, width: 0), 0)
+    }
+
+    func testFramesAreTakenFromTheMiddleOfEachTenthOfTheVideo() throws {
+        let times = try XCTUnwrap(SkimmingFrames.times(duration: 20))
+        XCTAssertEqual(times.map(\.seconds), [1, 3, 5, 7, 9, 11, 13, 15, 17, 19])
+        XCTAssertNil(SkimmingFrames.times(duration: nil))
+        XCTAssertNil(SkimmingFrames.times(duration: 0))
+        XCTAssertNil(SkimmingFrames.times(duration: .infinity))
+    }
+
+    func testFrameSizeFollowsThePictureInAFewSteps() {
+        XCTAssertEqual(SkimmingFrames.pixelSize(forLongEdge: 200), 320)
+        XCTAssertEqual(SkimmingFrames.pixelSize(forLongEdge: 360), 480)
+        XCTAssertEqual(SkimmingFrames.pixelSize(forLongEdge: 640), 640)
+        XCTAssertEqual(SkimmingFrames.pixelSize(forLongEdge: 900), 960)
+        XCTAssertEqual(SkimmingFrames.pixelSize(forLongEdge: 3000), 960)
+    }
+
+    func testSmallerFramesAreRemadeUnlessTheVideoIsNoLarger() {
+        XCTAssertTrue(SkimmingFrames.isSharpEnough(framesLongEdge: 640, pixelSize: 480, videoLongEdge: 1920))
+        XCTAssertFalse(SkimmingFrames.isSharpEnough(framesLongEdge: 480, pixelSize: 640, videoLongEdge: 1920))
+        XCTAssertFalse(SkimmingFrames.isSharpEnough(framesLongEdge: 480, pixelSize: 640, videoLongEdge: nil))
+        XCTAssertTrue(SkimmingFrames.isSharpEnough(framesLongEdge: 426, pixelSize: 640, videoLongEdge: 426))
+    }
+
+    func testStripSplitsBackIntoItsFrames() throws {
+        let frames = try (0..<SkimmingFrames.count).map { _ in try XCTUnwrap(Self.image(width: 32, height: 18)) }
+        let strip = try XCTUnwrap(SkimmingFrames.strip(from: frames))
+        XCTAssertEqual(strip.width, 320)
+        XCTAssertEqual(strip.height, 18)
+        let split = try XCTUnwrap(SkimmingFrames.frames(fromStrip: strip))
+        XCTAssertEqual(split.count, SkimmingFrames.count)
+        XCTAssertTrue(split.allSatisfy { $0.width == 32 && $0.height == 18 })
+    }
+
+    func testSkimmingFramesBelongToTheirThumbnailInTheCache() async throws {
+        let fixture = try MediaFixture()
+        defer { fixture.remove() }
+        let service = try MediaProcessingService(cacheDirectory: fixture.rootURL)
+        XCTAssertEqual(service.skimmingFramesURL(for: "one").deletingLastPathComponent(), service.thumbnailDirectory)
+        XCTAssertEqual(SkimmingFrames.thumbnailID(ofCacheFile: service.skimmingFramesURL(for: "one")), "one")
+        XCTAssertEqual(SkimmingFrames.thumbnailID(ofCacheFile: service.thumbnailURL(for: "one")), "one")
+        for id in ["one", "two"] {
+            try Data(repeating: 1, count: 6_000).write(to: service.thumbnailURL(for: id))
+            try Data(repeating: 2, count: 6_000).write(to: service.skimmingFramesURL(for: id))
+        }
+        let size = try await service.cacheSize()
+        XCTAssertGreaterThanOrEqual(size, 24_000)
+
+        // Startup cleanup keeps the frames of thumbnails still in use; Clear removes them with their thumbnail.
+        try await service.removeUnreferencedThumbnails(retaining: ["two"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: service.skimmingFramesURL(for: "one").path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: service.skimmingFramesURL(for: "two").path))
+
+        // Removing a video's thumbnail removes its frames.
+        try await service.removeThumbnails(identifiers: ["two"])
+        XCTAssertFalse(FileManager.default.fileExists(atPath: service.skimmingFramesURL(for: "two").path))
+        let sizeAfter = try await service.cacheSize()
+        XCTAssertEqual(sizeAfter, 0)
+    }
+
+    func testSkimmingFramesCountTowardTheCacheSizeLimit() async throws {
+        let fixture = try MediaFixture()
+        defer { fixture.remove() }
+        let service = try MediaProcessingService(cacheDirectory: fixture.rootURL, maximumCacheBytes: 12)
+        let old = service.skimmingFramesURL(for: "old")
+        let new = service.thumbnailURL(for: "new")
+        try Data(repeating: 1, count: 8).write(to: old)
+        try Data(repeating: 2, count: 8).write(to: new)
+        try FileManager.default.setAttributes([.modificationDate: Date(timeIntervalSince1970: 1)], ofItemAtPath: old.path)
+
+        try await service.pruneCache()
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: old.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: new.path))
+    }
+
+    func testFramesAreMadeOnceThenReadFromTheCache() async throws {
+        let fixture = try MediaFixture()
+        defer { fixture.remove() }
+        let source = try XCTUnwrap(Bundle(for: Self.self).url(forResource: "SyntheticThumbnailFixture", withExtension: "m4v"))
+        let file = fixture.rootURL.appendingPathComponent("synthetic.m4v")
+        try FileManager.default.copyItem(at: source, to: file)
+        let service = try MediaProcessingService(cacheDirectory: fixture.rootURL)
+        try Data([0xff, 0xd8, 0xff]).write(to: service.thumbnailURL(for: "thumb"))
+
+        func frames(videoLongEdge: Int?) async -> [SkimmingFrame] {
+            var result: [SkimmingFrame] = []
+            for await frame in service.skimmingFrames(
+                fileURL: file, thumbnailID: "thumb", duration: 2, pixelSize: 320, videoLongEdge: videoLongEdge
+            ) { result.append(frame) }
+            return result
+        }
+
+        let made = await frames(videoLongEdge: nil)
+        XCTAssertEqual(Set(made.map(\.index)), Set(0..<SkimmingFrames.count))
+        XCTAssertTrue(made.allSatisfy { max($0.image.width, $0.image.height) <= 320 })
+        XCTAssertTrue(FileManager.default.fileExists(atPath: service.skimmingFramesURL(for: "thumb").path))
+
+        // The fixture is smaller than the frame size asked for, so its frames are as sharp as it gets.
+        let first = try XCTUnwrap(made.first?.image)
+        try FileManager.default.removeItem(at: file)
+        let cached = await frames(videoLongEdge: max(first.width, first.height))
+        XCTAssertEqual(cached.map(\.index), Array(0..<SkimmingFrames.count))
+    }
+
+    func testNothingIsMadeOrSavedForAnUnreadableVideo() async throws {
+        let fixture = try MediaFixture()
+        defer { fixture.remove() }
+        let file = fixture.rootURL.appendingPathComponent("broken.mp4")
+        try Data("not-a-video".utf8).write(to: file)
+        let service = try MediaProcessingService(cacheDirectory: fixture.rootURL)
+        try Data([0xff, 0xd8, 0xff]).write(to: service.thumbnailURL(for: "thumb"))
+
+        var count = 0
+        for await _ in service.skimmingFrames(
+            fileURL: file, thumbnailID: "thumb", duration: 2, pixelSize: 320, videoLongEdge: nil
+        ) { count += 1 }
+
+        XCTAssertEqual(count, 0)
+        XCTAssertFalse(FileManager.default.fileExists(atPath: service.skimmingFramesURL(for: "thumb").path))
+    }
+
+    private static func image(width: Int, height: Int) -> CGImage? {
+        let context = CGContext(
+            data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+            space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+        )
+        context?.setFillColor(CGColor(red: 1, green: 0, blue: 0, alpha: 1))
+        context?.fill(CGRect(x: 0, y: 0, width: width, height: height))
+        return context?.makeImage()
+    }
+}

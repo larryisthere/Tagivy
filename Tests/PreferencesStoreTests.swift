@@ -117,6 +117,18 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertFalse(PreferencesStore(defaults: defaults).floatsMainWindowOnTop)
     }
 
+    func testSkimmingDefaultsOnAndPersists() {
+        let defaults = makeDefaults()
+        let store = PreferencesStore(defaults: defaults)
+        XCTAssertTrue(store.skimmingEnabled)
+
+        store.skimmingEnabled = false
+        XCTAssertFalse(PreferencesStore(defaults: defaults).skimmingEnabled)
+
+        store.skimmingEnabled = true
+        XCTAssertTrue(PreferencesStore(defaults: defaults).skimmingEnabled)
+    }
+
     private func makeDefaults() -> UserDefaults {
         let suiteName = "PreferencesStoreTests.\(UUID().uuidString)"
         let defaults = UserDefaults(suiteName: suiteName)!

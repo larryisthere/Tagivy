@@ -20,6 +20,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Filters and smart filters can match videos by orientation: landscape, portrait, or square. Orientation is how the video plays, so an iPhone video shot upright is portrait.
 - Pinch on the trackpad to zoom the video grid in or out, a column at a time.
 - Drag from empty space in the video grid to select the videos inside a rectangle. Videos show as selected while the rectangle passes over them. Hold Shift or Command to add to the selection.
+- Skimming: move the pointer across a thumbnail in the video grid to see the video at that point, as in Final Cut Pro. A thin bar along the bottom of the thumbnail shows how far into the video you are, and moving away shows the thumbnail again. Skimming is silent and only reads the video. The frames are made the first time you rest the pointer on a video and are kept in the thumbnail cache, so Settings > General counts them and Clear… removes them. Videos on a disconnected drive or still in iCloud show their thumbnail as before. Turn it off or on with View > Skimming; Tagivy remembers the choice, and you can give it a shortcut in Settings > Shortcuts.
 
 ### Changed
 

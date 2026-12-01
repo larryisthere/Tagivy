@@ -136,6 +136,18 @@ final class MainMenuTests: XCTestCase {
         XCTAssertEqual(item.keyEquivalent, "")
     }
 
+    // Skimming has no default key, so it can't take a key someone already gave a tag; one can be set in Settings.
+    func testSkimmingIsInTheViewMenuWithoutAShortcut() throws {
+        let menu = MainMenu.make(target: nil, includesCheckForUpdates: false)
+        let viewMenu = try XCTUnwrap(menu.items.first { $0.submenu?.title == String(localized: "menu.view", defaultValue: "View") }?.submenu)
+        let item = try XCTUnwrap(viewMenu.items.first { $0.action == #selector(MainMenuActions.toggleSkimming) })
+        XCTAssertEqual(item.keyEquivalent, "")
+        let catalog = ShortcutCatalog(defaultMenu: menu)
+        XCTAssertTrue(catalog.menuCommands.contains {
+            $0.id == ShortcutCommand.menuID(action: #selector(MainMenuActions.toggleSkimming), exportFormat: nil)
+        })
+    }
+
     func testSidebarShortcutHintsMatchTheViewMenu() {
         let items = allItems()
         let presets: [(LibraryFilter, Selector)] = [
