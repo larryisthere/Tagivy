@@ -65,6 +65,7 @@ final class InspectorViewController: NSViewController {
         field.target = self
         field.action = #selector(searchTags(_:))
         field.sendsSearchStringImmediately = true
+        field.delegate = self
         return field
     }()
     private lazy var tagLayoutControl: NSSegmentedControl = {
@@ -112,6 +113,8 @@ final class InspectorViewController: NSViewController {
     /// Tags the selected videos have come first. The order is set when a selection's states load,
     /// and clicks within that selection leave rows where they are, so a row never moves under the pointer.
     private var tagOrderIDs: [String] = []
+    /// The recently assigned tags at the head of that order, shown under Recently Used.
+    private var recentTagIDs: Set<String> = []
     private var isShowingTagList = false
     private var tagListWasOnScreen = false
     private var tagSearchText = ""
@@ -132,6 +135,8 @@ final class InspectorViewController: NSViewController {
     var onShowFormatsSettings: (() -> Void)?
     /// Reads where and with what the video was shot; nil when the file can't be read now.
     var loadCaptureInfo: ((VideoRecord) async -> VideoCaptureInfo?)?
+    /// The library's tags, the most recently assigned first.
+    var loadRecentlyAssignedTagIDs: (() async -> [String])?
     private var captureInfoCache: [String: VideoCaptureInfo] = [:]
     private var captureInfoLoadingKey: String?
     private var captureInfoUnreadableKey: String?
@@ -333,20 +338,36 @@ final class InspectorViewController: NSViewController {
             guard let self,
                   self.tagStateRequestRevision == requestRevision,
                   self.selectedVideos.map(\.id) == videoIDs else { return }
-            let selectionChanged = self.tagStateVideoIDs != videoIDs
-            self.tagStates = states
-            self.tagStateVideoIDs = videoIDs
+            // Recent tags only matter when a selection's order is set.
+            guard self.tagStateVideoIDs != videoIDs, let loadRecent = self.loadRecentlyAssignedTagIDs else {
+                self.showLoadedTagStates(states, videoIDs: videoIDs, recentlyAssignedTagIDs: [])
+                return
+            }
+            Task { [weak self] in
+                let recentTagIDs = await loadRecent()
+                guard let self,
+                      self.tagStateRequestRevision == requestRevision,
+                      self.selectedVideos.map(\.id) == videoIDs else { return }
+                self.showLoadedTagStates(states, videoIDs: videoIDs, recentlyAssignedTagIDs: recentTagIDs)
+            }
+        }
+    }
+
+    private func showLoadedTagStates(_ states: [String: TagAssignmentState], videoIDs: [String], recentlyAssignedTagIDs: [String]) {
+        let selectionChanged = tagStateVideoIDs != videoIDs
+        tagStates = states
+        tagStateVideoIDs = videoIDs
+        if selectionChanged {
+            recentTagIDs = Set(InspectorTagList.recentTags(tags, states: states, recentTagIDs: recentlyAssignedTagIDs).map(\.id))
+            tagOrderIDs = InspectorTagList.order(tags, states: states, recentTagIDs: recentlyAssignedTagIDs).map(\.id)
+        }
+        if keepsTagListAcrossSelection {
+            updateTagCapsuleStates()
             if selectionChanged {
-                self.tagOrderIDs = InspectorTagList.order(self.tags, states: states).map(\.id)
+                rebuildTagListMovingCapsules()
             }
-            if self.keepsTagListAcrossSelection {
-                self.updateTagCapsuleStates()
-                if selectionChanged {
-                    self.rebuildTagListMovingCapsules()
-                }
-            } else {
-                self.renderSelection()
-            }
+        } else {
+            renderSelection()
         }
     }
 
@@ -1214,14 +1235,24 @@ final class InspectorViewController: NSViewController {
             return
         }
         isShowingTagList = true
-        let hasExactMatch = tags.contains {
-            $0.name.compare(tagSearchText, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
-        }
+        let hasExactMatch = tags.contains(where: tagSearchMatchesName(of:))
         if tagSearchText.isEmpty == false, hasExactMatch == false {
             addCreateTagButton(title: tagSearchText)
         }
-        let visibleTags = orderedTags.filter {
+        var visibleTags = orderedTags.filter {
             tagSearchText.isEmpty || $0.name.localizedCaseInsensitiveContains(tagSearchText)
+        }
+        // While searching, recent tags are just the first matches; with no search they get a section.
+        if tagSearchText.isEmpty {
+            let recentTags = visibleTags.filter { recentTagIDs.contains($0.id) }
+            if recentTags.isEmpty == false {
+                addTagGroupHeader(String(localized: .tagRecentlyUsed))
+                addTagCapsules(recentTags, oneItemPerRow: tagLayout == .list)
+                if let recentSection = contentStack.arrangedSubviews.last {
+                    contentStack.setCustomSpacing(16, after: recentSection)
+                }
+                visibleTags.removeAll { recentTagIDs.contains($0.id) }
+            }
         }
         switch tagLayout {
         case .list:
@@ -1239,6 +1270,10 @@ final class InspectorViewController: NSViewController {
         } else if tagSearchText.isEmpty == false, visibleTags.isEmpty, hasExactMatch {
             addSecondaryText(String(localized: .tagNoMatches))
         }
+    }
+
+    private func tagSearchMatchesName(of tag: TagRecord) -> Bool {
+        tag.name.compare(tagSearchText, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
 
     private func addTagGroupHeader(_ title: String) {
@@ -1271,6 +1306,10 @@ final class InspectorViewController: NSViewController {
     private func moveTagFocus(from capsule: TagCapsuleButton, by step: Int) {
         guard let index = tagCapsuleFocusOrder.firstIndex(where: { $0 === capsule }) else { return }
         let target = index + step
+        if target < 0, tagToolbar.isHidden == false {
+            view.window?.makeFirstResponder(tagSearchField)
+            return
+        }
         guard tagCapsuleFocusOrder.indices.contains(target) else { return }
         let next = tagCapsuleFocusOrder[target]
         view.window?.makeFirstResponder(next)
@@ -1717,12 +1756,35 @@ enum InspectorTagList {
     }
 
     static let reorderDuration: CFTimeInterval = 0.25
+    static let recentTagLimit = 5
 
-    /// Tags any of the selected videos have, then the rest, each in library order.
-    static func order(_ tags: [TagRecord], states: [String: TagAssignmentState]) -> [TagRecord] {
-        let assigned = tags.filter { (states[$0.id] ?? .off) != .off }
-        let unassigned = tags.filter { (states[$0.id] ?? .off) == .off }
-        return assigned + unassigned
+    /// The most recently assigned tags not yet on every selected video, newest first, so Return in
+    /// the search field adds the latest one; then tags any of the selected videos have, then the rest,
+    /// each in library order.
+    static func order(
+        _ tags: [TagRecord],
+        states: [String: TagAssignmentState],
+        recentTagIDs: [String] = []
+    ) -> [TagRecord] {
+        let recent = recentTags(tags, states: states, recentTagIDs: recentTagIDs)
+        let recentIDs = Set(recent.map(\.id))
+        let rest = tags.filter { recentIDs.contains($0.id) == false }
+        let assigned = rest.filter { (states[$0.id] ?? .off) != .off }
+        let unassigned = rest.filter { (states[$0.id] ?? .off) == .off }
+        return recent + assigned + unassigned
+    }
+
+    /// Up to five most recently assigned tags not yet on every selected video, newest first.
+    static func recentTags(
+        _ tags: [TagRecord],
+        states: [String: TagAssignmentState],
+        recentTagIDs: [String]
+    ) -> [TagRecord] {
+        let tagsByID = Dictionary(uniqueKeysWithValues: tags.map { ($0.id, $0) })
+        return Array(recentTagIDs
+            .compactMap { tagsByID[$0] }
+            .filter { states[$0.id] != .on }
+            .prefix(recentTagLimit))
     }
 
     struct Group {
@@ -1802,5 +1864,45 @@ private final class LocationMapView: MKMapView {
         guard let shownRegion, bounds.width > 0, bounds.height > 0 else { return }
         appliedSize = bounds.size
         setRegion(shownRegion, animated: false)
+    }
+}
+
+extension InspectorViewController: NSSearchFieldDelegate {
+    /// In the tag search field, Down moves into the tag list and Return adds the first listed tag the
+    /// selected videos don't all have, or offers to create the typed tag when none matches.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === tagSearchField else { return false }
+        switch commandSelector {
+        case #selector(NSResponder.moveDown(_:)):
+            guard let first = tagCapsuleFocusOrder.first else { return false }
+            view.window?.makeFirstResponder(first)
+            first.scrollToVisible(first.bounds.insetBy(dx: 0, dy: -8))
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            return addFirstListedTag()
+        default:
+            return false
+        }
+    }
+
+    private func addFirstListedTag() -> Bool {
+        let target = tagCapsuleFocusOrder.first { tagSearchMatchesName(of: $0.tagRecord) }
+            ?? tagCapsuleFocusOrder.first { tagStates[$0.tagRecord.id] != .on }
+        if let target {
+            // Check marks still belong to the previous selection until its states load.
+            guard tagStateVideoIDs == selectedVideos.map(\.id) else { return true }
+            if tagStates[target.tagRecord.id] != .on {
+                toggleTag(target)
+            }
+            if tagSearchText.isEmpty == false {
+                tagSearchText = ""
+                tagSearchField.stringValue = ""
+                renderSelection()
+            }
+            return true
+        }
+        guard tagSearchText.isEmpty == false else { return false }
+        showNewTagPopover(relativeTo: tagSearchField.bounds, of: tagSearchField, suggestedName: tagSearchText)
+        return true
     }
 }

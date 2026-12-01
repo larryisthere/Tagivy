@@ -2935,11 +2935,32 @@ actor DatabaseStore {
         })
     }
 
+    /// Tags of the library that videos have, the most recently assigned first.
+    func recentlyAssignedTagIDs(libraryID: String) throws -> [String] {
+        try prepareIfNeeded()
+        let statement = try prepare(
+            """
+            SELECT video_tags.tag_id
+            FROM video_tags JOIN tags ON tags.id = video_tags.tag_id
+            WHERE tags.library_id = ?
+            GROUP BY video_tags.tag_id
+            ORDER BY MAX(video_tags.created_at) DESC, video_tags.tag_id
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(libraryID, to: 1, in: statement)
+        var tagIDs: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let tagID = text(at: 0, in: statement) { tagIDs.append(tagID) }
+        }
+        return tagIDs
+    }
+
     func captureTagState(libraryID: String) throws -> TagStateSnapshot {
         let tags = try fetchTags(libraryID: libraryID)
         let statement = try prepare(
             """
-            SELECT video_tags.video_id, video_tags.tag_id
+            SELECT video_tags.video_id, video_tags.tag_id, video_tags.created_at
             FROM video_tags JOIN tags ON tags.id = video_tags.tag_id
             WHERE tags.library_id = ?
             """
@@ -2949,7 +2970,11 @@ actor DatabaseStore {
         var relations: [VideoTagRelation] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             if let videoID = text(at: 0, in: statement), let tagID = text(at: 1, in: statement) {
-                relations.append(VideoTagRelation(videoID: videoID, tagID: tagID))
+                relations.append(VideoTagRelation(
+                    videoID: videoID,
+                    tagID: tagID,
+                    createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 2))
+                ))
             }
         }
         let mappingStatement = try prepare(
@@ -3030,7 +3055,8 @@ actor DatabaseStore {
                 sqlite3_reset(relationStatement); sqlite3_clear_bindings(relationStatement)
                 bindText(relation.videoID, to: 1, in: relationStatement)
                 bindText(relation.tagID, to: 2, in: relationStatement)
-                sqlite3_bind_double(relationStatement, 3, Date().timeIntervalSince1970)
+                // Undo keeps when each tag was assigned, so Recently Assigned survives it.
+                sqlite3_bind_double(relationStatement, 3, (relation.createdAt ?? Date()).timeIntervalSince1970)
                 guard sqlite3_step(relationStatement) == SQLITE_DONE else { throw DatabaseError.statementFailed }
             }
             let mappingStatement = try prepare(

@@ -360,6 +360,51 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(colors[keptID], "green")
     }
 
+    func testRecentlyAssignedTagsComeNewestFirstAndSurviveUndo() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let videos = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: [
+                makeDiscoveredVideo(path: "A.mp4", size: 10),
+                makeDiscoveredVideo(path: "B.mp4", size: 20),
+            ]
+        )
+        let oldID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Old", parentID: nil)
+        let newID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "New", parentID: nil)
+        let reusedID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Reused", parentID: nil)
+        _ = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Unused", parentID: nil)
+        let empty = try await store.captureTagState(libraryID: LibraryRecord.primaryID)
+        func assigned(_ tagID: String, _ videoIndex: Int, at seconds: TimeInterval) -> VideoTagRelation {
+            VideoTagRelation(videoID: videos[videoIndex].id, tagID: tagID, createdAt: Date(timeIntervalSince1970: seconds))
+        }
+        // Reused was first assigned long ago, then again to another video most recently.
+        try await store.restoreTagState(TagStateSnapshot(
+            libraryID: empty.libraryID,
+            tags: empty.tags,
+            relations: [
+                assigned(reusedID, 0, at: 100),
+                assigned(oldID, 0, at: 200),
+                assigned(newID, 1, at: 300),
+                assigned(reusedID, 1, at: 400),
+            ],
+            finderMappings: empty.finderMappings
+        ))
+        var recent = try await store.recentlyAssignedTagIDs(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(recent, [reusedID, newID, oldID])
+
+        let snapshot = try await store.captureTagState(libraryID: LibraryRecord.primaryID)
+        try await store.setTagAssignment(tagID: oldID, videoIDs: [videos[1].id], enabled: true)
+        recent = try await store.recentlyAssignedTagIDs(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(recent.first, oldID)
+
+        try await store.restoreTagState(snapshot)
+        recent = try await store.recentlyAssignedTagIDs(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(recent, [reusedID, newID, oldID])
+    }
+
     func testMergingSeveralTagsMovesTheirVideosAndChildrenAndUndoBringsThemBack() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }

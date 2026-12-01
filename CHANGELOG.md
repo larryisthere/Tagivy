@@ -20,6 +20,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Filters and smart filters can match videos by orientation: landscape, portrait, or square. Orientation is how the video plays, so an iPhone video shot upright is portrait.
 - Pinch on the trackpad to zoom the video grid in or out, a column at a time.
 - Drag from empty space in the video grid to select the videos inside a rectangle. Videos show as selected while the rectangle passes over them. Hold Shift or Command to add to the selection.
+- The Tags inspector lists the tags you assigned most recently first, under Recently Used, while the search field is empty. Down Arrow moves from the search field into the tag list, and Return adds the first listed tag the selected videos don't all have yet, or the tag matching what you typed; if no tag matches, Return offers to create one.
 
 ### Changed
 

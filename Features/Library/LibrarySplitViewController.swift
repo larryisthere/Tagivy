@@ -1612,6 +1612,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         set { inspectorViewController.loadCaptureInfo = newValue }
     }
 
+    var recentlyAssignedTagIDs: (() async -> [String])? {
+        get { inspectorViewController.loadRecentlyAssignedTagIDs }
+        set { inspectorViewController.loadRecentlyAssignedTagIDs = newValue }
+    }
+
     /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)? {
         get { videoGridViewController.sharpThumbnail }
