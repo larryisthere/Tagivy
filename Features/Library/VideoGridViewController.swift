@@ -3474,7 +3474,9 @@ enum SkimmingFrameCache {
     }
 
     static func remember(_ images: [CGImage], for key: NSString) {
-        let cost = images.reduce(0) { $0 + $1.bytesPerRow * $1.height }
+        // Frames read from the cache share the strip's memory, whose rows are ten frames wide, so the
+        // cost is counted from each frame's own size.
+        let cost = images.reduce(0) { $0 + $1.width * $1.height * 4 }
         cache.setObject(Frames(images: images), forKey: key, cost: cost)
     }
 
