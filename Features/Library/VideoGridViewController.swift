@@ -351,7 +351,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 guard let self, let origin = clipView?.bounds.origin, origin != self.overlayScrollOrigin else { return }
                 self.overlayScrollOrigin = origin
                 self.filterResultOverlay.removeSnapshots()
-                self.refreshHover()
+                // Items scrolling in are placed on the grid's next layout pass.
+                DispatchQueue.main.async { [weak self] in self?.refreshHover() }
             }
         }
         scrollViewport.addSubview(scroll, positioned: .below, relativeTo: filterResultOverlay)
@@ -1658,7 +1659,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             ? .extending
             : .replacing
         guard let indexPath, let selectedVideo = video(at: indexPath) else {
-            if modifiers.contains(.shift) == false {
+            // Shift or Command keeps the selection, so a rectangle drawn from here adds to it.
+            if selectionGestureMode == .replacing {
                 selectionAnchorVideoID = nil
                 selectedVideoIDs.removeAll()
                 syncCollectionSelectionFromIDs()
@@ -2539,14 +2541,15 @@ private final class VideoCollectionView: NSCollectionView {
     override func viewDidMoveToWindow() {
         super.viewDidMoveToWindow()
         NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
         if let window {
-            NotificationCenter.default.addObserver(
-                self, selector: #selector(windowDidResignKey), name: NSWindow.didResignKeyNotification, object: window
-            )
+            for name in [NSWindow.didResignKeyNotification, NSWindow.didBecomeKeyNotification] {
+                NotificationCenter.default.addObserver(self, selector: #selector(windowKeyStateDidChange), name: name, object: window)
+            }
         }
     }
 
-    @objc private func windowDidResignKey() {
+    @objc private func windowKeyStateDidChange() {
         onPointerMoved?()
     }
 
