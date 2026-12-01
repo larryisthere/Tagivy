@@ -38,6 +38,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Thumbnails sit directly on the window, as in Photos, without a gray card behind each one. A selected video has a ring in the accent color around its thumbnail and a highlighted name; the video under the pointer has a light gray ring. In Aspect Ratio Grid, each video is centered in its square and the ring follows its shape.
 - Removed videos shrink away as soon as you confirm, and the videos around them close the gap. Removing videos and undoing a removal no longer take seconds in large libraries.
 - Results of a single action, such as removing videos or relinking a video, appear as a notice at the bottom of the window instead of a banner above the grid. After removing videos, the notice has an Undo button, and Edit > Undo still works after it closes. Notices slide up as they appear and down as they close.
+- A finished or cancelled import shows its result as a notice at the bottom of the window instead of a banner you close by hand; View in the notice shows the imported videos. The banner above the grid appears only while an import is in progress or when it fails.
 
 ### Fixed
 
@@ -47,6 +48,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - In Settings > Shortcuts, the note on the Tags group sits next to its title instead of being cut off at the edge.
 - Collapsed groups in the grid sit directly one under another, without empty space between them.
 - After View shows the videos you just imported, commands such as Remove from Library (Command-Delete) act on them right away.
+- Removing the last videos in Untagged or Unavailable Videos keeps the notice and its Undo button when Tagivy switches to All Videos because that list is now empty.
 
 ## [1.0.18] - 2026-11-28
 
