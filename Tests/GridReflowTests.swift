@@ -141,6 +141,34 @@ final class GridReflowTests: XCTestCase {
     }
 
     @MainActor
+    func testRemovedVideosShrinkAwayEvenWhenTheGridGetsShorter() throws {
+        guard NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == false else { return }
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 40)
+        func leaving() -> [CALayer] {
+            grid.view.descendants
+                .filter { $0 is FilterResultOverlayView }
+                .flatMap { $0.layer?.sublayers ?? [] }
+                .filter { $0.animation(forKey: "filterResultRemoval") != nil }
+        }
+
+        XCTAssertNotNil(grid.removeVideosAhead(ids: ["v1", "v2"]))
+        XCTAssertEqual(collection.numberOfItems(inSection: 0), 38)
+        XCTAssertEqual(leaving().count, 2)
+
+        // The removal notice appearing above the grid makes it shorter without scrolling it.
+        let window = try XCTUnwrap(grid.view.window)
+        window.setContentSize(NSSize(width: 1000, height: 748))
+        grid.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(leaving().count, 2)
+
+        collection.scroll(NSPoint(x: 0, y: 40))
+        XCTAssertEqual(leaving().count, 0)
+    }
+
+    @MainActor
     func testZoomAtTheTopKeepsTheTop() throws {
         let suiteName = "GridReflowTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))

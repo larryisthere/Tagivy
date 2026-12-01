@@ -173,6 +173,16 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         self.onChooseAdditionalScanFolders = onChooseAdditionalScanFolders
         self.onImportScannedVideos = onImportScannedVideos
         self.onClearScanResults = onClearScanResults
+        // Removed videos leave the grid as soon as the removal is confirmed, while the library
+        // deletes them, and come back if the removal fails.
+        let removalGrid = RemovalGridReference()
+        let onRemoveVideos: ([String], @escaping (Bool) -> Void) -> Void = { videoIDs, completion in
+            let restore = removalGrid.grid?.removeVideosAhead(ids: videoIDs)
+            onRemoveVideos(videoIDs) { succeeded in
+                if succeeded == false { restore?() }
+                completion(succeeded)
+            }
+        }
         let inspector = InspectorViewController(
             onApplyTagDraft: onApplyTagDraft,
             loadTagStates: loadTagStates,
@@ -214,6 +224,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             onUndoLastMutation: onUndoLastMutation,
             onDismissNotification: onEndVideoRemovalUndo
         )
+        removalGrid.grid = videoGridViewController
         let scanResults = ScanResultsViewController()
         scanResultsViewController = scanResults
         libraryContentViewController = LibraryContentViewController(
@@ -1722,4 +1733,9 @@ private final class ToolbarTitleView: NSView {
         subtitleLabel.stringValue = subtitle
         toolTip = subtitle.isEmpty ? nil : subtitle
     }
+}
+
+@MainActor
+private final class RemovalGridReference {
+    weak var grid: VideoGridViewController?
 }

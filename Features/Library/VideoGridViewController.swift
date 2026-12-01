@@ -141,6 +141,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private var dragExportCaption: DragExportCaption?
     private let filterResultOverlay = FilterResultOverlayView()
     private var scrollObserver: NSObjectProtocol?
+    private var overlayScrollOrigin = NSPoint.zero
     private var gridFrameObserver: NSObjectProtocol?
     /// The number of thumbnails per row the user chose. Resizing the window keeps it and resizes the
     /// thumbnails instead, until they would be narrower than the minimum width.
@@ -335,13 +336,20 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         scroll.contentView.clipsToBounds = true
         scroll.contentView.postsBoundsChangedNotifications = true
         scrollObserver.map(NotificationCenter.default.removeObserver)
-        // Snapshots of leaving thumbnails sit above the grid and would not scroll with it.
+        // Snapshots of leaving thumbnails sit above the grid and would not scroll with it. Only a
+        // scroll moves them out of place: the grid getting shorter, as when the removal notice
+        // appears above it, moves them along with it.
+        overlayScrollOrigin = scroll.contentView.bounds.origin
         scrollObserver = NotificationCenter.default.addObserver(
             forName: NSView.boundsDidChangeNotification,
             object: scroll.contentView,
             queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.filterResultOverlay.removeSnapshots() }
+        ) { [weak self, weak clipView = scroll.contentView] _ in
+            MainActor.assumeIsolated {
+                guard let self, let origin = clipView?.bounds.origin, origin != self.overlayScrollOrigin else { return }
+                self.overlayScrollOrigin = origin
+                self.filterResultOverlay.removeSnapshots()
+            }
         }
         scrollViewport.addSubview(scroll, positioned: .below, relativeTo: filterResultOverlay)
         scroll.documentView = collectionView
@@ -943,6 +951,34 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         notifySelectionChanged()
     }
 
+    /// Takes videos being removed off the grid at once, with the same motion as a narrowing filter:
+    /// they fade and shrink away while the rest close the gap. The library's result that follows
+    /// shows the same videos and changes nothing. Returns what puts them back if the removal fails.
+    /// Set while removed videos leave the grid, so they shrink away as deleted rather than filtered.
+    private var isRemovingVideosAhead = false
+
+    func removeVideosAhead(ids: [String]) -> (() -> Void)? {
+        let removedIDs = Set(ids)
+        guard videos.contains(where: { removedIDs.contains($0.id) }) else { return nil }
+        let previousOrder = videos.map(\.id)
+        let removedVideos = Dictionary(
+            videos.filter { removedIDs.contains($0.id) }.map { ($0.id, $0) },
+            uniquingKeysWith: { first, _ in first }
+        )
+        isRemovingVideosAhead = true
+        setVideos(videos.filter { removedIDs.contains($0.id) == false }, isFilterChange: true)
+        isRemovingVideosAhead = false
+        return { [weak self] in
+            guard let self else { return }
+            let current = Dictionary(videos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
+            // Back in their places, among whatever the grid shows by then.
+            var restored = previousOrder.compactMap { current[$0] ?? removedVideos[$0] }
+            let placed = Set(restored.map(\.id))
+            restored += videos.filter { placed.contains($0.id) == false }
+            setVideos(restored, isFilterChange: true)
+        }
+    }
+
     // MARK: - Filter result transition
 
     private struct PendingFilterResultTransition {
@@ -1056,7 +1092,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         for id in plan.removed {
             guard let snapshot = pending.snapshots[id] else { continue }
             overlay.layer?.addSublayer(snapshot)
-            FilterResultTransition.fadeOut(snapshot)
+            FilterResultTransition.fadeOut(snapshot, asDeletion: isRemovingVideosAhead)
         }
         for id in plan.staying {
             guard let start = pending.startFrames[id] else { continue }

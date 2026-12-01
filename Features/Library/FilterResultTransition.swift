@@ -91,9 +91,13 @@ enum FilterResultTransition {
         }
     }
 
+    /// Videos the user removes shrink toward their centre, as in Photos, so it is clear what went.
+    static let deletionDuration: CFTimeInterval = 0.25
+    static let deletionScale: CGFloat = 0.05
+
     /// Fades and shrinks a snapshot of a thumbnail that left the result, then drops it.
     @MainActor
-    static func fadeOut(_ snapshot: CALayer) {
+    static func fadeOut(_ snapshot: CALayer, asDeletion: Bool = false) {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         CATransaction.setCompletionBlock { snapshot.removeFromSuperlayer() }
@@ -102,11 +106,11 @@ enum FilterResultTransition {
         fade.toValue = 0
         let shrink = CABasicAnimation(keyPath: "transform.scale")
         shrink.fromValue = 1
-        shrink.toValue = removalScale
+        shrink.toValue = asDeletion ? deletionScale : removalScale
         let group = CAAnimationGroup()
         group.animations = [fade, shrink]
-        group.duration = removalDuration
-        group.timingFunction = CAMediaTimingFunction(name: .easeIn)
+        group.duration = asDeletion ? deletionDuration : removalDuration
+        group.timingFunction = CAMediaTimingFunction(name: asDeletion ? .easeInEaseOut : .easeIn)
         snapshot.opacity = 0
         snapshot.add(group, forKey: "filterResultRemoval")
         CATransaction.commit()
