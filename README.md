@@ -1,10 +1,12 @@
-# Tagivy — Local-first Video Tagging for macOS
+# Tagivy
 
 <p align="center">
   <img src="Resources/Assets.xcassets/AppIcon.appiconset/app-icon-256@2x.png" width="128" alt="Tagivy macOS video tag manager app icon">
 </p>
 
 English | [简体中文](README.zh-CN.md)
+
+**A simple, flexible way to organize your video clips with private tags on your Mac.**
 
 Tagivy is a native, local-first macOS video tag manager for organizing videos across multiple folders with hierarchical tags. Your original files stay in place and remain read-only.
 
