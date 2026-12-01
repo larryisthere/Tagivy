@@ -1202,6 +1202,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         syncCollectionSelectionFromIDs()
         guard let firstIndexPath = indexPath(forVideoID: uniqueVideoIDs[0]) else { return false }
         collectionView.scrollToItems(at: [firstIndexPath], scrollPosition: .centeredVertically)
+        // The shown videos are selected to act on, so commands such as Remove reach them.
+        view.window?.makeFirstResponder(collectionView)
         notifySelectionChanged()
         return true
     }

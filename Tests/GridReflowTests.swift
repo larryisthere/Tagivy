@@ -169,6 +169,21 @@ final class GridReflowTests: XCTestCase {
     }
 
     @MainActor
+    func testRevealedVideosCanBeActedOnFromTheKeyboard() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, _) = makeGrid(defaults: defaults, count: 12)
+        let window = try XCTUnwrap(grid.view.window)
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(grid.hasKeyboardFocus)
+
+        XCTAssertTrue(grid.selectAndRevealVideos(ids: ["v3", "v4"]))
+        XCTAssertTrue(grid.hasKeyboardFocus)
+        XCTAssertEqual(Set(grid.selectedVideos().map(\.id)), ["v3", "v4"])
+    }
+
+    @MainActor
     func testZoomAtTheTopKeepsTheTop() throws {
         let suiteName = "GridReflowTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
