@@ -70,6 +70,7 @@ final class PreferencesStore: ObservableObject {
         static let receivesBetaUpdates = "receivesBetaUpdates"
         static let appearance = "appearance"
         static let floatsMainWindowOnTop = "floatsMainWindowOnTop"
+        static let skimmingEnabled = "skimmingEnabled"
     }
 
     private let defaults: UserDefaults
@@ -102,6 +103,11 @@ final class PreferencesStore: ObservableObject {
         didSet { defaults.set(floatsMainWindowOnTop, forKey: Key.floatsMainWindowOnTop) }
     }
 
+    /// View → Skimming: moving the pointer across a thumbnail shows the video at that point.
+    @Published var skimmingEnabled: Bool {
+        didSet { defaults.set(skimmingEnabled, forKey: Key.skimmingEnabled) }
+    }
+
     /// Running a beta build turns on receiving betas once and remembers it, so testers keep getting betas
     /// (and releases) until they turn it off, even after an update moves them to a release build.
     init(defaults: UserDefaults = .standard, isBetaBuild: Bool = AppConfiguration.isBetaBuild) {
@@ -122,6 +128,7 @@ final class PreferencesStore: ObservableObject {
         receivesBetaUpdates = defaults.object(forKey: Key.receivesBetaUpdates) as? Bool ?? false
         appearance = AppAppearancePreference(rawValue: defaults.string(forKey: Key.appearance) ?? "") ?? .automatic
         floatsMainWindowOnTop = defaults.bool(forKey: Key.floatsMainWindowOnTop)
+        skimmingEnabled = defaults.object(forKey: Key.skimmingEnabled) as? Bool ?? true
     }
 
     func setAuthenticationEnabled(_ enabled: Bool) {
