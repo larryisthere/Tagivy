@@ -144,6 +144,21 @@ final class NumericConditionSliderTests: XCTestCase {
         XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#"{"durationRange":{"max":10}}"#))
     }
 
+    func testOrientationRoundTrips() throws {
+        let conditions = VideoOrientation.allCases.map(LibraryFilterCondition.orientation)
+        let data = try JSONEncoder().encode(conditions)
+        XCTAssertEqual(try JSONDecoder().decode([LibraryFilterCondition].self, from: data), conditions)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#"{"orientation":{"_0":"portrait"}}"#))
+    }
+
+    func testOrientationFollowsShownDimensions() {
+        XCTAssertEqual(VideoOrientation(width: 1920, height: 1080), .landscape)
+        XCTAssertEqual(VideoOrientation(width: 1080, height: 1920), .portrait)
+        XCTAssertEqual(VideoOrientation(width: 1080, height: 1080), .square)
+        XCTAssertNil(VideoOrientation(width: nil, height: 1080))
+        XCTAssertNil(VideoOrientation(width: 0, height: 0))
+    }
+
     func testRangeWithoutBoundsIsRejectedAndSwappedBoundsAreOrdered() throws {
         XCTAssertThrowsError(try JSONDecoder().decode(LibraryFilterCondition.self, from: Data(#"{"durationRange":{}}"#.utf8)))
         let swapped = try JSONDecoder().decode(

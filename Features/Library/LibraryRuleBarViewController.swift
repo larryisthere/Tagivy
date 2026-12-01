@@ -478,6 +478,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             return String(localized: "filter.createdDays", defaultValue: "Created in last \(days) days")
         case .durationRange, .fileSizeRange, .resolutionTierRange:
             return NumericConditionKind.label(for: condition) ?? ""
+        case let .orientation(orientation):
+            return orientation.title
         }
     }
 
@@ -695,6 +697,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             ("duration", String(localized: "filter.type.duration", defaultValue: "Duration")),
             ("fileSize", String(localized: "filter.type.fileSize", defaultValue: "File Size")),
             ("resolution", String(localized: "filter.type.resolution", defaultValue: "Resolution")),
+            ("orientation", String(localized: "filter.type.orientation", defaultValue: "Orientation")),
         ]
         for (kind, title) in entries {
             let item = NSMenuItem(title: title, action: #selector(addFilter(_:)), keyEquivalent: "")
@@ -746,6 +749,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             condition = NumericConditionKind.fileSize.defaultCondition
         case "resolution":
             condition = NumericConditionKind.resolution.defaultCondition
+        case "orientation":
+            condition = .orientation(.portrait)
         default:
             return
         }
@@ -1420,6 +1425,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             ("duration", String(localized: "filter.type.duration", defaultValue: "Duration")),
             ("fileSize", String(localized: "filter.type.fileSize", defaultValue: "File Size")),
             ("resolution", String(localized: "filter.type.resolution", defaultValue: "Resolution")),
+            ("orientation", String(localized: "filter.type.orientation", defaultValue: "Orientation")),
         ]
         types.forEach { key, title in
             typePopup.addItem(withTitle: title)
@@ -1467,6 +1473,20 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         case .addedWithinDays, .createdWithinDays, .durationRange, .fileSizeRange,
              .resolutionTierRange:
             addNumericEditor(for: condition, to: stack)
+        case let .orientation(selected):
+            let orientationPopup = NSPopUpButton()
+            for orientation in VideoOrientation.allCases {
+                orientationPopup.addItem(withTitle: orientation.title)
+                orientationPopup.lastItem?.representedObject = orientation.rawValue
+            }
+            orientationPopup.selectItem(at: VideoOrientation.allCases.firstIndex(of: selected) ?? 0)
+            orientationPopup.target = self
+            orientationPopup.action = #selector(changeOrientation(_:))
+            addLabeledControl(
+                orientationPopup,
+                title: String(localized: "filter.type.orientation", defaultValue: "Orientation"),
+                to: stack
+            )
         }
     }
 
@@ -1582,6 +1602,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         case .durationRange: "duration"
         case .fileSizeRange: "fileSize"
         case .resolutionTierRange: "resolution"
+        case .orientation: "orientation"
         }
     }
 
@@ -1752,6 +1773,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         case "duration": condition = NumericConditionKind.duration.defaultCondition
         case "fileSize": condition = NumericConditionKind.fileSize.defaultCondition
         case "resolution": condition = NumericConditionKind.resolution.defaultCondition
+        case "orientation": condition = .orientation(.portrait)
         default: return
         }
         setEditedCondition(condition)
@@ -1764,6 +1786,14 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             }
         }
         draftDidChange(rebuild: true)
+    }
+
+    @objc private func changeOrientation(_ sender: NSPopUpButton) {
+        guard case .orientation = editedCondition,
+              let rawValue = sender.selectedItem?.representedObject as? String,
+              let orientation = VideoOrientation(rawValue: rawValue) else { return }
+        setEditedCondition(.orientation(orientation))
+        draftDidChange()
     }
 
     @objc private func changeTagOperator(_ sender: NSPopUpButton) {
@@ -1823,4 +1853,14 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
 @MainActor
 private final class FlippedRuleEditorStackView: NSStackView {
     override var isFlipped: Bool { true }
+}
+
+extension VideoOrientation {
+    var title: String {
+        switch self {
+        case .landscape: String(localized: "filter.orientation.landscape", defaultValue: "Landscape")
+        case .portrait: String(localized: "filter.orientation.portrait", defaultValue: "Portrait")
+        case .square: String(localized: "filter.orientation.square", defaultValue: "Square")
+        }
+    }
 }

@@ -1551,6 +1551,8 @@ actor DatabaseStore {
             )
             // "≤ 8K" has no upper limit but still leaves out videos whose resolution is unknown.
             return predicate == "1" ? "\(ResolutionTier.sql) IS NOT NULL" : predicate
+        case let .orientation(orientation):
+            return "(\(orientation.sql))"
         }
     }
 

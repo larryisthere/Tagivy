@@ -899,6 +899,11 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.resetZoom()
     }
 
+    @objc func toggleAspectRatioGrid() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.toggleAspectRatioGrid()
+    }
+
     @objc func saveAsSmartCollection() {
         guard libraryCommandsAvailable, databaseStore != nil else { return }
         libraryViewController.saveAsSmartCollection()
@@ -1059,6 +1064,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             return libraryCommandsAvailable && libraryViewController.canZoomOut
         case #selector(resetThumbnailSize):
             return libraryCommandsAvailable && libraryViewController.canResetZoom
+        case #selector(toggleAspectRatioGrid):
+            menuItem.state = libraryViewController.showsAspectRatioGrid ? .on : .off
+            return libraryCommandsAvailable
         case #selector(saveAsSmartCollection):
             return libraryCommandsAvailable && databaseStore != nil
                 && libraryViewController.canSaveAsSmartCollection

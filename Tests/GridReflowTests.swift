@@ -88,14 +88,14 @@ final class GridReflowTests: XCTestCase {
             )
             XCTAssertEqual(drawn, start, accuracy: 0.5, "item \(index)")
 
-            // The picture keeps its proportions, and the text only moves.
+            // The square picture stays square, and the text only moves.
             let thumbnail = try XCTUnwrap(view.subviews.first)
             let thumbnailLayer = try XCTUnwrap(thumbnail.layer)
             let zoomGroup = try XCTUnwrap(thumbnailLayer.animation(forKey: GridReflow.glideAnimationKey) as? CAAnimationGroup)
             let zoom = try XCTUnwrap(zoomGroup.animations?.first as? CABasicAnimation)
             let transform = try XCTUnwrap(zoom.fromValue as? NSValue).caTransform3DValue
             let picture = apply(transform, to: thumbnail.frame, position: GridReflow.position(of: thumbnailLayer, frame: thumbnail.frame))
-            XCTAssertEqual(picture, CGRect(x: 8, y: 8, width: start.width - 16, height: start.width * 0.55), accuracy: 0.5)
+            XCTAssertEqual(picture, CGRect(x: 8, y: 8, width: start.width - 16, height: start.width - 16), accuracy: 0.5)
             for label in view.subviews.dropFirst() {
                 let glide = try XCTUnwrap(label.layer?.animation(forKey: GridReflow.glideAnimationKey) as? CABasicAnimation)
                 XCTAssertEqual(glide.keyPath, "transform.translation")
@@ -181,6 +181,27 @@ final class GridReflowTests: XCTestCase {
         XCTAssertTrue(grid.selectAndRevealVideos(ids: ["v3", "v4"]))
         XCTAssertTrue(grid.hasKeyboardFocus)
         XCTAssertEqual(Set(grid.selectedVideos().map(\.id)), ["v3", "v4"])
+    }
+
+    @MainActor
+    func testAspectRatioGridShowsWholeFramesAndIsRemembered() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 12)
+        func gravities(_ collection: NSCollectionView) -> Set<CALayerContentsGravity> {
+            Set(itemViews(collection).values.compactMap { $0.subviews.first?.layer?.contentsGravity })
+        }
+        XCTAssertFalse(grid.showsAspectRatioGrid)
+        XCTAssertEqual(gravities(collection), [.resizeAspectFill])
+
+        grid.toggleAspectRatioGrid()
+        XCTAssertTrue(grid.showsAspectRatioGrid)
+        XCTAssertEqual(gravities(collection), [.resizeAspect])
+
+        let (reopened, reopenedCollection) = makeGrid(defaults: defaults, count: 12)
+        XCTAssertTrue(reopened.showsAspectRatioGrid)
+        XCTAssertEqual(gravities(reopenedCollection), [.resizeAspect])
     }
 
     @MainActor

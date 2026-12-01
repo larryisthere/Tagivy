@@ -18,7 +18,7 @@ enum NumericConditionKind: Equatable, Sendable {
         case .durationRange: self = .duration
         case .fileSizeRange: self = .fileSize
         case .resolutionTierRange: self = .resolution
-        case .tags, .untagged: return nil
+        case .tags, .untagged, .orientation: return nil
         }
     }
 
@@ -33,7 +33,7 @@ enum NumericConditionKind: Equatable, Sendable {
     static func value(of condition: LibraryFilterCondition) -> Double? {
         switch condition {
         case let .addedWithinDays(days), let .createdWithinDays(days): Double(days)
-        case .durationRange, .fileSizeRange, .resolutionTierRange, .tags, .untagged: nil
+        case .durationRange, .fileSizeRange, .resolutionTierRange, .tags, .untagged, .orientation: nil
         }
     }
 
@@ -43,7 +43,7 @@ enum NumericConditionKind: Equatable, Sendable {
         case let .durationRange(low, high): (low, high)
         case let .fileSizeRange(low, high): (low.map(Double.init), high.map(Double.init))
         case let .resolutionTierRange(low, high): (low.map(Double.init), high.map(Double.init))
-        case .addedWithinDays, .createdWithinDays, .tags, .untagged: nil
+        case .addedWithinDays, .createdWithinDays, .tags, .untagged, .orientation: nil
         }
     }
 

@@ -635,6 +635,48 @@ final class DatabaseStoreTests: XCTestCase {
         ])
     }
 
+    func testOrientationMatchesShownDimensionsAndSkipsUnknownOnes() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let samples: [(name: String, dimensions: String)] = [
+            ("Wide.mp4", "width = 1920, height = 1080"),
+            ("Phone.mp4", "width = 1080, height = 1920"),
+            ("Square.mp4", "width = 1080, height = 1080"),
+            ("Unknown.mp4", "width = NULL, height = NULL"),
+        ]
+        _ = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: samples.map { makeDiscoveredVideo(path: $0.name, size: 100) }
+        )
+        for sample in samples {
+            try executeSQL(
+                at: fixture.databaseURL,
+                sql: "UPDATE videos SET \(sample.dimensions) WHERE filename = '\(sample.name)'"
+            )
+        }
+        func matches(_ orientation: VideoOrientation) async throws -> Set<String> {
+            let videos = try await store.fetchVideos(
+                libraryID: LibraryRecord.primaryID,
+                query: LibraryQueryRequest(
+                    baseFilter: .all,
+                    temporaryFilenameSearch: "",
+                    rule: LibraryQueryRule(conditions: [.orientation(orientation)])
+                ),
+                now: Date()
+            )
+            return Set(videos.map(\.filename))
+        }
+
+        let landscape = try await matches(.landscape)
+        let portrait = try await matches(.portrait)
+        let square = try await matches(.square)
+        XCTAssertEqual(landscape, ["Wide.mp4"])
+        XCTAssertEqual(portrait, ["Phone.mp4"])
+        XCTAssertEqual(square, ["Square.mp4"])
+    }
+
     func testDurationRangeMatchesDurationsAsTheyAreShownInWholeSeconds() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }

@@ -56,8 +56,15 @@ enum SharpThumbnailSize {
     /// The frame size for a thumbnail shown `displayedPixelWidth` pixels wide, or nil when the
     /// cached thumbnail is already sharp enough.
     static func tier(forDisplayedPixelWidth displayedPixelWidth: Double) -> Int? {
-        guard displayedPixelWidth > Double(cachedPixelWidth) else { return nil }
-        return tiers.first { Double($0) >= displayedPixelWidth } ?? tiers.last
+        tier(forLongEdge: displayedPixelWidth, shownLongEdge: Double(cachedPixelWidth))
+    }
+
+    /// The frame size, by its long edge, for a thumbnail that needs `longEdge` pixels there, or nil
+    /// when the image shown, `shownLongEdge` pixels long, is already sharp enough.
+    static func tier(forLongEdge longEdge: Double, shownLongEdge: Double) -> Int? {
+        guard longEdge > shownLongEdge else { return nil }
+        // A portrait thumbnail is cached at less than the cached width on its long edge.
+        return ([cachedPixelWidth] + tiers).first { Double($0) >= longEdge } ?? tiers.last
     }
 }
 
