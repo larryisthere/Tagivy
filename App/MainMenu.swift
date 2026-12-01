@@ -473,7 +473,6 @@ enum VideoGridScrollKey: Equatable {
     }
 }
 
-/// The parts of the library window that Focus Next Pane and Focus Previous Pane move between, left to right.
 enum LibraryPane: CaseIterable, Equatable {
     case sidebar
     case videoGrid

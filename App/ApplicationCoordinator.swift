@@ -870,15 +870,20 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.focusVideoGrid()
     }
 
+    /// Control-Tab moves between controls in other windows such as Settings, so pane focus answers only
+    /// while the library window is in front.
+    private var paneFocusAvailable: Bool {
+        libraryFocusAvailable && windowController.window?.isKeyWindow == true
+            && libraryViewController.focusablePanes.isEmpty == false
+    }
+
     @objc func focusNextPane() {
-        guard libraryFocusAvailable else { return }
-        showLibraryWindow()
+        guard paneFocusAvailable else { return }
         libraryViewController.focusNeighborPane(forward: true)
     }
 
     @objc func focusPreviousPane() {
-        guard libraryFocusAvailable else { return }
-        showLibraryWindow()
+        guard paneFocusAvailable else { return }
         libraryViewController.focusNeighborPane(forward: false)
     }
 
@@ -1084,7 +1089,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case #selector(focusVideoGrid):
             return libraryFocusAvailable && libraryViewController.canFocusVideoGrid
         case #selector(focusNextPane), #selector(focusPreviousPane):
-            return libraryFocusAvailable && libraryViewController.focusablePanes.isEmpty == false
+            return paneFocusAvailable
         case #selector(toggleFloatOnTop):
             menuItem.state = preferencesStore.floatsMainWindowOnTop ? .on : .off
             return true

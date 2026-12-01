@@ -1393,13 +1393,12 @@ final class InspectorViewController: NSViewController {
         tagSearchField.selectText(nil)
     }
 
-    /// The tag search field is the inspector's keyboard entry point while the Tags section is showing.
+    /// Unlike Add Tags, moving between panes never switches the inspector from Details to Tags.
     var canFocusTagSearchInPlace: Bool {
         canFocusTagInput && mode == .tags && tagToolbar.isHidden == false
     }
 
     func focusTagSearchInPlace() {
-        guard canFocusTagSearchInPlace else { return }
         view.window?.makeFirstResponder(tagSearchField)
         tagSearchField.selectText(nil)
     }

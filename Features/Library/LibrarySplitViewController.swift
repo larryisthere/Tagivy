@@ -1655,7 +1655,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
 
-    /// Panes that are on screen and have something to focus, for Focus Next Pane and Focus Previous Pane.
     var focusablePanes: [LibraryPane] {
         var panes: [LibraryPane] = []
         if isSidebarCollapsed == false { panes.append(.sidebar) }
