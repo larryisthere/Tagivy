@@ -460,7 +460,6 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
         label.textColor = .secondaryLabelColor
         let stack = NSStackView(views: [label])
         stack.orientation = .horizontal
-        stack.alignment = .firstBaseline
         stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
         // The group row spans the whole table, which can be wider than what is in sight, so the note

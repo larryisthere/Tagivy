@@ -1247,6 +1247,7 @@ final class InspectorViewController: NSViewController {
                 || $0.name.range(of: tagSearchText, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
         // While searching, recent tags are just the first matches; with no search they get a section.
+        var showsRecentSection = false
         if tagSearchText.isEmpty {
             let recentTags = visibleTags.filter { recentTagIDs.contains($0.id) }
             if recentTags.isEmpty == false {
@@ -1256,15 +1257,21 @@ final class InspectorViewController: NSViewController {
                     contentStack.setCustomSpacing(16, after: recentSection)
                 }
                 visibleTags.removeAll { recentTagIDs.contains($0.id) }
+                showsRecentSection = true
             }
         }
+        // Below Recently Used, the rest needs its own title so the two lists don't run together.
+        let restTitle = String(localized: .tagAllTagsSection)
         switch tagLayout {
         case .list:
+            if showsRecentSection, visibleTags.isEmpty == false { addTagGroupHeader(restTitle) }
             addTagCapsules(visibleTags, oneItemPerRow: true)
         case .compact:
             for group in InspectorTagList.groups(visibleTags, allTags: tags) {
                 if let parent = group.parent {
                     addTagGroupHeader(tagPath(for: parent))
+                } else if showsRecentSection {
+                    addTagGroupHeader(restTitle)
                 }
                 addTagCapsules(group.tags, oneItemPerRow: false)
             }

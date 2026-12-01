@@ -5268,6 +5268,7 @@
         }
       }
     },
+    "tag.allTagsSection" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Tags" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "タグ" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "标签" } } } },
     "tag.action.add" : {
       "extractionState" : "manual",
       "localizations" : {
