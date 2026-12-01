@@ -22,6 +22,21 @@ final class InspectorTagListTests: XCTestCase {
         XCTAssertEqual(order.map(\.id), ["b", "c", "a", "d"])
     }
 
+    func testRecentTagsComeFirstUnlessEveryVideoHasThem() {
+        let tags = ["a", "b", "c", "d", "e", "f", "g", "h"].map { makeTag(id: $0, name: $0) }
+        let order = InspectorTagList.order(
+            tags,
+            states: ["c": .on, "b": .mixed, "g": .on],
+            recentTagIDs: ["g", "h", "b", "missing", "a", "e", "f", "d"]
+        )
+        // g is on every video, so the five recent ones are h, b, a, e, f.
+        XCTAssertEqual(order.map(\.id), ["h", "b", "a", "e", "f", "c", "g", "d"])
+        XCTAssertEqual(
+            InspectorTagList.recentTags(tags, states: ["c": .on, "b": .mixed, "g": .on], recentTagIDs: ["g", "h", "b"]).map(\.id),
+            ["h", "b"]
+        )
+    }
+
     func testVideoCountChangesDoNotRebuildTheTagList() {
         let before = [makeTag(id: "a", name: "Interview", videoCount: 1)]
         let after = [makeTag(id: "a", name: "Interview", videoCount: 2)]
