@@ -707,6 +707,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     @objc private func showAddFilterMenu(_ sender: NSButton) {
+        // Read the library's codecs while the menu is open, so a codec filter can offer them at once.
+        Task { [weak self] in await self?.refreshVideoCodecTags() }
         let menu = NSMenu()
         menu.autoenablesItems = false
         let entries: [(String, String)] = [
@@ -775,20 +777,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         case "orientation":
             condition = .orientation(.portrait)
         case "codec":
-            // The codecs to choose from come from the library, so read them before offering one.
-            Task { [weak self] in
-                guard let self else { return }
-                await refreshVideoCodecTags()
-                var editorRule = context.rule
-                editorRule.conditions.append(.videoCodec(videoCodecTags.first ?? ""))
-                presentEditor(
-                    .condition(editorRule.conditions.count - 1),
-                    rule: editorRule,
-                    relativeTo: addFilterButton,
-                    isNew: true
-                )
-            }
-            return
+            // Offers the codecs read last; the editor takes the library's current list when it arrives.
+            condition = .videoCodec(videoCodecTags.first ?? "")
         case "frameRate":
             condition = NumericConditionKind.frameRate.defaultCondition
         default:
