@@ -1,10 +1,12 @@
-# Tagivy — macOS 本地优先视频标签管理器
+# Tagivy
 
 <p align="center">
   <img src="Resources/Assets.xcassets/AppIcon.appiconset/app-icon-256@2x.png" width="128" alt="Tagivy macOS 视频标签管理器 App 图标">
 </p>
 
 [English](README.md) | 简体中文
+
+**用私密标签整理 Mac 上的视频片段，简单又灵活。**
 
 Tagivy 是一款原生、以本地数据为基础的 macOS 视频标签管理器，可通过层级标签统一整理多个文件夹中的视频。所有原始文件均保留在原位置，并始终以只读方式访问。
 
