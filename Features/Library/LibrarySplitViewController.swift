@@ -991,7 +991,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
         if willBrowseRecent {
             groupingBeforeRecent = currentGrouping
-            currentGrouping = VideoGroupingPreference(key: .addedDate, direction: .descending)
+            currentGrouping = VideoGroupingPreference(
+                key: .addedDate,
+                direction: .descending,
+                directions: currentGrouping.directions
+            )
         } else {
             currentGrouping = groupingBeforeRecent ?? VideoGroupingPreference.persisted()
             groupingBeforeRecent = nil
@@ -1690,6 +1694,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     func resetZoom() { videoGridViewController.resetZoom() }
     var showsAspectRatioGrid: Bool { videoGridViewController.showsAspectRatioGrid }
     func toggleAspectRatioGrid() { videoGridViewController.toggleAspectRatioGrid() }
+    var canExpandAllGroups: Bool { videoGridViewController.canExpandAllGroups }
+    var canCollapseAllGroups: Bool { videoGridViewController.canCollapseAllGroups }
+    func setAllGroupsExpanded(_ expanded: Bool) { videoGridViewController.setAllGroupsExpanded(expanded) }
 
     /// The slider has one stop per column count the grid can show at its current width.
     private func updateZoomControls() {

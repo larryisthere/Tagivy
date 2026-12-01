@@ -216,6 +216,47 @@ final class GridReflowTests: XCTestCase {
     }
 
     @MainActor
+    func testCollapsingAllGroupsLeavesOnlyHeadersOneUnderAnother() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 0)
+        grid.setVideos((0..<9).map { index in
+            let portrait = index % 3 == 1, square = index % 3 == 2
+            return VideoRecord(
+                id: "v\(index)", libraryID: "test", relativePath: "V\(index).mov", filename: "V\(index).mov",
+                fileExtension: "mov", fileSize: 1, creationDate: nil, modificationDate: nil,
+                duration: 1, width: square ? 500 : (portrait ? 180 : 320), height: square ? 500 : (portrait ? 320 : 180),
+                thumbnailID: nil, metadataStatus: .completed,
+                thumbnailStatus: .completed, firstIndexedAt: .distantPast, availability: .available
+            )
+        })
+        grid.setGrouping(.init(key: .orientation))
+        XCTAssertFalse(grid.canExpandAllGroups)
+        XCTAssertTrue(grid.canCollapseAllGroups)
+
+        grid.setAllGroupsExpanded(false)
+        collection.layoutSubtreeIfNeeded()
+        XCTAssertTrue(grid.canExpandAllGroups)
+        XCTAssertFalse(grid.canCollapseAllGroups)
+        XCTAssertEqual(collection.numberOfSections, 3)
+        let headerFrames = (0..<3).compactMap {
+            collection.collectionViewLayout?.layoutAttributesForSupplementaryView(
+                ofKind: NSCollectionView.elementKindSectionHeader,
+                at: IndexPath(item: 0, section: $0)
+            )?.frame
+        }
+        XCTAssertEqual(headerFrames.count, 3)
+        for (upper, lower) in zip(headerFrames, headerFrames.dropFirst()) {
+            XCTAssertEqual(lower.minY, upper.maxY, accuracy: 0.5)
+        }
+
+        grid.setAllGroupsExpanded(true)
+        XCTAssertFalse(grid.canExpandAllGroups)
+        XCTAssertEqual(collection.numberOfItems(inSection: 0), 3)
+    }
+
+    @MainActor
     private func makeGrid(defaults: UserDefaults, count: Int) -> (VideoGridViewController, NSCollectionView) {
         let grid = VideoGridViewController(
             onOpenVideo: { _ in }, onRevealVideos: { _ in }, onCopyPaths: { _ in },
@@ -386,4 +427,142 @@ final class GridColumnZoomTests: XCTestCase {
 
 private extension NSView {
     var descendants: [NSView] { subviews + subviews.flatMap(\.descendants) }
+}
+
+final class VideoGroupBucketTests: XCTestCase {
+    func testResolutionGroupsFollowTheFilterTiers() {
+        func title(_ width: Int?, _ height: Int?) -> String {
+            let bucket = VideoGroupBucket.bucket(for: video(width: width, height: height), key: .resolution)
+            return bucket.isUnknown ? "unknown" : bucket.title
+        }
+        XCTAssertEqual(title(640, 480), "720p or Lower")
+        XCTAssertEqual(title(1280, 720), "720p or Lower")
+        XCTAssertEqual(title(1920, 1080), "1080p")
+        XCTAssertEqual(title(1080, 1920), "1080p")
+        XCTAssertEqual(title(2560, 1440), "1440p")
+        XCTAssertEqual(title(3840, 1608), "4K")
+        XCTAssertEqual(title(4096, 2160), "4K")
+        XCTAssertEqual(title(7680, 4320), "8K")
+        XCTAssertEqual(title(nil, nil), "unknown")
+    }
+
+    func testOrientationGroupsKeepLandscapePortraitSquareOrder() {
+        let buckets = [(1920, 1080), (1080, 1920), (1080, 1080)].map {
+            VideoGroupBucket.bucket(for: video(width: $0.0, height: $0.1), key: .orientation)
+        }
+        XCTAssertEqual(buckets.map(\.title), ["Landscape", "Portrait", "Square"])
+        XCTAssertEqual(buckets.map(\.rank), [0, 1, 2])
+        XCTAssertTrue(VideoGroupBucket.bucket(for: video(width: nil, height: nil), key: .orientation).isUnknown)
+        XCTAssertFalse(VideoGroupingKey.orientation.hasDirection)
+    }
+
+    func testCodecGroupsJoinTagsOfOneCodecAndSortByName() {
+        let hvc1 = VideoGroupBucket.bucket(for: video(codecTag: "hvc1"), key: .codec)
+        let hev1 = VideoGroupBucket.bucket(for: video(codecTag: "hev1"), key: .codec)
+        let odd = VideoGroupBucket.bucket(for: video(codecTag: "xyz1"), key: .codec)
+        XCTAssertEqual(hvc1.id, hev1.id)
+        XCTAssertEqual(hvc1.title, "HEVC / H.265")
+        XCTAssertEqual(hvc1.sortName, "HEVC / H.265")
+        XCTAssertEqual(odd.title, "xyz1")
+        XCTAssertTrue(VideoGroupBucket.bucket(for: video(), key: .codec).isUnknown)
+        XCTAssertTrue(VideoGroupBucket.bucket(for: video(codecTag: ""), key: .codec).isUnknown)
+    }
+
+    func testFrameRateGroupsFoldNTSCRatesAndHighRates() {
+        func title(_ rate: Double?) -> String {
+            let bucket = VideoGroupBucket.bucket(for: video(frameRate: rate), key: .frameRate)
+            return bucket.isUnknown ? "unknown" : bucket.title
+        }
+        XCTAssertEqual(title(23.976), "24 fps")
+        XCTAssertEqual(title(25), "25 fps")
+        XCTAssertEqual(title(29.97), "30 fps")
+        XCTAssertEqual(title(30.02), "30 fps")
+        XCTAssertEqual(title(59.94), "60 fps")
+        XCTAssertEqual(title(15), "15 fps")
+        XCTAssertEqual(title(119.88), "120 fps or More")
+        XCTAssertEqual(title(240), "120 fps or More")
+        XCTAssertEqual(title(nil), "unknown")
+        let ranks = [23.976, 29.97, 240].map {
+            VideoGroupBucket.bucket(for: video(frameRate: $0), key: .frameRate).rank
+        }
+        XCTAssertEqual(ranks, ranks.sorted())
+    }
+
+    private func video(
+        width: Int? = 1920,
+        height: Int? = 1080,
+        codecTag: String? = nil,
+        frameRate: Double? = nil
+    ) -> VideoRecord {
+        VideoRecord(
+            id: "v", libraryID: "test", relativePath: "V.mov", filename: "V.mov",
+            fileExtension: "mov", fileSize: 1, creationDate: nil, modificationDate: nil,
+            duration: 1, width: width, height: height, thumbnailID: nil, metadataStatus: .completed,
+            thumbnailStatus: .completed, firstIndexedAt: .distantPast, availability: .available,
+            mediaSourceInfo: codecTag == nil && frameRate == nil
+                ? nil
+                : MediaSourceInfo(videoCodecTag: codecTag, frameRate: frameRate)
+        )
+    }
+}
+
+final class VideoGroupingPreferenceTests: XCTestCase {
+    private var defaults: UserDefaults!
+    private var suiteName = ""
+
+    override func setUp() {
+        super.setUp()
+        suiteName = "VideoGroupingPreferenceTests.\(UUID().uuidString)"
+        defaults = UserDefaults(suiteName: suiteName)
+    }
+
+    override func tearDown() {
+        defaults.removePersistentDomain(forName: suiteName)
+        super.tearDown()
+    }
+
+    func testEachGroupingKeepsItsOwnOrder() {
+        var grouping = VideoGroupingPreference.standard
+        grouping.select(.fileSize)
+        XCTAssertEqual(grouping.direction, .descending)
+        grouping.direction = .ascending
+        grouping.select(.codec)
+        XCTAssertEqual(grouping.direction, .ascending, "Codecs start A to Z")
+        grouping.direction = .descending
+        grouping.select(.addedDate)
+        XCTAssertEqual(grouping.direction, .descending)
+        grouping.select(.fileSize)
+        XCTAssertEqual(grouping.direction, .ascending)
+        grouping.select(.codec)
+        XCTAssertEqual(grouping.direction, .descending)
+    }
+
+    func testOrdersArePersistedPerGrouping() {
+        var grouping = VideoGroupingPreference.standard
+        grouping.select(.duration)
+        grouping.direction = .ascending
+        grouping.select(.codec)
+        grouping.persist(defaults: defaults)
+
+        var restored = VideoGroupingPreference.persisted(defaults: defaults)
+        XCTAssertEqual(restored.key, .codec)
+        XCTAssertEqual(restored.direction, .ascending)
+        restored.select(.duration)
+        XCTAssertEqual(restored.direction, .ascending)
+        restored.select(.createdDate)
+        XCTAssertEqual(restored.direction, .descending)
+    }
+
+    func testEarlierSingleOrderBelongsToTheGroupingInUse() {
+        defaults.set("resolution", forKey: "VideoGroupingKey")
+        defaults.set("ascending", forKey: "VideoGroupingDirection")
+
+        var restored = VideoGroupingPreference.persisted(defaults: defaults)
+        XCTAssertEqual(restored.key, .resolution)
+        XCTAssertEqual(restored.direction, .ascending)
+        restored.select(.addedDate)
+        XCTAssertEqual(restored.direction, .descending)
+        restored.select(.codec)
+        XCTAssertEqual(restored.direction, .ascending)
+    }
 }
