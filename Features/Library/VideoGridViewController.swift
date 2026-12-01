@@ -75,11 +75,13 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     /// Thumbnail width saved by earlier versions; read once to pick the matching column count.
     private static let gridItemWidthDefaultsKey = "VideoGridItemWidth"
     private static let gridColumnCountDefaultsKey = "VideoGridColumnCount"
+    private static let aspectRatioGridDefaultsKey = "VideoGridShowsAspectRatio"
     static let defaultGridItemWidth = 180.0
     static let minimumGridItemWidth = 150.0
     static let maximumGridItemWidth = 280.0
-    private static let thumbnailHeightRatio = 0.55
-    private static let gridItemChromeHeight = 64.0
+    /// The cell's height beyond its width: the square picture is inset from the cell's sides and
+    /// top, and the filename and duration sit below it.
+    private static let gridItemChromeHeight = 48.0
     private let defaults: UserDefaults
 
     private struct GroupSection {
@@ -150,6 +152,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private var preferredColumnCount: Int?
     /// Called when the column count or the most columns the grid can show changes.
     var onZoomChanged: (() -> Void)?
+    /// As in Photos' Aspect Ratio Grid: every video shown whole in its square, instead of filling it.
+    private(set) lazy var showsAspectRatioGrid = defaults.bool(forKey: Self.aspectRatioGridDefaultsKey)
     /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)?
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
@@ -1128,6 +1132,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                     let path = IndexPath(item: item, section: section)
                     if let cell = collectionView.item(at: path) as? VideoCollectionViewItem {
                         cell.sharpThumbnail = sharpThumbnail
+                        cell.setShowsWholeFrame(showsAspectRatioGrid, animated: false)
                         cell.configure(with: video, thumbnailURL: thumbnailURL(video), refreshThumbnail: refreshThumbnail)
                     }
                     break
@@ -1230,6 +1235,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         guard let video = video(at: indexPath) else { return item }
         item.sharpThumbnail = sharpThumbnail
+        item.setShowsWholeFrame(showsAspectRatioGrid, animated: false)
         item.configure(with: video, thumbnailURL: thumbnailURL(video))
         return item
     }
@@ -1739,6 +1745,15 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         )
     }
 
+    func toggleAspectRatioGrid() {
+        showsAspectRatioGrid.toggle()
+        defaults.set(showsAspectRatioGrid, forKey: Self.aspectRatioGridDefaultsKey)
+        let animates = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == false && view.window != nil
+        for case let item as VideoCollectionViewItem in collectionView.visibleItems() {
+            item.setShowsWholeFrame(showsAspectRatioGrid, animated: animates)
+        }
+    }
+
     var canZoomIn: Bool { availableGridWidth > 0 && displayedColumnCount > 1 }
     var canZoomOut: Bool { availableGridWidth > 0 && displayedColumnCount < maximumColumnCount }
     var canResetZoom: Bool { availableGridWidth > 0 && displayedColumnCount != defaultColumnCount }
@@ -1999,7 +2014,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private func gridItemSize(for width: Double) -> NSSize {
         NSSize(
             width: width,
-            height: ceil(width * Self.thumbnailHeightRatio + Self.gridItemChromeHeight)
+            height: ceil(width + Self.gridItemChromeHeight)
         )
     }
 
@@ -2519,7 +2534,6 @@ private final class VideoCollectionView: NSCollectionView {
 @MainActor
 private final class VideoCollectionViewItem: NSCollectionViewItem {
     private static let inset: CGFloat = 8
-    private static let thumbnailHeightRatio: CGFloat = 0.55
     private static let filenameGap: CGFloat = 14
     private static let detailGap: CGFloat = 4
 
@@ -2561,7 +2575,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     /// Where the picture and labels sit in a cell of `size`, as the constraints lay them out.
     private func contentFrames(forCellSize size: NSSize) -> [(NSView, NSRect)] {
         let width = size.width - 2 * Self.inset
-        let thumbnail = NSRect(x: Self.inset, y: Self.inset, width: width, height: size.width * Self.thumbnailHeightRatio)
+        let thumbnail = NSRect(x: Self.inset, y: Self.inset, width: width, height: width)
         let filename = NSRect(
             x: Self.inset, y: thumbnail.maxY + Self.filenameGap,
             width: width, height: filenameLabel.frame.height
@@ -2656,7 +2670,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
             thumbnailView.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.inset),
             thumbnailView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
             thumbnailView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
-            thumbnailView.heightAnchor.constraint(equalTo: container.widthAnchor, multiplier: Self.thumbnailHeightRatio),
+            thumbnailView.heightAnchor.constraint(equalTo: thumbnailView.widthAnchor),
             filenameLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
             filenameLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
             filenameLabel.topAnchor.constraint(equalTo: thumbnailView.bottomAnchor, constant: Self.filenameGap),
@@ -2722,6 +2736,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
             }
         }
         thumbnailView.setStatus(video.accessPresentation)
+        thumbnailView.orientation = VideoOrientation(width: video.width, height: video.height)
         filenameLabel.stringValue = video.filename
         let duration = video.duration.map { formattedDuration($0) } ?? video.fileExtension.uppercased()
         detailLabel.stringValue = duration
@@ -2730,6 +2745,14 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
 
     override func viewDidLayout() {
         super.viewDidLayout()
+        requestSharpThumbnailIfNeeded()
+    }
+
+    func setShowsWholeFrame(_ showsWholeFrame: Bool, animated: Bool) {
+        loadViewIfNeeded()
+        guard thumbnailView.showsWholeFrame != showsWholeFrame else { return }
+        thumbnailView.setShowsWholeFrame(showsWholeFrame, animated: animated)
+        // A filled square crops the frame's long side, so it may need a larger frame than a whole one.
         requestSharpThumbnailIfNeeded()
     }
 
@@ -2748,8 +2771,10 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
               video.availability == .available,
               isLoadingImage == false,
               thumbnailView.image != nil,
+              let shown = thumbnailView.image,
               let tier = SharpThumbnailSize.tier(
-                forDisplayedPixelWidth: thumbnailView.bounds.width * (view.window?.backingScaleFactor ?? 2)
+                forLongEdge: thumbnailView.neededLongEdge * (view.window?.backingScaleFactor ?? 2),
+                shownLongEdge: Double(max(shown.width, shown.height))
               ),
               tier > (sharpTier ?? 0) else { return }
         sharpTask?.cancel()
@@ -2797,8 +2822,41 @@ private final class VideoThumbnailView: NSView {
     private let offlineOverlayView = NSView()
     private let offlineBadgeView = NSView()
     private let statusIcon = NSImageView()
+    private let portraitBadgeView = NSView()
 
     private(set) var image: CGImage?
+    private(set) var showsWholeFrame = false
+
+    /// Set from the video's dimensions, which may be known before its image arrives.
+    var orientation: VideoOrientation? {
+        didSet { updatePortraitBadge() }
+    }
+
+    /// Pixels on the frame's long edge, in points, that fill the square without softening.
+    var neededLongEdge: Double {
+        let side = Double(bounds.width)
+        guard showsWholeFrame == false, let image, image.width > 0, image.height > 0 else { return side }
+        let long = Double(max(image.width, image.height))
+        let short = Double(min(image.width, image.height))
+        return side * long / short
+    }
+
+    func setShowsWholeFrame(_ showsWholeFrame: Bool, animated: Bool) {
+        self.showsWholeFrame = showsWholeFrame
+        if animated, let layer {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.2
+            layer.add(fade, forKey: "showsWholeFrame")
+        }
+        layer?.contentsGravity = showsWholeFrame ? .resizeAspect : .resizeAspectFill
+        updatePortraitBadge()
+    }
+
+    /// A cropped square hides which way the video runs; the whole frame already shows it.
+    private func updatePortraitBadge() {
+        portraitBadgeView.isHidden = showsWholeFrame || orientation != .portrait
+    }
 
     /// The film symbol marks a video that has no preview. While one may still arrive the
     /// placeholder stays a plain fill, so the thumbnail fades in over nothing distracting.
@@ -2872,6 +2930,23 @@ private final class VideoThumbnailView: NSView {
         offlineBadgeView.addSubview(statusIcon)
         addSubview(offlineBadgeView)
 
+        let portraitLabel = String(localized: "filter.orientation.portrait", defaultValue: "Portrait")
+        let portraitIcon = NSImageView(image: NSImage(
+            systemSymbolName: "rectangle.portrait",
+            accessibilityDescription: portraitLabel
+        ) ?? NSImage())
+        portraitIcon.translatesAutoresizingMaskIntoConstraints = false
+        portraitIcon.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+        portraitIcon.contentTintColor = .white
+        portraitIcon.toolTip = portraitLabel
+        portraitBadgeView.translatesAutoresizingMaskIntoConstraints = false
+        portraitBadgeView.wantsLayer = true
+        portraitBadgeView.layer?.cornerRadius = 4
+        portraitBadgeView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
+        portraitBadgeView.isHidden = true
+        portraitBadgeView.addSubview(portraitIcon)
+        addSubview(portraitBadgeView)
+
         NSLayoutConstraint.activate([
             placeholderView.centerXAnchor.constraint(equalTo: centerXAnchor),
             placeholderView.centerYAnchor.constraint(equalTo: centerYAnchor),
@@ -2889,6 +2964,12 @@ private final class VideoThumbnailView: NSView {
             statusIcon.centerYAnchor.constraint(equalTo: offlineBadgeView.centerYAnchor),
             statusIcon.widthAnchor.constraint(equalToConstant: 16),
             statusIcon.heightAnchor.constraint(equalToConstant: 15),
+            portraitBadgeView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            portraitBadgeView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
+            portraitBadgeView.widthAnchor.constraint(equalToConstant: 18),
+            portraitBadgeView.heightAnchor.constraint(equalToConstant: 18),
+            portraitIcon.centerXAnchor.constraint(equalTo: portraitBadgeView.centerXAnchor),
+            portraitIcon.centerYAnchor.constraint(equalTo: portraitBadgeView.centerYAnchor),
         ])
     }
 

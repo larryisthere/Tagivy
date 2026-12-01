@@ -396,6 +396,13 @@ final class SharpThumbnailSizeTests: XCTestCase {
         XCTAssertEqual(SharpThumbnailSize.tier(forDisplayedPixelWidth: 5000), 2560)
     }
 
+    func testCroppedPortraitThumbnailGetsAFrameLongEnoughToFillItsSquare() {
+        // A portrait thumbnail is cached 360 pixels tall; filling a 360-pixel square needs 640.
+        XCTAssertEqual(SharpThumbnailSize.tier(forLongEdge: 640, shownLongEdge: 360), 640)
+        XCTAssertEqual(SharpThumbnailSize.tier(forLongEdge: 700, shownLongEdge: 640), 960)
+        XCTAssertNil(SharpThumbnailSize.tier(forLongEdge: 360, shownLongEdge: 360))
+    }
+
     func testResizingWithinASizeKeepsTheSameFrame() {
         let tiers = Set(stride(from: 1300.0, through: 1920.0, by: 7).compactMap(SharpThumbnailSize.tier(forDisplayedPixelWidth:)))
         XCTAssertEqual(tiers, [1920])

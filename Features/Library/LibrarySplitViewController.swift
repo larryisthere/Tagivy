@@ -1682,6 +1682,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     /// Actual Size: as many columns as fit at the thumbnail size a new library starts with.
     func resetZoom() { videoGridViewController.resetZoom() }
+    var showsAspectRatioGrid: Bool { videoGridViewController.showsAspectRatioGrid }
+    func toggleAspectRatioGrid() { videoGridViewController.toggleAspectRatioGrid() }
 
     /// The slider has one stop per column count the grid can show at its current width.
     private func updateZoomControls() {

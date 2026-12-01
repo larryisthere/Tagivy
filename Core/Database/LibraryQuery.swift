@@ -20,6 +20,7 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
     case durationRange(min: Double?, max: Double?)
     case fileSizeRange(min: Int64?, max: Int64?)
     case resolutionTierRange(min: Int?, max: Int?)
+    case orientation(VideoOrientation)
 
     /// A range with both ends open, possible only while its editor is open; it filters nothing
     /// and is dropped when the editor closes.
@@ -42,7 +43,7 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
         case let .resolutionTierRange(low, high):
             let bounds = Self.ordered(low, high)
             return .resolutionTierRange(min: bounds.min, max: bounds.max)
-        case .tags, .untagged, .addedWithinDays, .createdWithinDays:
+        case .tags, .untagged, .addedWithinDays, .createdWithinDays, .orientation:
             return self
         }
     }
@@ -62,6 +63,7 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
         case durationRange(min: Double?, max: Double?)
         case fileSizeRange(min: Int64?, max: Int64?)
         case resolutionTierRange(min: Int?, max: Int?)
+        case orientation(VideoOrientation)
         case durationAtLeast(Double)
         case fileSizeAtLeast(Int64)
         case resolutionWidthAtLeast(Int)
@@ -77,6 +79,7 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
         case let .durationRange(low, high): self = .durationRange(min: low, max: high)
         case let .fileSizeRange(low, high): self = .fileSizeRange(min: low, max: high)
         case let .resolutionTierRange(low, high): self = .resolutionTierRange(min: low, max: high)
+        case let .orientation(orientation): self = .orientation(orientation)
         case let .durationAtLeast(seconds): self = .durationRange(min: seconds, max: nil)
         case let .fileSizeAtLeast(bytes): self = .fileSizeRange(min: bytes, max: nil)
         case let .resolutionWidthAtLeast(width):
@@ -104,8 +107,32 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
         case let .durationRange(low, high): .durationRange(min: low, max: high)
         case let .fileSizeRange(low, high): .fileSizeRange(min: low, max: high)
         case let .resolutionTierRange(low, high): .resolutionTierRange(min: low, max: high)
+        case let .orientation(orientation): .orientation(orientation)
         }
         try stored.encode(to: encoder)
+    }
+}
+
+/// How a video is shown, after its rotation is applied: a phone video recorded upright is
+/// portrait even when its frames are stored sideways.
+enum VideoOrientation: String, Codable, CaseIterable, Sendable {
+    case landscape
+    case portrait
+    case square
+
+    init?(width: Int?, height: Int?) {
+        guard let width, let height, width > 0, height > 0 else { return nil }
+        self = width > height ? .landscape : width < height ? .portrait : .square
+    }
+
+    /// The same test in SQLite; unknown dimensions match no orientation.
+    var sql: String {
+        let known = "videos.width > 0 AND videos.height > 0"
+        return switch self {
+        case .landscape: "\(known) AND videos.width > videos.height"
+        case .portrait: "\(known) AND videos.width < videos.height"
+        case .square: "\(known) AND videos.width = videos.height"
+        }
     }
 }
 
