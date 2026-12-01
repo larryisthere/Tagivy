@@ -870,6 +870,18 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.focusVideoGrid()
     }
 
+    @objc func focusNextPane() {
+        guard libraryFocusAvailable else { return }
+        showLibraryWindow()
+        libraryViewController.focusNeighborPane(forward: true)
+    }
+
+    @objc func focusPreviousPane() {
+        guard libraryFocusAvailable else { return }
+        showLibraryWindow()
+        libraryViewController.focusNeighborPane(forward: false)
+    }
+
     @objc func toggleFloatOnTop() {
         preferencesStore.floatsMainWindowOnTop.toggle()
     }
@@ -1071,6 +1083,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             return libraryFocusAvailable
         case #selector(focusVideoGrid):
             return libraryFocusAvailable && libraryViewController.canFocusVideoGrid
+        case #selector(focusNextPane), #selector(focusPreviousPane):
+            return libraryFocusAvailable && libraryViewController.focusablePanes.isEmpty == false
         case #selector(toggleFloatOnTop):
             menuItem.state = preferencesStore.floatsMainWindowOnTop ? .on : .off
             return true

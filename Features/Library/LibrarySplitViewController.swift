@@ -1655,6 +1655,37 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
 
+    /// Panes that are on screen and have something to focus, for Focus Next Pane and Focus Previous Pane.
+    var focusablePanes: [LibraryPane] {
+        var panes: [LibraryPane] = []
+        if isSidebarCollapsed == false { panes.append(.sidebar) }
+        if canFocusVideoGrid { panes.append(.videoGrid) }
+        if isInspectorCollapsed == false, inspectorViewController.canFocusTagSearchInPlace { panes.append(.inspector) }
+        return panes
+    }
+
+    private var focusedPane: LibraryPane? {
+        var responder = view.window?.firstResponder
+        // In a text field, the first responder is the window's field editor; the field is its delegate.
+        if let editor = responder as? NSTextView, editor.isFieldEditor {
+            responder = editor.delegate as? NSResponder
+        }
+        guard let focusedView = responder as? NSView else { return nil }
+        if focusedView.isDescendant(of: sidebarViewController.view) { return .sidebar }
+        if focusedView.isDescendant(of: videoGridViewController.view) { return .videoGrid }
+        if focusedView.isDescendant(of: inspectorViewController.view) { return .inspector }
+        return nil
+    }
+
+    func focusNeighborPane(forward: Bool) {
+        switch LibraryPane.neighbor(of: focusedPane, in: focusablePanes, forward: forward) {
+        case .sidebar: sidebarViewController.focusOutline()
+        case .videoGrid: focusVideoGrid()
+        case .inspector: inspectorViewController.focusTagSearchInPlace()
+        case nil: break
+        }
+    }
+
     func toggleInspector() {
         guard let item = inspectorSplitViewItem else { return }
         let collapse = !item.isCollapsed

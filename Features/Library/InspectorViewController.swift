@@ -1393,6 +1393,17 @@ final class InspectorViewController: NSViewController {
         tagSearchField.selectText(nil)
     }
 
+    /// The tag search field is the inspector's keyboard entry point while the Tags section is showing.
+    var canFocusTagSearchInPlace: Bool {
+        canFocusTagInput && mode == .tags && tagToolbar.isHidden == false
+    }
+
+    func focusTagSearchInPlace() {
+        guard canFocusTagSearchInPlace else { return }
+        view.window?.makeFirstResponder(tagSearchField)
+        tagSearchField.selectText(nil)
+    }
+
     var canBeginCreatingTag: Bool {
         mode == .tags && selectedVideos.isEmpty == false
     }

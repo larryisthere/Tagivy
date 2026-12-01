@@ -55,6 +55,8 @@ final class MainMenuTests: XCTestCase {
             (#selector(MainMenuActions.toggleLibraryInspector), Shortcut("i", [.command, .option])),
             (#selector(MainMenuActions.focusLibrarySidebar), Shortcut("1", [.command, .option])),
             (#selector(MainMenuActions.focusVideoGrid), Shortcut("2", [.command, .option])),
+            (#selector(MainMenuActions.focusNextPane), Shortcut("\t", [.control])),
+            (#selector(MainMenuActions.focusPreviousPane), Shortcut("\t", [.control, .shift])),
             (#selector(NSWindow.toggleToolbarShown(_:)), Shortcut("t", [.command, .option])),
             (#selector(NSWindow.toggleFullScreen(_:)), Shortcut("f", [.command, .control])),
 
@@ -194,6 +196,22 @@ final class MainMenuTests: XCTestCase {
             VideoGridScrollKey.bottom.targetOffset(current: 0, visibleHeight: 500, contentHeight: 300, pageOverlap: 0),
             0
         )
+    }
+
+    func testControlTabCyclesThroughTheAvailablePanes() {
+        let all = LibraryPane.allCases
+        XCTAssertEqual(LibraryPane.neighbor(of: .sidebar, in: all, forward: true), .videoGrid)
+        XCTAssertEqual(LibraryPane.neighbor(of: .inspector, in: all, forward: true), .sidebar)
+        XCTAssertEqual(LibraryPane.neighbor(of: .sidebar, in: all, forward: false), .inspector)
+        XCTAssertEqual(LibraryPane.neighbor(of: .videoGrid, in: all, forward: false), .sidebar)
+        XCTAssertEqual(LibraryPane.neighbor(of: nil, in: all, forward: true), .sidebar)
+        XCTAssertEqual(LibraryPane.neighbor(of: nil, in: all, forward: false), .inspector)
+        // A hidden sidebar or an inspector with nothing to focus is skipped.
+        XCTAssertEqual(LibraryPane.neighbor(of: .videoGrid, in: [.videoGrid, .inspector], forward: true), .inspector)
+        XCTAssertEqual(LibraryPane.neighbor(of: .inspector, in: [.videoGrid, .inspector], forward: true), .videoGrid)
+        XCTAssertEqual(LibraryPane.neighbor(of: .sidebar, in: [.videoGrid], forward: true), .videoGrid)
+        XCTAssertEqual(LibraryPane.neighbor(of: .videoGrid, in: [.videoGrid], forward: true), .videoGrid)
+        XCTAssertNil(LibraryPane.neighbor(of: .videoGrid, in: [], forward: true))
     }
 
     func testOpeningMoreThanTenVideosAsksFirst() {

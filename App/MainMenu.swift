@@ -40,6 +40,8 @@ import AppKit
     func toggleLibraryInspector()
     func focusLibrarySidebar()
     func focusVideoGrid()
+    func focusNextPane()
+    func focusPreviousPane()
 
     func toggleFloatOnTop()
     func showLibraryWindow()
@@ -356,6 +358,19 @@ enum MainMenu {
             "2", [.command, .option],
             target: target
         ))
+        // Control-Tab moves between panes even from a text field, where Tab is taken, as in Finder and Xcode.
+        menu.addItem(item(
+            String(localized: "menu.view.focusNextPane", defaultValue: "Focus Next Pane"),
+            #selector(MainMenuActions.focusNextPane),
+            "\t", [.control],
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.focusPreviousPane", defaultValue: "Focus Previous Pane"),
+            #selector(MainMenuActions.focusPreviousPane),
+            "\t", [.control, .shift],
+            target: target
+        ))
         menu.addItem(.separator())
         // The window gives these two their current title, such as Hide Toolbar or Exit Full Screen.
         menu.addItem(item(
@@ -455,6 +470,27 @@ enum VideoGridScrollKey: Equatable {
         case .pageDown: target = current + page
         }
         return min(max(target, 0), maximum)
+    }
+}
+
+/// The parts of the library window that Focus Next Pane and Focus Previous Pane move between, left to right.
+enum LibraryPane: CaseIterable, Equatable {
+    case sidebar
+    case videoGrid
+    case inspector
+
+    /// The pane after (or before) `current` among those that can take focus now, wrapping around.
+    /// From outside any pane, the next pane is the first one and the previous pane the last one.
+    static func neighbor(of current: LibraryPane?, in available: [LibraryPane], forward: Bool) -> LibraryPane? {
+        let ordered = allCases.filter(available.contains)
+        guard ordered.isEmpty == false else { return nil }
+        guard let current, let index = allCases.firstIndex(of: current) else {
+            return forward ? ordered.first : ordered.last
+        }
+        let candidates = forward
+            ? Array(allCases[(index + 1)...]) + Array(allCases[...index])
+            : Array(allCases[..<index].reversed()) + Array(allCases[index...].reversed())
+        return candidates.first { ordered.contains($0) && $0 != current } ?? ordered.first
     }
 }
 
