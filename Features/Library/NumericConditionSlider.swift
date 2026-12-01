@@ -10,6 +10,7 @@ enum NumericConditionKind: Equatable, Sendable {
     case duration
     case fileSize
     case resolution
+    case frameRate
 
     init?(_ condition: LibraryFilterCondition) {
         switch condition {
@@ -18,14 +19,15 @@ enum NumericConditionKind: Equatable, Sendable {
         case .durationRange: self = .duration
         case .fileSizeRange: self = .fileSize
         case .resolutionTierRange: self = .resolution
-        case .tags, .untagged, .orientation: return nil
+        case .frameRateRange: self = .frameRate
+        case .tags, .untagged, .orientation, .videoCodec: return nil
         }
     }
 
     var isRange: Bool {
         switch self {
         case .addedWithinDays, .createdWithinDays: false
-        case .duration, .fileSize, .resolution: true
+        case .duration, .fileSize, .resolution, .frameRate: true
         }
     }
 
@@ -33,7 +35,8 @@ enum NumericConditionKind: Equatable, Sendable {
     static func value(of condition: LibraryFilterCondition) -> Double? {
         switch condition {
         case let .addedWithinDays(days), let .createdWithinDays(days): Double(days)
-        case .durationRange, .fileSizeRange, .resolutionTierRange, .tags, .untagged, .orientation: nil
+        case .durationRange, .fileSizeRange, .resolutionTierRange, .frameRateRange, .tags, .untagged,
+             .orientation, .videoCodec: nil
         }
     }
 
@@ -43,7 +46,8 @@ enum NumericConditionKind: Equatable, Sendable {
         case let .durationRange(low, high): (low, high)
         case let .fileSizeRange(low, high): (low.map(Double.init), high.map(Double.init))
         case let .resolutionTierRange(low, high): (low.map(Double.init), high.map(Double.init))
-        case .addedWithinDays, .createdWithinDays, .tags, .untagged, .orientation: nil
+        case let .frameRateRange(low, high): (low, high)
+        case .addedWithinDays, .createdWithinDays, .tags, .untagged, .orientation, .videoCodec: nil
         }
     }
 
@@ -51,7 +55,7 @@ enum NumericConditionKind: Equatable, Sendable {
         switch self {
         case .addedWithinDays: .addedWithinDays(Int(value.rounded()))
         case .createdWithinDays: .createdWithinDays(Int(value.rounded()))
-        case .duration, .fileSize, .resolution: condition(min: value, max: nil)
+        case .duration, .fileSize, .resolution, .frameRate: condition(min: value, max: nil)
         }
     }
 
@@ -63,6 +67,8 @@ enum NumericConditionKind: Equatable, Sendable {
             .fileSizeRange(min: low.map { Int64($0.rounded()) }, max: high.map { Int64($0.rounded()) }).normalized()
         case .resolution:
             .resolutionTierRange(min: low.map { Int($0.rounded()) }, max: high.map { Int($0.rounded()) }).normalized()
+        case .frameRate:
+            .frameRateRange(min: low.map(Self.roundedFrameRate), max: high.map(Self.roundedFrameRate)).normalized()
         }
     }
 
@@ -73,6 +79,7 @@ enum NumericConditionKind: Equatable, Sendable {
         case .duration: .durationRange(min: 60, max: nil)
         case .fileSize: .fileSizeRange(min: 1_000_000_000, max: nil)
         case .resolution: .resolutionTierRange(min: 2160, max: nil)
+        case .frameRate: .frameRateRange(min: 60, max: nil)
         }
     }
 
@@ -86,6 +93,7 @@ enum NumericConditionKind: Equatable, Sendable {
             return switch kind {
             case .duration: String(localized: "filter.durationRange", defaultValue: "Duration \(range)")
             case .fileSize: String(localized: "filter.fileSizeRange", defaultValue: "Size \(range)")
+            case .frameRate: String(localized: "filter.frameRateRange", defaultValue: "Frame Rate \(range)")
             default: String(localized: "filter.resolutionRange", defaultValue: "Resolution \(range)")
             }
         case let (low?, nil):
@@ -93,6 +101,7 @@ enum NumericConditionKind: Equatable, Sendable {
             return switch kind {
             case .duration: String(localized: "filter.durationAtLeast", defaultValue: "Duration ≥ \(value)")
             case .fileSize: String(localized: "filter.fileSize", defaultValue: "Size ≥ \(value)")
+            case .frameRate: String(localized: "filter.frameRateAtLeast", defaultValue: "Frame Rate ≥ \(value)")
             default: String(localized: "filter.resolutionAtLeast", defaultValue: "Resolution ≥ \(value)")
             }
         case let (nil, high?):
@@ -100,6 +109,7 @@ enum NumericConditionKind: Equatable, Sendable {
             return switch kind {
             case .duration: String(localized: "filter.durationAtMost", defaultValue: "Duration ≤ \(value)")
             case .fileSize: String(localized: "filter.fileSizeAtMost", defaultValue: "Size ≤ \(value)")
+            case .frameRate: String(localized: "filter.frameRateAtMost", defaultValue: "Frame Rate ≤ \(value)")
             default: String(localized: "filter.resolutionAtMost", defaultValue: "Resolution ≤ \(value)")
             }
         case (nil, nil):
@@ -126,7 +136,30 @@ enum NumericConditionKind: Equatable, Sendable {
                 mapping: .stepped,
                 detents: Self.resolutionSteps.map { Double($0.tier) }
             )
+        case .frameRate:
+            NumericConditionScale(mapping: .stepped, detents: Self.frameRateSteps)
         }
+    }
+
+    /// Common frame rates. Each also covers its NTSC rate, such as 29.97 for 30 (see `FrameRate`).
+    static let frameRateSteps: [Double] = [24, 25, 30, 50, 60, 120, 240]
+
+    /// Titles under the slider's detents, for scales whose detents are the only common values.
+    var detentTitles: [String]? {
+        switch self {
+        case .resolution: Self.resolutionSteps.map(\.name)
+        case .frameRate: Self.frameRateSteps.map(Self.frameRateText)
+        case .addedWithinDays, .createdWithinDays, .duration, .fileSize: nil
+        }
+    }
+
+    /// Typed rates keep up to three decimals, enough for 23.976.
+    private static func roundedFrameRate(_ value: Double) -> Double {
+        (value * 1000).rounded() / 1000
+    }
+
+    private static func frameRateText(_ value: Double) -> String {
+        value.formatted(.number.precision(.fractionLength(0...3)).locale(Locale(identifier: "en_US_POSIX")))
     }
 
     /// Named `ResolutionTier` values.
@@ -166,7 +199,7 @@ enum NumericConditionKind: Equatable, Sendable {
         case .addedWithinDays, .createdWithinDays: [Self.dayUnit]
         case .duration: [Self.secondUnit, Self.minuteUnit, Self.hourUnit]
         case .fileSize: Self.byteUnits
-        case .resolution: []
+        case .resolution, .frameRate: []
         }
     }
 
@@ -180,6 +213,7 @@ enum NumericConditionKind: Equatable, Sendable {
     /// (37 min, 1.4 GB) and the field never displays a different value than is saved.
     func rounded(_ value: Double) -> Double {
         if case .resolution = self { return scale.nearestDetent(to: value) }
+        if case .frameRate = self { return Self.roundedFrameRate(min(max(value, valueBounds.lowerBound), valueBounds.upperBound)) }
         let value = min(max(value, valueBounds.lowerBound), valueBounds.upperBound)
         guard let unit = displayUnit(for: value) else { return value }
         let number = value / unit.factor
@@ -195,6 +229,7 @@ enum NumericConditionKind: Equatable, Sendable {
         case .duration: 1...10_000_000
         case .fileSize: 1_000_000...1_000_000_000_000_000
         case .resolution: 1...100_000
+        case .frameRate: 1...1000
         }
     }
 
@@ -203,6 +238,10 @@ enum NumericConditionKind: Equatable, Sendable {
             let tier = Int(value.rounded())
             return Self.resolutionSteps.first { $0.tier == tier }?.name ?? "\(tier)p"
         }
+        if case .frameRate = self {
+            let number = Self.frameRateText(value)
+            return String(localized: "filter.unit.fps", defaultValue: "\(number) fps")
+        }
         guard let unit = displayUnit(for: value) else { return "\(value)" }
         return unit.format(Self.numberText(value / unit.factor))
     }
@@ -210,6 +249,10 @@ enum NumericConditionKind: Equatable, Sendable {
     /// "1–5 min" when both ends share a unit, otherwise "30 s–5 min"; "1080p–4K".
     func formattedRange(_ low: Double, _ high: Double) -> String {
         if low == high { return formatted(low) }
+        if case .frameRate = self {
+            let range = "\(Self.frameRateText(low))–\(Self.frameRateText(high))"
+            return String(localized: "filter.unit.fps", defaultValue: "\(range) fps")
+        }
         if let lowUnit = displayUnit(for: low), let highUnit = displayUnit(for: high),
            lowUnit.factor == highUnit.factor {
             return lowUnit.format("\(Self.numberText(low / lowUnit.factor))–\(Self.numberText(high / highUnit.factor))")
@@ -235,6 +278,14 @@ enum NumericConditionKind: Equatable, Sendable {
                 return Double(byWidth)
             }
             return scale.nearestDetent(to: number)
+        }
+        if case .frameRate = self {
+            // "30", "29.97", "60 fps" or "60p"; any rate in range, not only the slider's.
+            let numberPart = trimmed.prefix { $0.isNumber || $0 == "." || $0 == "," }
+            let unitPart = trimmed.dropFirst(numberPart.count).trimmingCharacters(in: .whitespaces)
+            guard ["", "fps", "p"].contains(unitPart),
+                  let number = Self.number(from: String(numberPart)), valueBounds.contains(number) else { return nil }
+            return Self.roundedFrameRate(number)
         }
         let numberPart = trimmed.prefix { $0.isNumber || $0 == "." || $0 == "," }
         let unitPart = trimmed.dropFirst(numberPart.count).trimmingCharacters(in: .whitespaces)
@@ -593,8 +644,8 @@ final class NumericRangeSlider: NSView, NSTextFieldDelegate {
         let detentPositions = track.scale.detentPositions.map {
             NumericRangeTrack.openZone + $0 * (1 - 2 * NumericRangeTrack.openZone)
         }
-        if kind == .resolution {
-            trackView.detentMarks = zip(detentPositions, NumericConditionKind.resolutionSteps.map(\.name)).map {
+        if let titles = kind.detentTitles {
+            trackView.detentMarks = zip(detentPositions, titles).map {
                 RangeTrackView.DetentMark(position: $0, title: $1)
             }
         } else {

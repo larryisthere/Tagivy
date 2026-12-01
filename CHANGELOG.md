@@ -20,6 +20,9 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Filters and smart filters can match videos by orientation: landscape, portrait, or square. Orientation is how the video plays, so an iPhone video shot upright is portrait.
 - Pinch on the trackpad to zoom the video grid in or out, a column at a time.
 - Drag from empty space in the video grid to select the videos inside a rectangle. Videos show as selected while the rectangle passes over them. Hold Shift or Command to add to the selection.
+- Filters and smart filters can match videos by codec and by frame rate. Codec offers the codecs of the videos in your library, such as HEVC / H.265 or Apple ProRes 422. Frame rate takes a minimum and a maximum, like duration, with stops at common rates from 24 to 240 fps; each rate also covers its NTSC counterpart, so 30 fps finds 29.97 fps videos and 24 fps finds 23.976 fps ones. Videos whose codec or frame rate isn't known, such as ones Tagivy can't read yet, don't match. Smart filters that use these conditions don't open in earlier versions of Tagivy.
+- Videos can be grouped by orientation, codec, or frame rate. Orientation groups are always landscape, portrait, then square; codec groups are named as in Details and ordered A to Z or Z to A; frame rate groups fold NTSC rates into the rate they stand for, such as 29.97 fps into 30 fps, and put 120 fps and above together. Grouping by resolution uses the same tiers as the resolution filter: 720p or lower, 1080p, 1440p, 4K, and 8K. Videos whose value isn't known are grouped last. Each kind of grouping remembers its own order, as Finder does for each column: codecs start A to Z, the others newest or largest first.
+- View > Expand All Groups and Collapse All Groups open or close every group in the grid, and so does Option-clicking a group's title; both commands are also in a group title's shortcut menu.
 - The Tags inspector lists the tags you assigned most recently first, under Recently Used, while the search field is empty. Down Arrow moves from the search field into the tag list. Return adds the tag named exactly as you typed it, or, when no tag has that name, creates it and adds it, as the line under the search field says; to pick a tag that only partly matches, press Down Arrow first. With nothing typed, Return adds the first listed tag the selected videos don't all have yet.
 
 ### Changed
@@ -39,6 +42,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Home, End, Page Up, and Page Down scroll the video grid.
 - New Tag (Shift-Command-N) stays open while Tagivy is still adding thumbnails and media information for imported videos.
 - In Settings > Shortcuts, the note on the Tags group sits next to its title instead of being cut off at the edge.
+- Collapsed groups in the grid sit directly one under another, without empty space between them.
 - After View shows the videos you just imported, commands such as Remove from Library (Command-Delete) act on them right away.
 
 ## [1.0.18] - 2026-11-28
