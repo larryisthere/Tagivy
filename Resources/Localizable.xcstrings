@@ -33,7 +33,7 @@
     "settings.formats.reopen" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Available after reopening Tagivy" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "Tagivy を開き直すと利用可能" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新打开 Tagivy 后可用" } } } },
     "settings.formats.proVideoFormats.summary" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Free, from Apple. Adds MXF, used by professional cameras. Installing asks for your Mac password." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "Apple による無料ソフトウェア。業務用カメラで使われる MXF に対応します。インストール時に Mac のパスワードを求められます。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Apple 官方免费提供。支持专业摄像机使用的 MXF。安装时需要输入电脑密码。" } } } },
     "settings.formats.quickLookVideo.summary" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Open source, by Jonathan Harris: paid on the App Store, free on GitHub. Adds MXF, MKV, and WebM, with previews in Finder. Turn it on once in System Settings after installing." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "Jonathan Harris によるオープンソースソフトウェア。App Store 版は有料、GitHub 版は無料です。MXF、MKV、WebM に対応し、Finder でもプレビューできます。インストール後、システム設定で一度オンにしてください。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "Jonathan Harris 开发的开源软件，App Store 版收费，GitHub 版免费。支持 MXF、MKV 和 WebM，访达也能预览。安装后需要在系统设置中打开一次。" } } } },
-    "settings.formats.extensions" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Extensions" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "拡張子" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "扩展" } } } },
+    "settings.formats.extensions" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Extensions" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "機能拡張" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "扩展" } } } },
     "settings.formats.supported" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Supported" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "対応" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "支持" } } } },
     "settings.formats.mxf.summary" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Professional camera and broadcast video, such as Sony XDCAM and Canon XF." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "Sony XDCAM や Canon XF など、業務用カメラや放送用のビデオ。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "专业摄像机和广播视频，如 Sony XDCAM、Canon XF。" } } } },
     "settings.formats.mkv.summary" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Common for downloaded video." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ダウンロードしたビデオによく使われます。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "常见于下载的视频。" } } } },
@@ -423,7 +423,7 @@
         }
       }
     },
-    "recovery.deferred.progress" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Waiting for files: %lld." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイルを待機中: %lld 本。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "等待文件：%lld 个。" } } } },
+    "recovery.deferred.progress" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Waiting for files: %lld." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイルを待機中: %lld 個。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "等待文件：%lld 个。" } } } },
     "recovery.deferred.result" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld videos could not be checked because their file locations did not respond. You can retry later." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "%lld 本のビデオは、ファイルの場所が応答しなかったため確認できませんでした。後で再試行できます。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%lld 个视频的文件位置没有响应，暂未核对。可稍后重试。" } } } },
     "scan.access.chooseFolders" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Choose Folders…" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "フォルダを選択…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "选择文件夹…" } } } },
     "scan.access.unchecked.many" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "%lld folders could not be fully checked." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "%lld 個のフォルダを完全には確認できませんでした。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "有 %lld 个文件夹未能完整检查。" } } } },
@@ -558,7 +558,7 @@
     "filter.operator.exclude" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Exclude" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "除外" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "排除" } } } },
     "filter.remove" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Remove" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "削除" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "移除" } } } },
     "filter.requiredTags" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Tags include %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "タグに %@ を含む" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "标签包含 %@" } } } },
-    "filter.revert" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Revert" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "元に戻す" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "还原" } } } },
+    "filter.revert" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Revert" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "復帰" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "还原" } } } },
     "filter.saveAs" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Save As…" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "別名で保存…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "另存为…" } } } },
     "filter.saveSmartCollection" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Save as Smart Collection…" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "スマートコレクションとして保存…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "存为智能分类…" } } } },
     "filter.searchShortcutTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search filenames (%@)" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名を検索（%@）" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名（%@）" } } } },
@@ -2174,7 +2174,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "App のデータベースをアップデートできませんでした。"
+            "value" : "App のデータベースを更新できませんでした。"
           }
         },
         "zh-Hans" : {
@@ -3533,7 +3533,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "ライブラリをアップデート中…"
+            "value" : "ライブラリを更新中…"
           }
         },
         "zh-Hans" : {
@@ -3712,7 +3712,7 @@
               "other" : {
                 "stringUnit" : {
                   "state" : "translated",
-                  "value" : "%lld 本のビデオが失敗"
+                  "value" : "%lld 本のビデオを読み込めませんでした"
                 }
               }
             }
@@ -6070,7 +6070,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "数順 ↓"
+            "value" : "ビデオ数順 ↓"
           }
         },
         "zh-Hans" : {
@@ -7329,7 +7329,7 @@
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Premiere Pro では“ファイル › 読み込み”を選択します。DaVinci Resolve では“ファイル › 読み込み › ファイルからメディアを読み込み”を選択します。その後、このファイルを選択してください。"
+            "value" : "Premiere Pro では“ファイル › 読み込み”を選択します。DaVinci Resolve では“ファイル › 読み込み › Media from File”を選択します。その後、このファイルを選択してください。"
           }
         },
         "zh-Hans" : {
