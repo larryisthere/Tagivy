@@ -3787,13 +3787,10 @@ extension VideoGridViewController: NSCollectionViewDelegateFlowLayout {
 }
 
 extension NSAlert {
-    /// Removing videos from the library keeps the files and can be undone, so Remove stays the default
-    /// button (Return) while drawn as destructive; Escape cancels.
+    /// Removing videos from the library keeps the files and can be undone, so Remove is the default
+    /// button. It isn't marked as destructive: in an alert, a destructive button doesn't respond to Return.
     func addRemoveAndCancelButtons() {
-        let remove = addButton(withTitle: String(localized: .actionRemove))
-        let cancel = addButton(withTitle: String(localized: .actionCancel))
-        remove.hasDestructiveAction = true
-        remove.keyEquivalent = "\r"
-        cancel.keyEquivalent = "\u{1b}"
+        addButton(withTitle: String(localized: .actionRemove)).keyEquivalent = "\r"
+        addButton(withTitle: String(localized: .actionCancel)).keyEquivalent = "\u{1b}"
     }
 }
