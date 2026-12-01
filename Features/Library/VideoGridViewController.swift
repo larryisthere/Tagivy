@@ -1992,16 +1992,15 @@ private final class VideoGroupHeaderView: NSView {
         disclosureButton.bezelStyle = .inline
         disclosureButton.controlSize = .small
         disclosureButton.contentTintColor = .secondaryLabelColor
-        disclosureButton.target = self
-        disclosureButton.action = #selector(toggle)
+        // The whole row is one control (see `mouseDown`); the arrow and title only show its state.
+        disclosureButton.refusesFirstResponder = true
 
         titleButton.translatesAutoresizingMaskIntoConstraints = false
         titleButton.isBordered = false
         titleButton.bezelStyle = .inline
         titleButton.alignment = .left
         titleButton.font = .systemFont(ofSize: 12, weight: .semibold)
-        titleButton.target = self
-        titleButton.action = #selector(toggle)
+        titleButton.refusesFirstResponder = true
 
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.font = .systemFont(ofSize: 11)
@@ -2068,9 +2067,38 @@ private final class VideoGroupHeaderView: NSView {
         setAccessibilityExpanded(isExpanded)
     }
 
+    /// Clicks anywhere in the row reach the row itself, as with a group header in Finder's list view.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard frame.contains(point) else { return nil }
+        return self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// A click on the row opens or closes its group once the button comes up inside the row;
     /// Option-click opens or closes every group, as a disclosure triangle does in Finder.
-    @objc private func toggle() {
-        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+    override func mouseDown(with event: NSEvent) {
+        guard event.modifierFlags.contains(.control) == false else {
+            super.mouseDown(with: event)
+            return
+        }
+        let togglesAll = event.modifierFlags.contains(.option)
+        while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            guard next.type == .leftMouseUp else { continue }
+            if bounds.contains(convert(next.locationInWindow, from: nil)) {
+                toggle(all: togglesAll)
+            }
+            return
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        toggle(all: false)
+        return true
+    }
+
+    private func toggle(all: Bool) {
+        if all {
             onSetAllExpanded?(isExpanded == false)
         } else {
             onToggle?()

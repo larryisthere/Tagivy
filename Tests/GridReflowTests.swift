@@ -257,6 +257,28 @@ final class GridReflowTests: XCTestCase {
     }
 
     @MainActor
+    func testTheWholeGroupHeaderRowTogglesItsGroup() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 6)
+        grid.setGrouping(.init(key: .orientation))
+        collection.layoutSubtreeIfNeeded()
+        let headerPath = IndexPath(item: 0, section: 0)
+        let header = try XCTUnwrap(collection.supplementaryView(
+            forElementKind: NSCollectionView.elementKindSectionHeader,
+            at: headerPath
+        ))
+        // The count and the empty space at the far end belong to the row as much as the arrow does.
+        let farEnd = NSPoint(x: header.frame.maxX - 30, y: header.frame.midY)
+        XCTAssertTrue(header.hitTest(farEnd) === header)
+        XCTAssertNil(header.hitTest(NSPoint(x: header.frame.midX, y: header.frame.maxY + 10)))
+
+        XCTAssertTrue(header.accessibilityPerformPress())
+        XCTAssertEqual(collection.numberOfItems(inSection: 0), 0)
+    }
+
+    @MainActor
     private func makeGrid(defaults: UserDefaults, count: Int) -> (VideoGridViewController, NSCollectionView) {
         let grid = VideoGridViewController(
             onOpenVideo: { _ in }, onRevealVideos: { _ in }, onCopyPaths: { _ in },
