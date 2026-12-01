@@ -495,7 +495,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                     return right.bucket.isUnknown
                 }
                 if let leftName = left.bucket.sortName, let rightName = right.bucket.sortName {
-                    let order = leftName.localizedStandardCompare(rightName)
+                    var order = leftName.localizedStandardCompare(rightName)
+                    // Unnamed tags differing only in case compare the same; keep their order stable.
+                    if order == .orderedSame { order = left.bucket.id < right.bucket.id ? .orderedAscending : .orderedDescending }
                     return grouping.direction == .ascending ? order == .orderedAscending : order == .orderedDescending
                 }
                 if grouping.direction == .descending, grouping.key.hasDirection {
@@ -1994,6 +1996,7 @@ private final class VideoGroupHeaderView: NSView {
         disclosureButton.contentTintColor = .secondaryLabelColor
         // The whole row is one control (see `mouseDown`); the arrow and title only show its state.
         disclosureButton.refusesFirstResponder = true
+        disclosureButton.setAccessibilityElement(false)
 
         titleButton.translatesAutoresizingMaskIntoConstraints = false
         titleButton.isBordered = false
@@ -2001,6 +2004,7 @@ private final class VideoGroupHeaderView: NSView {
         titleButton.alignment = .left
         titleButton.font = .systemFont(ofSize: 12, weight: .semibold)
         titleButton.refusesFirstResponder = true
+        titleButton.setAccessibilityElement(false)
 
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.font = .systemFont(ofSize: 11)
@@ -2082,11 +2086,18 @@ private final class VideoGroupHeaderView: NSView {
             super.mouseDown(with: event)
             return
         }
-        let togglesAll = event.modifierFlags.contains(.option)
+        // Decide now: a library refresh while the button is down can reuse this view for another group.
+        let action: (() -> Void)?
+        if event.modifierFlags.contains(.option) {
+            let expand = isExpanded == false
+            action = onSetAllExpanded.map { setAll in { setAll(expand) } }
+        } else {
+            action = onToggle
+        }
         while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
             guard next.type == .leftMouseUp else { continue }
             if bounds.contains(convert(next.locationInWindow, from: nil)) {
-                toggle(all: togglesAll)
+                action?()
             }
             return
         }
