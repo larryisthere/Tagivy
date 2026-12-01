@@ -1584,9 +1584,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 ? String(localized: .videoRemoveDetailMultiple)
                 : String(localized: .videoRemoveDetailSingle)
         }
-        alert.addButton(withTitle: String(localized: .actionRemove))
-        alert.addButton(withTitle: String(localized: .actionCancel))
-        alert.buttons.first?.hasDestructiveAction = true
+        alert.addRemoveAndCancelButtons()
         let videoIDs = selected.map(\.id)
         let removalContextRevision = browsingContextRevision
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -3808,5 +3806,17 @@ extension VideoGridViewController: NSCollectionViewDelegateFlowLayout {
             return inset
         }
         return NSEdgeInsets(top: 0, left: inset.left, bottom: 0, right: inset.right)
+    }
+}
+
+extension NSAlert {
+    /// Removing videos from the library keeps the files and can be undone, so Remove stays the default
+    /// button (Return) while drawn as destructive; Escape cancels.
+    func addRemoveAndCancelButtons() {
+        let remove = addButton(withTitle: String(localized: .actionRemove))
+        let cancel = addButton(withTitle: String(localized: .actionCancel))
+        remove.hasDestructiveAction = true
+        remove.keyEquivalent = "\r"
+        cancel.keyEquivalent = "\u{1b}"
     }
 }

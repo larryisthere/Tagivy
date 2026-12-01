@@ -774,9 +774,7 @@ final class InspectorViewController: NSViewController {
                 defaultValue: "The original tags and media information will be deleted from Tagivy. This will not affect the original file that may exist on your Mac."
             )
         }
-        alert.addButton(withTitle: String(localized: .actionRemove))
-        alert.addButton(withTitle: String(localized: .actionCancel))
-        alert.buttons.first?.hasDestructiveAction = true
+        alert.addRemoveAndCancelButtons()
         let videoIDs = videos.map(\.id)
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
