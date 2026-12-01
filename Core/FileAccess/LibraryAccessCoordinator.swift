@@ -1996,10 +1996,18 @@ final class LibraryAccessCoordinator {
                     deferredMediaVideos.remove(id: videoID)
                 }
                 registerVideoRemovalUndo(snapshot)
+                // Removing records changes nothing about the other videos' files, so their access is
+                // not checked again: that walks every file in the library and took seconds. The grid
+                // updates first; counts and smart collections follow.
+                forgetResolvedAccess(videoIDs: Set(videoIDs))
+                var reportedCompletion = false
                 do {
-                    try await refreshResolvedVideoURLs()
+                    try await publishVisibleVideosNow()
+                    completion?(true)
+                    reportedCompletion = true
                     try await refreshTags(libraryID: LibraryRecord.primaryID)
-                    try await refreshVisibleVideosNow()
+                    try await refreshSidebarFilterCounts()
+                    try await refreshSmartCollections(libraryID: LibraryRecord.primaryID)
                     onTagAssignmentsChanged?()
                 } catch {
                     AppLogger.database.error(
@@ -2007,7 +2015,7 @@ final class LibraryAccessCoordinator {
                     )
                     onOperationError?(String(localized: .errorRemoveRefresh))
                 }
-                completion?(true)
+                if reportedCompletion == false { completion?(true) }
             } catch {
                 completion?(false)
                 AppLogger.database.error("Video removal failed with category: \(String(describing: type(of: error)), privacy: .public)")
@@ -2516,6 +2524,25 @@ final class LibraryAccessCoordinator {
                 AppLogger.database.error("Video removal undo failed with category: \(String(describing: type(of: error)), privacy: .public)")
                 onOperationError?(String(localized: .errorRestore))
             }
+        }
+    }
+
+    /// Drops what is known about removed videos' files without checking any file again.
+    private func forgetResolvedAccess(videoIDs: Set<String>) {
+        guard videoIDs.isEmpty == false else { return }
+        for id in videoIDs {
+            resolvedVideoURLs.removeValue(forKey: id)
+            cloudPlaceholderURLs.removeValue(forKey: id)
+            lastKnownVideoPaths.removeValue(forKey: id)
+            offlineSourceNameByVideoID.removeValue(forKey: id)
+            accessLostSourceNameByVideoID.removeValue(forKey: id)
+        }
+        relocationConflictVideoIDs.subtract(videoIDs)
+        let candidateCount = recoveryCandidates.count
+        recoveryCandidates.removeAll { videoIDs.contains($0.id) }
+        if recoveryCandidates.count != candidateCount, recoveryTask == nil {
+            recoveryStatus.candidateCount = recoveryCandidates.count
+            publishRecoveryStatus()
         }
     }
 
