@@ -1348,6 +1348,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         if let selectionBeforeClickNarrowed {
             self.selectionBeforeClickNarrowed = nil
             selectedVideoIDs = selectionBeforeClickNarrowed
+            syncCollectionSelectionFromIDs()
             notifySelectionChanged()
         }
         for itemView in indexPaths.compactMap({ collectionView.item(at: $0)?.view as? VideoCollectionItemView })
@@ -2596,7 +2597,7 @@ private final class VideoCollectionView: NSCollectionView {
             contentHeight: frame.height,
             pageOverlap: scrollView.verticalPageScroll
         )
-        clipView.animator().setBoundsOrigin(clipView.constrainBoundsRect(bounds).origin)
+        clipView.setBoundsOrigin(clipView.constrainBoundsRect(bounds).origin)
         scrollView.reflectScrolledClipView(clipView)
     }
 

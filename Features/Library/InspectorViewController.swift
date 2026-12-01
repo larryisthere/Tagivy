@@ -256,7 +256,7 @@ final class InspectorViewController: NSViewController {
     }
 
     func setSelection(_ videos: [VideoRecord]) {
-        let selectionChanged = Set(selectedVideos.map(\.id)) != Set(videos.map(\.id))
+        let selectionChanged = selectedVideos.map(\.id) != videos.map(\.id)
         selectedVideos = videos
         selectedVideo = videos.count == 1 ? videos[0] : nil
         if selectionChanged {
@@ -1239,11 +1239,12 @@ final class InspectorViewController: NSViewController {
         }
         isShowingTagList = true
         let hasExactMatch = tags.contains(where: tagSearchMatchesName(of:))
-        if tagSearchText.isEmpty == false, hasExactMatch == false {
+        if tagSearchText.isEmpty == false, hasExactMatch == false, canBeginCreatingTag {
             addCreateTagHint(title: tagSearchText)
         }
         var visibleTags = orderedTags.filter {
-            tagSearchText.isEmpty || $0.name.localizedCaseInsensitiveContains(tagSearchText)
+            tagSearchText.isEmpty
+                || $0.name.range(of: tagSearchText, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
         // While searching, recent tags are just the first matches; with no search they get a section.
         if tagSearchText.isEmpty {
@@ -1410,6 +1411,9 @@ final class InspectorViewController: NSViewController {
     private func showNewTagPopover(relativeTo rect: NSRect, of positioningView: NSView, suggestedName: String) {
         guard canBeginCreatingTag else { return }
         closeNewTagPopover()
+        // Library refreshes can change the selection while the popover is open; the tag goes to the
+        // videos it was opened for.
+        let videoIDs = selectedVideos.map(\.id)
         let controller = NewTagPopoverViewController(
             suggestedName: suggestedName,
             parentOptions: parentTagOptions
@@ -1429,7 +1433,7 @@ final class InspectorViewController: NSViewController {
             self.tagSearchField.stringValue = ""
             self.closeNewTagPopover()
             self.renderSelection()
-            self.onApplyTagDraft([creation], [creation.id: true], self.selectedVideos.map(\.id)) { _ in }
+            self.onApplyTagDraft([creation], [creation.id: true], videoIDs) { _ in }
             return nil
         }
         let popover = NSPopover()
@@ -1879,9 +1883,16 @@ extension InspectorViewController: NSSearchFieldDelegate {
     }
 
     private func addFirstListedTag() -> Bool {
+        let exactMatches = tagCapsuleFocusOrder.filter { tagSearchMatchesName(of: $0.tagRecord) }
+        // Tags under different parents can share a name; let the user pick which one.
+        if exactMatches.count > 1, let first = exactMatches.first {
+            view.window?.makeFirstResponder(first)
+            first.scrollToVisible(first.bounds.insetBy(dx: 0, dy: -8))
+            return true
+        }
         let target = tagSearchText.isEmpty
             ? tagCapsuleFocusOrder.first { tagStates[$0.tagRecord.id] != .on }
-            : tagCapsuleFocusOrder.first { tagSearchMatchesName(of: $0.tagRecord) }
+            : exactMatches.first
         if let target {
             // Check marks still belong to the previous selection until its states load.
             guard tagStateVideoIDs == selectedVideos.map(\.id) else { return true }
@@ -1897,11 +1908,18 @@ extension InspectorViewController: NSSearchFieldDelegate {
         }
         guard tagSearchText.isEmpty == false else { return false }
         guard tags.contains(where: tagSearchMatchesName(of:)) == false, canBeginCreatingTag else { return true }
-        let creation = TagCreationDraft(id: UUID().uuidString, name: tagSearchText, parentID: nil)
+        let name = tagSearchText
+        let creation = TagCreationDraft(id: UUID().uuidString, name: name, parentID: nil)
         tagSearchText = ""
         tagSearchField.stringValue = ""
         renderSelection()
-        onApplyTagDraft([creation], [creation.id: true], selectedVideos.map(\.id)) { _ in }
+        onApplyTagDraft([creation], [creation.id: true], selectedVideos.map(\.id)) { [weak self] succeeded in
+            // Give the typed name back so it can be tried again.
+            guard let self, succeeded == false, self.tagSearchText.isEmpty else { return }
+            self.tagSearchText = name
+            self.tagSearchField.stringValue = name
+            self.renderSelection()
+        }
         return true
     }
 }
