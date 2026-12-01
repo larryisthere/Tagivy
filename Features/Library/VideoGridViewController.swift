@@ -984,7 +984,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let overlay = filterResultOverlay
         var startFrames: [String: NSRect] = [:]
         for (id, itemView) in departing {
-            let offset = itemView.layer.map(GridReflow.currentOffset(of:)) ?? .zero
+            let offset = itemView.layer.map { GridReflow.currentOffset(of: $0, frame: itemView.frame) } ?? .zero
             startFrames[id] = overlay.convert(itemView.frame.offsetBy(dx: offset.width, dy: offset.height), from: collectionView)
         }
         let departingIDs = Set(departing.map(\.id))
@@ -1747,7 +1747,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         guard columns != preferredColumnCount else { return }
         preferredColumnCount = columns
         defaults.set(columns, forKey: Self.gridColumnCountDefaultsKey)
-        applyColumnLayout(glides: true)
+        applyColumnLayout(zooms: true)
         onZoomChanged?()
     }
 
@@ -1766,11 +1766,15 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 )
             }
         }
-        applyColumnLayout(glides: false)
+        applyColumnLayout(zooms: false)
         onZoomChanged?()
     }
 
-    private func applyColumnLayout(glides allowsGlide: Bool) {
+    /// A zoom step resizes every thumbnail and, as in Photos, keeps the thumbnail you were looking at
+    /// where it was: the selected one if it is on screen, otherwise the one nearest the middle. At the
+    /// top of the grid the top stays put. Thumbnails then grow or shrink from where they were drawn,
+    /// the ones pushed off screen travel out, and the ones that had no place on screen fade in.
+    private func applyColumnLayout(zooms: Bool) {
         guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout,
               availableGridWidth > 0 else { return }
         let columns = displayedColumnCount
@@ -1780,15 +1784,125 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             interitemSpacing: interitemSpacing
         ))
         guard size != layout.itemSize else { return }
-        let glides = allowsGlide && GridReflow.shouldGlide(
+        guard zooms, columnCount(in: layout, itemWidth: layout.itemSize.width) != columns else {
+            layout.itemSize = size
+            layout.invalidateLayout()
+            return
+        }
+        let animates = GridReflow.shouldGlide(
             fromColumns: columnCount(in: layout, itemWidth: layout.itemSize.width),
             toColumns: columns,
             reduceMotion: NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
-        )
-        let startFrames = glides ? drawnFramesNearViewport(in: layout) : [:]
+        ) && view.window != nil
+        filterResultOverlay.removeSnapshots()
+        let oldVisible = collectionView.visibleRect
+        let startFrames = animates ? drawnFramesNearViewport(in: layout) : [:]
+        let onScreen = animates ? onScreenItems(in: oldVisible) : []
+        let anchor = zoomAnchor(in: oldVisible)
+
         layout.itemSize = size
         layout.invalidateLayout()
-        if glides { glideElements(from: startFrames) }
+        // Work out the new frames now, before the layout pass reassigns the item views.
+        layout.prepare()
+
+        var scrollDelta: CGFloat = 0
+        if let anchor, let end = layout.layoutAttributesForItem(at: anchor.indexPath)?.frame {
+            let maxY = max(0, layout.collectionViewContentSize.height - oldVisible.height)
+            let targetY = min(max(0, end.midY - anchor.distanceFromTop), maxY)
+            scrollDelta = targetY - oldVisible.minY
+        }
+        let newVisible = oldVisible.offsetBy(dx: 0, dy: scrollDelta)
+        let leaving = animates ? snapshotsLeaving(onScreen, newVisible: newVisible, in: layout) : []
+
+        scrollView.layoutSubtreeIfNeeded()
+        collectionView.layoutSubtreeIfNeeded()
+        if abs(scrollDelta) >= 0.5 {
+            collectionView.scroll(NSPoint(x: oldVisible.minX, y: newVisible.minY))
+        }
+        guard animates else { return }
+        // Where each element was on screen, in the grid's coordinates after the scroll.
+        let shifted = startFrames.mapValues { $0.offsetBy(dx: 0, dy: scrollDelta) }
+        zoomElements(from: shifted)
+        zoomOut(leaving, scrollDelta: scrollDelta)
+    }
+
+    private struct ZoomAnchor {
+        let indexPath: IndexPath
+        /// From the top of the visible area to the middle of the anchor thumbnail.
+        let distanceFromTop: CGFloat
+    }
+
+    private func zoomAnchor(in visible: NSRect) -> ZoomAnchor? {
+        guard visible.minY > 0.5 else { return nil }
+        let candidates = onScreenItems(in: visible)
+        let selected = candidates.first { collectionView.selectionIndexPaths.contains($0.indexPath) }
+        let middle = candidates.min { lhs, rhs in
+            hypot(lhs.frame.midX - visible.midX, lhs.frame.midY - visible.midY)
+                < hypot(rhs.frame.midX - visible.midX, rhs.frame.midY - visible.midY)
+        }
+        guard let chosen = selected ?? middle else { return nil }
+        return ZoomAnchor(indexPath: chosen.indexPath, distanceFromTop: chosen.frame.midY - visible.minY)
+    }
+
+    private func onScreenItems(in visible: NSRect) -> [(indexPath: IndexPath, view: NSView, frame: NSRect)] {
+        collectionView.visibleItems().compactMap { item in
+            guard let indexPath = collectionView.indexPath(for: item) else { return nil }
+            let frame = item.view.layer.map { GridReflow.currentFrame(of: $0, frame: item.view.frame) } ?? item.view.frame
+            guard frame.intersects(visible) else { return nil }
+            return (indexPath, item.view, frame)
+        }
+    }
+
+    private struct LeavingThumbnail {
+        let snapshot: CALayer
+        /// Drawn and destined frames in the grid's coordinates, before the zoom's scroll.
+        let start: NSRect
+        let end: NSRect
+    }
+
+    /// Snapshots thumbnails on screen now that the new layout puts off screen, while their views still
+    /// show them; the layout pass may hand those views to other videos.
+    private func snapshotsLeaving(
+        _ onScreen: [(indexPath: IndexPath, view: NSView, frame: NSRect)],
+        newVisible: NSRect,
+        in layout: NSCollectionViewFlowLayout
+    ) -> [LeavingThumbnail] {
+        let scale = view.window?.backingScaleFactor ?? 2
+        let leaving = onScreen.compactMap { entry -> (NSView, NSRect, NSRect)? in
+            guard let end = layout.layoutAttributesForItem(at: entry.indexPath)?.frame,
+                  end.intersects(newVisible) == false else { return nil }
+            return (entry.view, entry.frame, end)
+        }
+        guard leaving.count <= FilterResultTransition.maxAnimatedItemsPerRole else { return [] }
+        return leaving.compactMap { itemView, start, end in
+            guard let layer = itemView.layer,
+                  let image = FilterResultTransition.snapshot(of: layer, scale: scale) else { return nil }
+            let snapshot = CALayer()
+            snapshot.contents = image
+            snapshot.contentsScale = scale
+            return LeavingThumbnail(snapshot: snapshot, start: start, end: end)
+        }
+    }
+
+    private func zoomOut(_ leaving: [LeavingThumbnail], scrollDelta: CGFloat) {
+        guard leaving.isEmpty == false, let overlayLayer = filterResultOverlay.layer else { return }
+        let overlay = filterResultOverlay
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        for thumbnail in leaving {
+            let start = overlay.convert(thumbnail.start.offsetBy(dx: 0, dy: scrollDelta), from: collectionView)
+            var end = overlay.convert(thumbnail.end, from: collectionView)
+            // A picture of the cell scales evenly, so its text does not stretch on the way out.
+            end.size.height = start.height * end.width / max(1, start.width)
+            let snapshot = thumbnail.snapshot
+            snapshot.frame = end
+            overlayLayer.addSublayer(snapshot)
+            CATransaction.begin()
+            CATransaction.setCompletionBlock { snapshot.removeFromSuperlayer() }
+            GridReflow.zoom(snapshot, from: start, to: end)
+            CATransaction.commit()
+        }
+        CATransaction.commit()
     }
 
     private enum GridElement: Hashable {
@@ -1813,18 +1927,28 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             }
         }
         for (element, view) in elementViews() {
-            let offset = view.layer.map(GridReflow.currentOffset(of:)) ?? .zero
-            frames[element] = view.frame.offsetBy(dx: offset.width, dy: offset.height)
+            frames[element] = view.layer.map { GridReflow.currentFrame(of: $0, frame: view.frame) } ?? view.frame
         }
         return frames
     }
 
-    private func glideElements(from startFrames: [GridElement: NSRect]) {
+    private func zoomElements(from startFrames: [GridElement: NSRect]) {
         collectionView.layoutSubtreeIfNeeded()
+        let visible = collectionView.visibleRect
         for (element, view) in elementViews() {
             guard let layer = view.layer else { continue }
-            let start = startFrames[element] ?? view.frame
-            GridReflow.glide(layer, from: CGSize(width: start.minX - view.frame.minX, height: start.minY - view.frame.minY))
+            if let start = startFrames[element] {
+                if case let .item(indexPath) = element,
+                   let item = collectionView.item(at: indexPath) as? VideoCollectionViewItem {
+                    item.zoom(from: start, to: view.frame)
+                } else {
+                    GridReflow.zoom(layer, from: start, to: view.frame)
+                }
+            } else if view.frame.intersects(visible) {
+                GridReflow.zoomFadeIn(layer)
+            } else {
+                layer.removeAnimation(forKey: GridReflow.glideAnimationKey)
+            }
         }
     }
 
@@ -2451,6 +2575,11 @@ private final class VideoCollectionView: NSCollectionView {
 
 @MainActor
 private final class VideoCollectionViewItem: NSCollectionViewItem {
+    private static let inset: CGFloat = 8
+    private static let thumbnailHeightRatio: CGFloat = 0.55
+    private static let filenameGap: CGFloat = 14
+    private static let detailGap: CGFloat = 4
+
     private let thumbnailView = VideoThumbnailView()
     private let filenameLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
@@ -2486,9 +2615,51 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         }
     }
 
+    /// Where the picture and labels sit in a cell of `size`, as the constraints lay them out.
+    private func contentFrames(forCellSize size: NSSize) -> [(NSView, NSRect)] {
+        let width = size.width - 2 * Self.inset
+        let thumbnail = NSRect(x: Self.inset, y: Self.inset, width: width, height: size.width * Self.thumbnailHeightRatio)
+        let filename = NSRect(
+            x: Self.inset, y: thumbnail.maxY + Self.filenameGap,
+            width: width, height: filenameLabel.frame.height
+        )
+        let detail = NSRect(
+            x: Self.inset, y: filename.maxY + Self.detailGap,
+            width: width, height: detailLabel.frame.height
+        )
+        return [(thumbnailView, thumbnail), (filenameLabel, filename), (detailLabel, detail)]
+    }
+
+    /// One zoom step, after the grid has laid the cell out at its new frame `end`: the cell travels
+    /// from `start`, its picture grows or shrinks with it, and its labels move along at their own
+    /// size, so the text never stretches.
+    func zoom(from start: NSRect, to end: NSRect) {
+        view.layoutSubtreeIfNeeded()
+        guard let layer = view.layer else { return }
+        GridReflow.glideResizing(layer, from: start, to: end)
+        for (content, drawn) in contentFrames(forCellSize: start.size) {
+            guard let contentLayer = content.layer else { continue }
+            if content === thumbnailView {
+                GridReflow.zoom(contentLayer, from: drawn, to: content.frame)
+            } else {
+                GridReflow.glide(
+                    contentLayer,
+                    from: CGSize(width: drawn.midX - content.frame.midX, height: drawn.minY - content.frame.minY),
+                    zooming: true
+                )
+            }
+        }
+    }
+
+    private func cancelZoom() {
+        for layer in [view.layer, thumbnailView.layer, filenameLabel.layer, detailLabel.layer] {
+            layer?.removeAnimation(forKey: GridReflow.glideAnimationKey)
+        }
+    }
+
     override func prepareForReuse() {
         super.prepareForReuse()
-        view.layer?.removeAnimation(forKey: GridReflow.glideAnimationKey)
+        cancelZoom()
         view.layer?.removeAnimation(forKey: FilterResultTransition.insertionAnimationKey)
         awaitsImageToFadeInUntil = 0
         imageTask?.cancel()
@@ -2530,22 +2701,26 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         detailLabel.alignment = .center
         detailLabel.font = .systemFont(ofSize: 11)
 
+        // Own layers, so a zoom can move the text without stretching it with the cell.
+        filenameLabel.wantsLayer = true
+        detailLabel.wantsLayer = true
+
         container.addSubview(thumbnailView)
         container.addSubview(filenameLabel)
         container.addSubview(detailLabel)
         NSLayoutConstraint.activate([
             thumbnailView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            thumbnailView.topAnchor.constraint(equalTo: container.topAnchor, constant: 8),
-            thumbnailView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
-            thumbnailView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
-            thumbnailView.heightAnchor.constraint(equalTo: container.widthAnchor, multiplier: 0.55),
-            filenameLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
-            filenameLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
-            filenameLabel.topAnchor.constraint(equalTo: thumbnailView.bottomAnchor, constant: 14),
-            detailLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: 8),
-            detailLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -8),
-            detailLabel.topAnchor.constraint(equalTo: filenameLabel.bottomAnchor, constant: 4),
-            detailLabel.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -8),
+            thumbnailView.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.inset),
+            thumbnailView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
+            thumbnailView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
+            thumbnailView.heightAnchor.constraint(equalTo: container.widthAnchor, multiplier: Self.thumbnailHeightRatio),
+            filenameLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
+            filenameLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
+            filenameLabel.topAnchor.constraint(equalTo: thumbnailView.bottomAnchor, constant: Self.filenameGap),
+            detailLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
+            detailLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
+            detailLabel.topAnchor.constraint(equalTo: filenameLabel.bottomAnchor, constant: Self.detailGap),
+            detailLabel.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -Self.inset),
         ])
         view = container
         updateSelectionAppearance()
@@ -2796,6 +2971,10 @@ private final class VideoThumbnailView: NSView {
 
 @MainActor
 private final class VideoCollectionItemView: NSView {
+    /// Laid out from the top, like the grid, so a zoom can resize the cell from its top-left corner
+    /// while the picture and labels stay put.
+    override var isFlipped: Bool { true }
+
     var onHoverChanged: ((Bool) -> Void)?
     /// Keeps a dragged item in place. NSCollectionView otherwise fades the source items out while
     /// they are dragged and back in on drop, which reads as reordering, and the grid does not reorder.
