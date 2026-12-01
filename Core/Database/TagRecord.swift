@@ -26,6 +26,8 @@ enum TagAssignmentState: Equatable, Sendable {
 struct VideoTagRelation: Equatable, Sendable {
     let videoID: String
     let tagID: String
+    /// When the tag was assigned; nil restores as now.
+    var createdAt: Date? = nil
 }
 
 struct FinderTagMapping: Equatable, Sendable {

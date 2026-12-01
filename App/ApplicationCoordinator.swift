@@ -279,6 +279,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.videoCodecTags = { [weak self] in
             await self?.libraryAccessCoordinator?.videoCodecTags() ?? []
         }
+        libraryViewController.recentlyAssignedTagIDs = { [weak self] in
+            await self?.libraryAccessCoordinator?.recentlyAssignedTagIDs() ?? []
+        }
         libraryViewController.onExportToEditor = { [weak self] scope, format in
             self?.exportToEditor(scope, format: format)
         }
