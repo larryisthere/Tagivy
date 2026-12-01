@@ -85,6 +85,10 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var sidebarFilterCounts = SidebarFilterCounts.zero
     private var contextBeforeScan: (title: String, tagID: String?, status: String?)?
     private var visibleVideoCount = 0
+    /// The videos the library last showed, before removals still waiting are left out.
+    private var publishedVideos: [VideoRecord] = []
+    /// Videos whose removal is confirmed and not yet finished, with how many removals ask for each.
+    private var videoIDsBeingRemoved: [String: Int] = [:]
     private var tags: [TagRecord] = []
     private var smartCollections: [SmartCollectionRecord] = []
     private var currentBaseFilter: LibraryFilter = .all
@@ -173,6 +177,16 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         self.onChooseAdditionalScanFolders = onChooseAdditionalScanFolders
         self.onImportScannedVideos = onImportScannedVideos
         self.onClearScanResults = onClearScanResults
+        // Removed videos leave the grid as soon as the removal is confirmed, while the library
+        // deletes them, and come back if the removal fails.
+        let removalLibrary = RemovalLibraryReference()
+        let onRemoveVideos: ([String], @escaping (Bool) -> Void) -> Void = { videoIDs, completion in
+            removalLibrary.library?.beginRemovingVideos(ids: videoIDs)
+            onRemoveVideos(videoIDs) { succeeded in
+                removalLibrary.library?.endRemovingVideos(ids: videoIDs, succeeded: succeeded)
+                completion(succeeded)
+            }
+        }
         let inspector = InspectorViewController(
             onApplyTagDraft: onApplyTagDraft,
             loadTagStates: loadTagStates,
@@ -222,6 +236,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             scanResultsViewController: scanResults
         )
         super.init(nibName: nil, bundle: nil)
+        removalLibrary.library = self
         sidebarViewController.resolveVideosInScopes = resolveVideosInScopes
         sidebarViewController.canSelectAllVideos = { [weak self] in
             guard let self else { return false }
@@ -375,12 +390,14 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             updateGridEmptyContent()
             updateToolbarState()
         }
-        visibleVideoCount = videos.count
+        publishedVideos = videos
+        let shownVideos = videosShownWhileRemoving(videos)
+        visibleVideoCount = shownVideos.count
         let resetBrowsingState = resetBrowsingStateForNextVideoUpdate
         resetBrowsingStateForNextVideoUpdate = false
         let isFilterChange = filterQueryGenerations.resultIsFilterChange(generation: queryGeneration)
         videoGridViewController.setVideos(
-            videos,
+            shownVideos,
             resetBrowsingState: resetBrowsingState,
             isFilterChange: isFilterChange
         )
@@ -388,6 +405,34 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
            videoGridViewController.selectAndRevealVideos(ids: request.videoIDs) {
             pendingVideoRevealRequest = nil
         }
+        updateWindowTitle()
+    }
+
+    /// Videos whose removal is confirmed but still waiting, for example behind an import, stay off
+    /// the grid even when the library shows its result before deleting them.
+    private func videosShownWhileRemoving(_ videos: [VideoRecord]) -> [VideoRecord] {
+        guard videoIDsBeingRemoved.isEmpty == false else { return videos }
+        return videos.filter { videoIDsBeingRemoved[$0.id] == nil }
+    }
+
+    fileprivate func beginRemovingVideos(ids: [String]) {
+        for id in Set(ids) { videoIDsBeingRemoved[id, default: 0] += 1 }
+        videoGridViewController.removeVideosAhead(ids: ids)
+        visibleVideoCount = videosShownWhileRemoving(publishedVideos).count
+        updateWindowTitle()
+    }
+
+    /// After a failed removal the videos come back as the library last showed them, so they only
+    /// return to a result they belong to, and never once they are gone.
+    fileprivate func endRemovingVideos(ids: [String], succeeded: Bool) {
+        for id in Set(ids) {
+            let remaining = (videoIDsBeingRemoved[id] ?? 1) - 1
+            videoIDsBeingRemoved[id] = remaining > 0 ? remaining : nil
+        }
+        guard succeeded == false else { return }
+        let shownVideos = videosShownWhileRemoving(publishedVideos)
+        visibleVideoCount = shownVideos.count
+        videoGridViewController.setVideos(shownVideos, isFilterChange: true)
         updateWindowTitle()
     }
 
@@ -678,6 +723,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     func updateVideo(_ video: VideoRecord) {
+        if let index = publishedVideos.firstIndex(where: { $0.id == video.id }) {
+            publishedVideos[index] = video
+        }
         videoGridViewController.updateVideo(video)
     }
 
@@ -1718,4 +1766,9 @@ private final class ToolbarTitleView: NSView {
         subtitleLabel.stringValue = subtitle
         toolTip = subtitle.isEmpty ? nil : subtitle
     }
+}
+
+@MainActor
+private final class RemovalLibraryReference {
+    weak var library: LibrarySplitViewController?
 }

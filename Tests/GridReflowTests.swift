@@ -41,13 +41,161 @@ final class GridReflowTests: XCTestCase {
         XCTAssertNil(layer.animationKeys())
     }
 
+    func testZoomTransformDrawsTheNewFrameOverTheOldOne() {
+        let end = CGRect(x: 300, y: 500, width: 309, height: 220)
+        let start = CGRect(x: 20, y: 260, width: 228, height: 170)
+        for position in [CGPoint(x: end.minX, y: end.minY), CGPoint(x: end.midX, y: end.midY)] {
+            let transform = GridReflow.transform(drawing: end, at: start, position: position)
+            XCTAssertEqual(apply(transform, to: end, position: position), start, accuracy: 0.001)
+        }
+        XCTAssertTrue(CATransform3DIsIdentity(GridReflow.transform(drawing: end, at: end, position: .zero)))
+    }
+
     @MainActor
-    func testResizingDoesNotGlideAndAZoomStepGlides() throws {
+    func testResizingDoesNotZoomAndAZoomStepGrowsEachThumbnailFromWhereItWas() throws {
         guard NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == false else { return }
         let suiteName = "GridReflowTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         defaults.set(180.0, forKey: "VideoGridItemWidth")
+        let (grid, collection) = makeGrid(defaults: defaults, count: 12)
+
+        // 960 points for thumbnails: a saved 180-point width becomes 4 columns, applied without zooming.
+        let before = itemViews(collection).mapValues(\.frame)
+        XCTAssertEqual(grid.displayedColumnCount, 4)
+        XCTAssertTrue(itemViews(collection).values.allSatisfy { $0.layer?.animationKeys() == nil })
+
+        grid.zoomIn()
+        XCTAssertEqual(grid.displayedColumnCount, 3)
+        let after = itemViews(collection)
+        XCTAssertFalse(after.isEmpty)
+        for (index, view) in after {
+            let layer = try XCTUnwrap(view.layer)
+            XCTAssertEqual(layer.animationKeys() ?? [], [GridReflow.glideAnimationKey], "item \(index)")
+            guard let start = before[index] else { continue }
+            // The cell's outline moves and resizes from where it was drawn.
+            let group = try XCTUnwrap(layer.animation(forKey: GridReflow.glideAnimationKey) as? CAAnimationGroup)
+            let animations = (group.animations ?? []).compactMap { $0 as? CABasicAnimation }
+            let move = try XCTUnwrap(animations.first { $0.keyPath == "transform.translation" })
+            let resize = try XCTUnwrap(animations.first { $0.keyPath == "bounds.size" })
+            let startSize = try XCTUnwrap(resize.fromValue as? NSValue).sizeValue
+            let offset = try XCTUnwrap(move.fromValue as? NSValue).sizeValue
+            let drawn = CGRect(
+                x: view.frame.minX + layer.anchorPoint.x * (view.frame.width - startSize.width) + offset.width,
+                y: view.frame.minY + layer.anchorPoint.y * (view.frame.height - startSize.height) + offset.height,
+                width: startSize.width,
+                height: startSize.height
+            )
+            XCTAssertEqual(drawn, start, accuracy: 0.5, "item \(index)")
+
+            // The picture keeps its proportions, and the text only moves.
+            let thumbnail = try XCTUnwrap(view.subviews.first)
+            let thumbnailLayer = try XCTUnwrap(thumbnail.layer)
+            let zoomGroup = try XCTUnwrap(thumbnailLayer.animation(forKey: GridReflow.glideAnimationKey) as? CAAnimationGroup)
+            let zoom = try XCTUnwrap(zoomGroup.animations?.first as? CABasicAnimation)
+            let transform = try XCTUnwrap(zoom.fromValue as? NSValue).caTransform3DValue
+            let picture = apply(transform, to: thumbnail.frame, position: GridReflow.position(of: thumbnailLayer, frame: thumbnail.frame))
+            XCTAssertEqual(picture, CGRect(x: 8, y: 8, width: start.width - 16, height: start.width * 0.55), accuracy: 0.5)
+            for label in view.subviews.dropFirst() {
+                let glide = try XCTUnwrap(label.layer?.animation(forKey: GridReflow.glideAnimationKey) as? CABasicAnimation)
+                XCTAssertEqual(glide.keyPath, "transform.translation")
+            }
+        }
+    }
+
+    func testRoundedCornersLookTheSameThroughoutAZoom() throws {
+        let layer = CALayer()
+        layer.cornerRadius = 6
+        let corners = try XCTUnwrap(GridReflow.steadyCorners(of: layer, startScale: 0.5))
+        let values = try XCTUnwrap(corners.values as? [CGFloat])
+        let times = try XCTUnwrap(corners.keyTimes).map { CGFloat($0.doubleValue) }
+        for (value, time) in zip(values, times) {
+            XCTAssertEqual(value * (0.5 + 0.5 * time), 6, accuracy: 0.0001)
+        }
+        XCTAssertNil(GridReflow.steadyCorners(of: layer, startScale: 1))
+        layer.cornerRadius = 0
+        XCTAssertNil(GridReflow.steadyCorners(of: layer, startScale: 0.5))
+    }
+
+    @MainActor
+    func testZoomKeepsTheSelectedThumbnailWhereItWas() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(5, forKey: "VideoGridColumnCount")
+        let (grid, collection) = makeGrid(defaults: defaults, count: 400)
+        collection.scroll(NSPoint(x: 0, y: 2000))
+        collection.layoutSubtreeIfNeeded()
+        XCTAssertEqual(collection.visibleRect.minY, 2000, accuracy: 0.5)
+
+        for zoom in [grid.zoomIn, grid.zoomIn, grid.zoomOut] {
+            let visible = collection.visibleRect
+            let onScreen = itemViews(collection).filter { $0.value.frame.intersects(visible) }.keys.sorted()
+            let selected = try XCTUnwrap(onScreen.dropFirst(onScreen.count / 3).first)
+            collection.selectionIndexPaths = [IndexPath(item: selected, section: 0)]
+            let distance = try XCTUnwrap(itemViews(collection)[selected]).frame.midY - visible.minY
+            zoom()
+            let view = try XCTUnwrap(itemViews(collection)[selected])
+            XCTAssertEqual(view.frame.midY - collection.visibleRect.minY, distance, accuracy: 1)
+        }
+    }
+
+    @MainActor
+    func testRemovedVideosShrinkAwayEvenWhenTheGridGetsShorter() throws {
+        guard NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == false else { return }
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 40)
+        func leaving() -> [CALayer] {
+            grid.view.descendants
+                .filter { $0 is FilterResultOverlayView }
+                .flatMap { $0.layer?.sublayers ?? [] }
+                .filter { $0.animation(forKey: "filterResultRemoval") != nil }
+        }
+
+        grid.removeVideosAhead(ids: ["v1", "v2"])
+        XCTAssertEqual(collection.numberOfItems(inSection: 0), 38)
+        XCTAssertEqual(leaving().count, 2)
+
+        // The removal notice appearing above the grid makes it shorter without scrolling it.
+        let window = try XCTUnwrap(grid.view.window)
+        window.setContentSize(NSSize(width: 1000, height: 748))
+        grid.view.layoutSubtreeIfNeeded()
+        XCTAssertEqual(leaving().count, 2)
+
+        collection.scroll(NSPoint(x: 0, y: 40))
+        XCTAssertEqual(leaving().count, 0)
+    }
+
+    @MainActor
+    func testRevealedVideosCanBeActedOnFromTheKeyboard() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, _) = makeGrid(defaults: defaults, count: 12)
+        let window = try XCTUnwrap(grid.view.window)
+        window.makeFirstResponder(nil)
+        XCTAssertFalse(grid.hasKeyboardFocus)
+
+        XCTAssertTrue(grid.selectAndRevealVideos(ids: ["v3", "v4"]))
+        XCTAssertTrue(grid.hasKeyboardFocus)
+        XCTAssertEqual(Set(grid.selectedVideos().map(\.id)), ["v3", "v4"])
+    }
+
+    @MainActor
+    func testZoomAtTheTopKeepsTheTop() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        defaults.set(5, forKey: "VideoGridColumnCount")
+        let (grid, collection) = makeGrid(defaults: defaults, count: 400)
+        grid.zoomIn()
+        XCTAssertEqual(collection.visibleRect.minY, 0, accuracy: 0.5)
+    }
+
+    @MainActor
+    private func makeGrid(defaults: UserDefaults, count: Int) -> (VideoGridViewController, NSCollectionView) {
         let grid = VideoGridViewController(
             onOpenVideo: { _ in }, onRevealVideos: { _ in }, onCopyPaths: { _ in },
             onRelinkVideo: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
@@ -63,7 +211,7 @@ final class GridReflowTests: XCTestCase {
         )
         window.contentViewController = grid
         window.setContentSize(NSSize(width: 1000, height: 800))
-        grid.setVideos((0..<12).map { index in
+        grid.setVideos((0..<count).map { index in
             VideoRecord(
                 id: "v\(index)", libraryID: "test", relativePath: "V\(index).mov", filename: "V\(index).mov",
                 fileExtension: "mov", fileSize: 1, creationDate: nil, modificationDate: nil,
@@ -71,35 +219,35 @@ final class GridReflowTests: XCTestCase {
                 thumbnailStatus: .completed, firstIndexedAt: .distantPast, availability: .available
             )
         })
-        let collection = try XCTUnwrap(grid.view.descendants.compactMap { $0 as? NSCollectionView }.first)
-        func itemViews() -> [Int: NSView] {
-            collection.layoutSubtreeIfNeeded()
-            return Dictionary(uniqueKeysWithValues: collection.visibleItems().compactMap { item in
-                collection.indexPath(for: item).map { ($0.item, item.view) }
-            })
-        }
-        func glide(of view: NSView) -> CGSize? {
-            (view.layer?.animation(forKey: GridReflow.glideAnimationKey) as? CABasicAnimation)
-                .flatMap { $0.fromValue as? NSValue }?.sizeValue
-        }
-
-        // 960 points for thumbnails: a saved 180-point width becomes 4 columns, applied without gliding.
-        let before = itemViews().mapValues(\.frame)
-        XCTAssertEqual(grid.displayedColumnCount, 4)
-        XCTAssertTrue(itemViews().values.allSatisfy { $0.layer?.animationKeys() == nil })
-
-        grid.zoomIn()
-        XCTAssertEqual(grid.displayedColumnCount, 3)
-        let after = itemViews()
-        XCTAssertGreaterThan(after.values.compactMap(glide(of:)).count, 0)
-        for (index, view) in after {
-            XCTAssertEqual(view.layer?.animationKeys() ?? [], glide(of: view) == nil ? [] : [GridReflow.glideAnimationKey])
-            guard let start = before[index] else { continue }
-            let travel = CGSize(width: start.minX - view.frame.minX, height: start.minY - view.frame.minY)
-            XCTAssertEqual(glide(of: view) ?? .zero, travel, "item \(index)")
-        }
-        XCTAssertNil(glide(of: try XCTUnwrap(after[0])))
+        retainedWindows.append(window)
+        let collection = grid.view.descendants.compactMap { $0 as? NSCollectionView }.first!
+        collection.layoutSubtreeIfNeeded()
+        return (grid, collection)
     }
+
+    @MainActor
+    private func itemViews(_ collection: NSCollectionView) -> [Int: NSView] {
+        collection.layoutSubtreeIfNeeded()
+        return Dictionary(uniqueKeysWithValues: collection.visibleItems().compactMap { item in
+            collection.indexPath(for: item).map { ($0.item, item.view) }
+        })
+    }
+
+    private var retainedWindows: [NSWindow] = []
+
+    private func apply(_ transform: CATransform3D, to rect: CGRect, position: CGPoint) -> CGRect {
+        GridReflow.apply(transform, to: rect, position: position)
+    }
+}
+
+private func XCTAssertEqual(
+    _ lhs: CGRect, _ rhs: CGRect, accuracy: CGFloat, _ message: String = "",
+    file: StaticString = #filePath, line: UInt = #line
+) {
+    XCTAssertEqual(lhs.minX, rhs.minX, accuracy: accuracy, message, file: file, line: line)
+    XCTAssertEqual(lhs.minY, rhs.minY, accuracy: accuracy, message, file: file, line: line)
+    XCTAssertEqual(lhs.width, rhs.width, accuracy: accuracy, message, file: file, line: line)
+    XCTAssertEqual(lhs.height, rhs.height, accuracy: accuracy, message, file: file, line: line)
 }
 
 @MainActor
