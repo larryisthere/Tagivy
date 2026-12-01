@@ -827,29 +827,6 @@
         }
       }
     },
-    "accessibility.newTagNamed" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Create tag “%@”"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "タグ“%@”を作成"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新建标签“%@”"
-          }
-        }
-      }
-    },
     "accessibility.tagCollapse" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5690,6 +5667,7 @@
         }
       }
     },
+    "tag.createOnReturnHint" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Press Return to create “%@” and add it" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "returnキーで“%@”を作成して追加" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "按回车新建“%@”并添加" } } } },
     "tag.create.childTitle" : {
       "extractionState" : "manual",
       "localizations" : {
@@ -5985,29 +5963,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "正在加载标签…"
-          }
-        }
-      }
-    },
-    "tag.newNamed" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Create “%@”"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "“%@”を作成"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "新建“%@”"
           }
         }
       }

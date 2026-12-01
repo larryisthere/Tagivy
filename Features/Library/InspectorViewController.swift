@@ -256,21 +256,24 @@ final class InspectorViewController: NSViewController {
     }
 
     func setSelection(_ videos: [VideoRecord]) {
-        let selectionChanged = selectedVideos.map(\.id) != videos.map(\.id)
+        let selectionChanged = Set(selectedVideos.map(\.id)) != Set(videos.map(\.id))
         selectedVideos = videos
         selectedVideo = videos.count == 1 ? videos[0] : nil
         if selectionChanged {
             captureInfoUnreadableKey = nil
-            closeNewTagPopover()
         }
         // Clicking another video deselects the old one before selecting the new one. Hold the tag list
         // through that momentary empty selection; show the empty state only if it is still empty after.
-        if videos.isEmpty, isShowingTagList, browsingContext != .scanResults, mode == .tags {
+        // The New Tag popover closes by itself when the user clicks elsewhere, so only a selection that
+        // stays empty closes it here; library refreshes during imports must not.
+        if videos.isEmpty {
+            let holdsTagList = isShowingTagList && browsingContext != .scanResults && mode == .tags
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.selectedVideos.isEmpty else { return }
-                self.renderSelection()
+                self.closeNewTagPopover()
+                if holdsTagList { self.renderSelection() }
             }
-            return
+            if holdsTagList { return }
         }
         // The tag list does not depend on which videos are selected; only the check marks do.
         if keepsTagListAcrossSelection {
@@ -1237,7 +1240,7 @@ final class InspectorViewController: NSViewController {
         isShowingTagList = true
         let hasExactMatch = tags.contains(where: tagSearchMatchesName(of:))
         if tagSearchText.isEmpty == false, hasExactMatch == false {
-            addCreateTagButton(title: tagSearchText)
+            addCreateTagHint(title: tagSearchText)
         }
         var visibleTags = orderedTags.filter {
             tagSearchText.isEmpty || $0.name.localizedCaseInsensitiveContains(tagSearchText)
@@ -1322,22 +1325,15 @@ final class InspectorViewController: NSViewController {
         rebuildTagListMovingCapsules()
     }
 
-    private func addCreateTagButton(title: String) {
-        let image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-        let button = NSButton(
-            title: String(localized: .tagNewNamed(title)),
-            target: self,
-            action: #selector(createTagFromSearch(_:))
-        )
-        button.image = image
-        button.imagePosition = .imageLeading
-        button.isBordered = false
-        button.alignment = .left
-        button.contentTintColor = .controlAccentColor
-        button.toolTip = String(localized: .tagActionCreate)
-        button.setAccessibilityLabel(String(localized: .accessibilityNewTagNamed(title)))
-        contentStack.addArrangedSubview(button)
-        button.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    /// Return in the search field creates a tag that doesn't exist yet, so the list only says so.
+    private func addCreateTagHint(title: String) {
+        let label = NSTextField(labelWithString: String(localized: .tagCreateOnReturnHint(title)))
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingMiddle
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        contentStack.addArrangedSubview(label)
+        label.widthAnchor.constraint(lessThanOrEqualTo: contentStack.widthAnchor).isActive = true
     }
 
     @objc private func changeSection(_ sender: NSSegmentedControl) {
@@ -1375,10 +1371,6 @@ final class InspectorViewController: NSViewController {
     @objc private func searchTags(_ sender: NSSearchField) {
         tagSearchText = sender.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
         renderSelection()
-    }
-
-    @objc private func createTagFromSearch(_ sender: NSButton) {
-        showNewTagPopover(relativeTo: sender.bounds, of: sender, suggestedName: tagSearchText)
     }
 
     /// Add Tags in the Video menu: shows the Tags section and puts the cursor in its search field,
@@ -1868,8 +1860,9 @@ private final class LocationMapView: MKMapView {
 }
 
 extension InspectorViewController: NSSearchFieldDelegate {
-    /// In the tag search field, Down moves into the tag list and Return adds the first listed tag the
-    /// selected videos don't all have, or offers to create the typed tag when none matches.
+    /// In the tag search field, Down moves into the tag list. Return adds the tag named exactly as typed,
+    /// or creates it and adds it when no tag has that name; partial matches are picked with Down.
+    /// With nothing typed, Return adds the first listed tag the selected videos don't all have.
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
         guard control === tagSearchField else { return false }
         switch commandSelector {
@@ -1886,8 +1879,9 @@ extension InspectorViewController: NSSearchFieldDelegate {
     }
 
     private func addFirstListedTag() -> Bool {
-        let target = tagCapsuleFocusOrder.first { tagSearchMatchesName(of: $0.tagRecord) }
-            ?? tagCapsuleFocusOrder.first { tagStates[$0.tagRecord.id] != .on }
+        let target = tagSearchText.isEmpty
+            ? tagCapsuleFocusOrder.first { tagStates[$0.tagRecord.id] != .on }
+            : tagCapsuleFocusOrder.first { tagSearchMatchesName(of: $0.tagRecord) }
         if let target {
             // Check marks still belong to the previous selection until its states load.
             guard tagStateVideoIDs == selectedVideos.map(\.id) else { return true }
@@ -1902,7 +1896,12 @@ extension InspectorViewController: NSSearchFieldDelegate {
             return true
         }
         guard tagSearchText.isEmpty == false else { return false }
-        showNewTagPopover(relativeTo: tagSearchField.bounds, of: tagSearchField, suggestedName: tagSearchText)
+        guard tags.contains(where: tagSearchMatchesName(of:)) == false, canBeginCreatingTag else { return true }
+        let creation = TagCreationDraft(id: UUID().uuidString, name: tagSearchText, parentID: nil)
+        tagSearchText = ""
+        tagSearchField.stringValue = ""
+        renderSelection()
+        onApplyTagDraft([creation], [creation.id: true], selectedVideos.map(\.id)) { _ in }
         return true
     }
 }

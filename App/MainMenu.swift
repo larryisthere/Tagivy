@@ -407,6 +407,45 @@ enum SidebarRenameKey {
     }
 }
 
+/// Home, End, Page Up and Page Down scroll the grid without changing the selection, as in Finder.
+enum VideoGridScrollKey: Equatable {
+    case top
+    case bottom
+    case pageUp
+    case pageDown
+
+    static let homeKeyCode: UInt16 = 115
+    static let pageUpKeyCode: UInt16 = 116
+    static let endKeyCode: UInt16 = 119
+    static let pageDownKeyCode: UInt16 = 121
+
+    init?(_ event: NSEvent) {
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return nil }
+        switch event.keyCode {
+        case Self.homeKeyCode: self = .top
+        case Self.endKeyCode: self = .bottom
+        case Self.pageUpKeyCode: self = .pageUp
+        case Self.pageDownKeyCode: self = .pageDown
+        default: return nil
+        }
+    }
+
+    /// The new distance from the top of the grid. A page keeps `pageOverlap` of the previous view in sight.
+    func targetOffset(current: CGFloat, visibleHeight: CGFloat, contentHeight: CGFloat, pageOverlap: CGFloat) -> CGFloat {
+        let maximum = max(0, contentHeight - visibleHeight)
+        let page = max(visibleHeight - pageOverlap, 1)
+        let target: CGFloat
+        switch self {
+        case .top: target = 0
+        case .bottom: target = maximum
+        case .pageUp: target = current - page
+        case .pageDown: target = current + page
+        }
+        return min(max(target, 0), maximum)
+    }
+}
+
 /// Command-Down Arrow in the grid opens the selected videos, as in Finder.
 enum VideoGridOpenKey {
     static let downArrowKeyCode: UInt16 = 125

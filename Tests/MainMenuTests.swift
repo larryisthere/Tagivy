@@ -166,6 +166,36 @@ final class MainMenuTests: XCTestCase {
         XCTAssertFalse(VideoGridOpenKey.matches(try keyEvent(code, modifiers: [.command, .shift])))
     }
 
+    func testHomeEndAndPageKeysScrollTheGrid() throws {
+        let keys: [(UInt16, VideoGridScrollKey)] = [
+            (VideoGridScrollKey.homeKeyCode, .top),
+            (VideoGridScrollKey.endKeyCode, .bottom),
+            (VideoGridScrollKey.pageUpKeyCode, .pageUp),
+            (VideoGridScrollKey.pageDownKeyCode, .pageDown),
+        ]
+        for (code, key) in keys {
+            XCTAssertEqual(VideoGridScrollKey(try keyEvent(code, modifiers: [.function])), key)
+            XCTAssertNil(VideoGridScrollKey(try keyEvent(code, modifiers: [.function, .shift])))
+        }
+        XCTAssertNil(VideoGridScrollKey(try keyEvent(VideoGridOpenKey.downArrowKeyCode)))
+    }
+
+    func testGridPageScrollingStaysInsideTheContent() {
+        func offset(_ key: VideoGridScrollKey, from current: CGFloat) -> CGFloat {
+            key.targetOffset(current: current, visibleHeight: 500, contentHeight: 2000, pageOverlap: 20)
+        }
+        XCTAssertEqual(offset(.top, from: 900), 0)
+        XCTAssertEqual(offset(.bottom, from: 0), 1500)
+        XCTAssertEqual(offset(.pageDown, from: 0), 480)
+        XCTAssertEqual(offset(.pageDown, from: 1400), 1500)
+        XCTAssertEqual(offset(.pageUp, from: 900), 420)
+        XCTAssertEqual(offset(.pageUp, from: 100), 0)
+        XCTAssertEqual(
+            VideoGridScrollKey.bottom.targetOffset(current: 0, visibleHeight: 500, contentHeight: 300, pageOverlap: 0),
+            0
+        )
+    }
+
     func testOpeningMoreThanTenVideosAsksFirst() {
         XCTAssertFalse(OpenVideosConfirmation.isNeeded(count: 1))
         XCTAssertFalse(OpenVideosConfirmation.isNeeded(count: 10))

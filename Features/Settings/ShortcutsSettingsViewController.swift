@@ -460,14 +460,17 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
         label.textColor = .secondaryLabelColor
         let stack = NSStackView(views: [label])
         stack.orientation = .horizontal
+        stack.alignment = .firstBaseline
+        stack.spacing = 8
         stack.edgeInsets = NSEdgeInsets(top: 0, left: 4, bottom: 0, right: 4)
+        // The group row spans the whole table, which can be wider than what is in sight, so the note
+        // follows the title instead of sitting at the far edge where it would be cut off.
         if let note {
             let noteLabel = NSTextField(labelWithString: note)
             noteLabel.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             noteLabel.textColor = .tertiaryLabelColor
-            let spacer = NSView()
-            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
-            stack.addArrangedSubview(spacer)
+            noteLabel.lineBreakMode = .byTruncatingTail
+            noteLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
             stack.addArrangedSubview(noteLabel)
         }
         return stack

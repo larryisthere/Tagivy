@@ -138,6 +138,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private var selectedVideoIDs = Set<String>()
     private var selectionAnchorVideoID: String?
     private var selectionGestureMode: SelectionGestureMode = .replacing
+    /// A plain click on one of several selected videos narrows the selection to it right away, but a drag
+    /// that starts from that click still carries all of them, as in Finder.
+    private var selectionBeforeClickNarrowed: Set<String>?
     private var isSynchronizingSelection = false
     private var draggedItemViews: [VideoCollectionItemView] = []
     private var draggedExportIndexPaths = Set<IndexPath>()
@@ -1182,7 +1185,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     }
 
     func selectedVideos() -> [VideoRecord] {
-        videos.filter { selectedVideoIDs.contains($0.id) }
+        videosInGridOrder(selectedVideoIDs)
+    }
+
+    private func videosInGridOrder(_ ids: Set<String>) -> [VideoRecord] {
+        videos.filter { ids.contains($0.id) }
     }
 
     func setSelectedVideoIDs(_ videoIDs: [String], notify: Bool = true) {
@@ -1312,7 +1319,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
         let selectedIDs = collectionView.selectionIndexPaths.contains(indexPath)
-            ? selectedVideos().map(\.id)
+            ? videosInGridOrder(selectionBeforeClickNarrowed ?? selectedVideoIDs).map(\.id)
             : video(at: indexPath).map { [$0.id] } ?? []
         guard selectedIDs.isEmpty == false else { return nil }
         // Writers are requested just before the collection view hides the dragged items, so pin them now.
@@ -1338,6 +1345,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         willBeginAt screenPoint: NSPoint,
         forItemsAt indexPaths: Set<IndexPath>
     ) {
+        if let selectionBeforeClickNarrowed {
+            self.selectionBeforeClickNarrowed = nil
+            selectedVideoIDs = selectionBeforeClickNarrowed
+            notifySelectionChanged()
+        }
         for itemView in indexPaths.compactMap({ collectionView.item(at: $0)?.view as? VideoCollectionItemView })
         where draggedItemViews.contains(where: { $0 === itemView }) == false {
             itemView.staysVisibleWhileDragged = true
@@ -1655,6 +1667,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         modifiers: NSEvent.ModifierFlags
     ) -> Bool {
         let modifiers = modifiers.intersection(.deviceIndependentFlagsMask)
+        selectionBeforeClickNarrowed = nil
         selectionGestureMode = modifiers.contains(.command) || modifiers.contains(.shift)
             ? .extending
             : .replacing
@@ -1675,6 +1688,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             if modifiers.contains(.command) == false,
                collectionView.selectionIndexPaths.contains(indexPath),
                selectedVideoIDs != [selectedVideo.id] {
+                selectionBeforeClickNarrowed = selectedVideoIDs
                 selectedVideoIDs = [selectedVideo.id]
                 notifySelectionChanged()
             }
@@ -2572,6 +2586,20 @@ private final class VideoCollectionView: NSCollectionView {
         if event.phase == .ended || event.phase == .cancelled { pinchSinceStep = 0 }
     }
 
+    private func scroll(by key: VideoGridScrollKey) {
+        guard let scrollView = enclosingScrollView else { return }
+        let clipView = scrollView.contentView
+        var bounds = clipView.bounds
+        bounds.origin.y = key.targetOffset(
+            current: bounds.origin.y,
+            visibleHeight: bounds.height,
+            contentHeight: frame.height,
+            pageOverlap: scrollView.verticalPageScroll
+        )
+        clipView.animator().setBoundsOrigin(clipView.constrainBoundsRect(bounds).origin)
+        scrollView.reflectScrolledClipView(clipView)
+    }
+
     override func selectAll(_ sender: Any?) {
         guard let onSelectAll else { return super.selectAll(sender) }
         onSelectAll()
@@ -2606,6 +2634,10 @@ private final class VideoCollectionView: NSCollectionView {
         }
         if VideoGridOpenKey.matches(event) {
             onOpenSelection?()
+            return
+        }
+        if let scrollKey = VideoGridScrollKey(event) {
+            scroll(by: scrollKey)
             return
         }
         let disallowedModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
