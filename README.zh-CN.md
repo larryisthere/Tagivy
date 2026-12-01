@@ -12,7 +12,7 @@ Tagivy 是一款原生、以本地数据为基础的 macOS 视频标签管理器
 
 [下载最新版本](https://github.com/larryisthere/Tagivy/releases/latest) · [查看版本历史](CHANGELOG.md) · [官网](https://zhxl.me/tagivy/)
 
-> Tagivy 支持英文和简体中文，并跟随 macOS 中为该 App 设置的语言。
+> Tagivy 支持英文、简体中文和日文，并跟随 macOS 中为该 App 设置的语言。
 
 <p align="center">
   <img src="docs/assets/readme/tagivy-video-tag-manager.png" alt="Tagivy macOS 本地视频标签管理器，展示层级标签树、可搜索视频网格和批量标签编辑">
