@@ -44,7 +44,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 - Dragging several selected videos onto a tag in the sidebar adds the tag to all of them again, not only to the video you dragged.
 - Home, End, Page Up, and Page Down scroll the video grid.
-- New Tag (Shift-Command-N) stays open while Tagivy is still adding thumbnails and media information for imported videos.
+- New Tag (Shift-Command-N) in the sidebar stays open, with what you've typed, while videos are being imported and Tagivy is still adding their thumbnails and media information.
 - In Settings > Shortcuts, the note on the Tags group sits next to its title instead of being cut off at the edge.
 - Collapsed groups in the grid sit directly one under another, without empty space between them.
 - After View shows the videos you just imported, commands such as Remove from Library (Command-Delete) act on them right away.
