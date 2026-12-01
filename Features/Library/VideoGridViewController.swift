@@ -262,6 +262,10 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         collectionView.onSelectAll = { [weak self] in
             self?.selectAllVisibleVideos()
         }
+        collectionView.onPointerMoved = { [weak self] in self?.refreshHover() }
+        collectionView.onPinchStep = { [weak self] zoomsIn in
+            if zoomsIn { self?.zoomIn() } else { self?.zoomOut() }
+        }
         collectionView.onShortcutKey = { [weak self] event in
             guard let self, let onShortcutKey else { return false }
             return onShortcutKey(event) { [weak self] in self?.selectedVideos().map(\.id) ?? [] }
@@ -347,6 +351,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 guard let self, let origin = clipView?.bounds.origin, origin != self.overlayScrollOrigin else { return }
                 self.overlayScrollOrigin = origin
                 self.filterResultOverlay.removeSnapshots()
+                self.refreshHover()
             }
         }
         scrollViewport.addSubview(scroll, positioned: .below, relativeTo: filterResultOverlay)
@@ -357,6 +362,19 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             scroll.topAnchor.constraint(equalTo: scrollViewport.topAnchor),
             scroll.bottomAnchor.constraint(equalTo: scrollViewport.bottomAnchor),
         ])
+    }
+
+    /// Marks the one item under the pointer. The grid's layout decides it, after every pointer move
+    /// and scroll: items scrolling under a still pointer get no reliable exit or entry of their own.
+    private func refreshHover() {
+        guard let window = collectionView.window else { return }
+        let point = collectionView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        let pointed = window.isKeyWindow && collectionView.visibleRect.contains(point)
+            ? collectionView.indexPathForItem(at: point)
+            : nil
+        for indexPath in collectionView.indexPathsForVisibleItems() {
+            (collectionView.item(at: indexPath) as? VideoCollectionViewItem)?.setHovered(indexPath == pointed)
+        }
     }
 
     private func renewScrollViewAfterPinnedHeaders() {
@@ -939,6 +957,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         transition.map(finishFilterResultTransition)
         updateEmptyState()
         notifySelectionChanged()
+        // Other videos now sit under the pointer; the grid places them on its next layout pass.
+        DispatchQueue.main.async { [weak self] in self?.refreshHover() }
     }
 
     /// Set while removed videos leave the grid, so they shrink away as deleted rather than filtered.
@@ -1643,8 +1663,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 selectedVideoIDs.removeAll()
                 syncCollectionSelectionFromIDs()
                 notifySelectionChanged()
-                return true
             }
+            // The grid goes on to draw a selection rectangle from the empty space.
             return false
         }
 
@@ -1777,6 +1797,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         preferredColumnCount = columns
         defaults.set(columns, forKey: Self.gridColumnCountDefaultsKey)
         applyColumnLayout(zooms: true)
+        refreshHover()
         onZoomChanged?()
     }
 
@@ -2484,6 +2505,69 @@ private final class VideoCollectionView: NSCollectionView {
     var onOpenSelection: (() -> Void)?
     var onSelectAll: (() -> Void)?
     var onShortcutKey: ((NSEvent) -> Bool)?
+    var onPointerMoved: (() -> Void)?
+    private var pointerTrackingArea: NSTrackingArea?
+
+    override func updateTrackingAreas() {
+        super.updateTrackingAreas()
+        pointerTrackingArea.map(removeTrackingArea)
+        let area = NSTrackingArea(
+            rect: .zero,
+            options: [.mouseMoved, .mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
+            owner: self,
+            userInfo: nil
+        )
+        addTrackingArea(area)
+        pointerTrackingArea = area
+    }
+
+    override func mouseMoved(with event: NSEvent) {
+        super.mouseMoved(with: event)
+        onPointerMoved?()
+    }
+
+    override func mouseEntered(with event: NSEvent) {
+        super.mouseEntered(with: event)
+        onPointerMoved?()
+    }
+
+    override func mouseExited(with event: NSEvent) {
+        super.mouseExited(with: event)
+        onPointerMoved?()
+    }
+
+    override func viewDidMoveToWindow() {
+        super.viewDidMoveToWindow()
+        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
+        if let window {
+            NotificationCenter.default.addObserver(
+                self, selector: #selector(windowDidResignKey), name: NSWindow.didResignKeyNotification, object: window
+            )
+        }
+    }
+
+    @objc private func windowDidResignKey() {
+        onPointerMoved?()
+    }
+
+    /// Called with true to zoom in one step, false to zoom out, as a pinch spreads or closes.
+    var onPinchStep: ((Bool) -> Void)?
+    /// How far a pinch has spread or closed since its last zoom step.
+    private var pinchSinceStep: CGFloat = 0
+    /// One column step per this much pinch, so a single deliberate pinch moves a step or two.
+    private static let pinchPerStep: CGFloat = 0.18
+
+    override func magnify(with event: NSEvent) {
+        guard let onPinchStep else { return super.magnify(with: event) }
+        if event.phase == .began { pinchSinceStep = 0 }
+        pinchSinceStep += event.magnification
+        while abs(pinchSinceStep) >= Self.pinchPerStep {
+            let zoomsIn = pinchSinceStep > 0
+            pinchSinceStep -= zoomsIn ? Self.pinchPerStep : -Self.pinchPerStep
+            onPinchStep(zoomsIn)
+        }
+        if event.phase == .ended || event.phase == .cancelled { pinchSinceStep = 0 }
+    }
 
     override func selectAll(_ sender: Any?) {
         guard let onSelectAll else { return super.selectAll(sender) }
@@ -2536,10 +2620,22 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     private static let inset: CGFloat = 8
     private static let filenameGap: CGFloat = 14
     private static let detailGap: CGFloat = 4
+    /// The selection ring sits this far outside the picture: a small gap, then the ring itself.
+    private static let ringOutset: CGFloat = 5
+    private static let ringWidth: CGFloat = 3
+    private static let filenamePillPadding = NSSize(width: 5, height: 1)
 
     private let thumbnailView = VideoThumbnailView()
+    private let selectionRingView = SelectionHighlightView(
+        style: .ring(width: ringWidth, cornerRadius: VideoThumbnailView.cornerRadius + ringOutset)
+    )
+    private let filenamePillView = SelectionHighlightView(style: .fill)
     private let filenameLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
+    /// The square every picture is placed in, so labels line up across a row whatever the picture's shape.
+    private let pictureSlot = NSLayoutGuide()
+    private var pictureConstraints: [NSLayoutConstraint] = []
+    private var pictureAspect: CGFloat?
     private var isHovered = false
     private var imageTask: Task<Void, Never>?
     private var isLoadingImage = false
@@ -2575,16 +2671,63 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     /// Where the picture and labels sit in a cell of `size`, as the constraints lay them out.
     private func contentFrames(forCellSize size: NSSize) -> [(NSView, NSRect)] {
         let width = size.width - 2 * Self.inset
-        let thumbnail = NSRect(x: Self.inset, y: Self.inset, width: width, height: width)
+        let slot = NSRect(x: Self.inset, y: Self.inset, width: width, height: width)
+        let thumbnail = Self.pictureFrame(in: slot, aspect: shownAspect)
+        let ring = thumbnail.insetBy(dx: -Self.ringOutset, dy: -Self.ringOutset)
         let filename = NSRect(
-            x: Self.inset, y: thumbnail.maxY + Self.filenameGap,
+            x: Self.inset, y: slot.maxY + Self.filenameGap,
             width: width, height: filenameLabel.frame.height
         )
         let detail = NSRect(
             x: Self.inset, y: filename.maxY + Self.detailGap,
             width: width, height: detailLabel.frame.height
         )
-        return [(thumbnailView, thumbnail), (filenameLabel, filename), (detailLabel, detail)]
+        let pill = filename.insetBy(dx: 0, dy: -Self.filenamePillPadding.height)
+        return [
+            (thumbnailView, thumbnail), (selectionRingView, ring),
+            (filenamePillView, pill), (filenameLabel, filename), (detailLabel, detail),
+        ]
+    }
+
+    /// The picture's shape when the whole frame shows; a filled square otherwise.
+    private var shownAspect: CGFloat? {
+        thumbnailView.showsWholeFrame ? pictureAspect : nil
+    }
+
+    /// Where a picture of `aspect` sits in its square: whole and centred.
+    private static func pictureFrame(in slot: NSRect, aspect: CGFloat?) -> NSRect {
+        guard let aspect, aspect > 0, abs(aspect - 1) > 0.001 else { return slot }
+        if aspect > 1 {
+            let height = (slot.width / aspect).rounded()
+            return NSRect(x: slot.minX, y: (slot.midY - height / 2).rounded(), width: slot.width, height: height)
+        }
+        let width = (slot.height * aspect).rounded()
+        return NSRect(x: slot.midX - width / 2, y: slot.minY, width: width, height: slot.height)
+    }
+
+    private func updatePictureConstraints() {
+        let aspect = shownAspect.flatMap { abs($0 - 1) > 0.001 ? $0 : nil }
+        NSLayoutConstraint.deactivate(pictureConstraints)
+        pictureConstraints = [
+            thumbnailView.centerXAnchor.constraint(equalTo: pictureSlot.centerXAnchor),
+            thumbnailView.centerYAnchor.constraint(equalTo: pictureSlot.centerYAnchor),
+            thumbnailView.widthAnchor.constraint(equalTo: pictureSlot.widthAnchor, multiplier: min(1, aspect ?? 1)),
+            thumbnailView.heightAnchor.constraint(equalTo: pictureSlot.widthAnchor, multiplier: min(1, 1 / (aspect ?? 1))),
+        ]
+        NSLayoutConstraint.activate(pictureConstraints)
+    }
+
+    /// The picture's shape, from its image once shown, else from the video's dimensions.
+    private func refreshPictureAspect() {
+        var aspect: CGFloat?
+        if let image = thumbnailView.image, image.width > 0, image.height > 0 {
+            aspect = CGFloat(image.width) / CGFloat(image.height)
+        } else if let video = configuredVideo, let width = video.width, let height = video.height, width > 0, height > 0 {
+            aspect = CGFloat(width) / CGFloat(height)
+        }
+        guard aspect != pictureAspect else { return }
+        pictureAspect = aspect
+        if thumbnailView.showsWholeFrame { updatePictureConstraints() }
     }
 
     /// One zoom step, after the grid has laid the cell out at its new frame `end`: the cell travels
@@ -2596,7 +2739,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         GridReflow.glideResizing(layer, from: start, to: end)
         for (content, drawn) in contentFrames(forCellSize: start.size) {
             guard let contentLayer = content.layer else { continue }
-            if content === thumbnailView {
+            if content === thumbnailView || content === selectionRingView {
                 GridReflow.zoom(contentLayer, from: drawn, to: content.frame)
             } else {
                 GridReflow.glide(
@@ -2609,7 +2752,10 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     }
 
     private func cancelZoom() {
-        for layer in [view.layer, thumbnailView.layer, filenameLabel.layer, detailLabel.layer] {
+        for layer in [
+            view.layer, thumbnailView.layer, selectionRingView.layer,
+            filenamePillView.layer, filenameLabel.layer, detailLabel.layer,
+        ] {
             layer?.removeAnimation(forKey: GridReflow.glideAnimationKey)
         }
     }
@@ -2627,6 +2773,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         configuredVideo = nil
         configuredURL = nil
         thumbnailView.setImage(nil, reveal: .immediate)
+        refreshPictureAspect()
         isHovered = false
         updateSelectionAppearance()
     }
@@ -2636,17 +2783,33 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         didSet { updateSelectionAppearance() }
     }
 
+    /// While a selection rectangle is dragged, the items it would select or deselect show so at once.
+    override var highlightState: NSCollectionViewItem.HighlightState {
+        didSet { updateSelectionAppearance() }
+    }
+
+    private var looksSelected: Bool {
+        switch highlightState {
+        case .forSelection: true
+        case .forDeselection: false
+        default: isSelected
+        }
+    }
+
+    func setHovered(_ hovered: Bool) {
+        guard hovered != isHovered else { return }
+        isHovered = hovered
+        updateSelectionAppearance()
+    }
+
     override func loadView() {
         let container = VideoCollectionItemView()
         container.wantsLayer = true
-        container.layer?.cornerRadius = 8
-        container.onHoverChanged = { [weak self] isHovered in
-            guard let self else { return }
-            self.isHovered = isHovered
-            self.updateSelectionAppearance()
-        }
 
         thumbnailView.translatesAutoresizingMaskIntoConstraints = false
+        thumbnailView.onImageChanged = { [weak self] in self?.refreshPictureAspect() }
+        selectionRingView.translatesAutoresizingMaskIntoConstraints = false
+        filenamePillView.translatesAutoresizingMaskIntoConstraints = false
 
         filenameLabel.translatesAutoresizingMaskIntoConstraints = false
         filenameLabel.lineBreakMode = .byTruncatingMiddle
@@ -2662,23 +2825,38 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         filenameLabel.wantsLayer = true
         detailLabel.wantsLayer = true
 
+        container.addLayoutGuide(pictureSlot)
         container.addSubview(thumbnailView)
+        container.addSubview(selectionRingView)
+        container.addSubview(filenamePillView)
         container.addSubview(filenameLabel)
         container.addSubview(detailLabel)
+        let ring = Self.ringOutset
+        let pill = Self.filenamePillPadding
         NSLayoutConstraint.activate([
-            thumbnailView.centerXAnchor.constraint(equalTo: container.centerXAnchor),
-            thumbnailView.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.inset),
-            thumbnailView.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
-            thumbnailView.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
-            thumbnailView.heightAnchor.constraint(equalTo: thumbnailView.widthAnchor),
-            filenameLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
-            filenameLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
-            filenameLabel.topAnchor.constraint(equalTo: thumbnailView.bottomAnchor, constant: Self.filenameGap),
+            pictureSlot.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.inset),
+            pictureSlot.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
+            pictureSlot.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
+            pictureSlot.heightAnchor.constraint(equalTo: pictureSlot.widthAnchor),
+            selectionRingView.leadingAnchor.constraint(equalTo: thumbnailView.leadingAnchor, constant: -ring),
+            selectionRingView.trailingAnchor.constraint(equalTo: thumbnailView.trailingAnchor, constant: ring),
+            selectionRingView.topAnchor.constraint(equalTo: thumbnailView.topAnchor, constant: -ring),
+            selectionRingView.bottomAnchor.constraint(equalTo: thumbnailView.bottomAnchor, constant: ring),
+            // The name hugs its text, so the selected name reads as a highlighted word, not a bar.
+            filenameLabel.centerXAnchor.constraint(equalTo: container.centerXAnchor),
+            filenameLabel.leadingAnchor.constraint(greaterThanOrEqualTo: container.leadingAnchor, constant: Self.inset + pill.width),
+            filenameLabel.trailingAnchor.constraint(lessThanOrEqualTo: container.trailingAnchor, constant: -Self.inset - pill.width),
+            filenameLabel.topAnchor.constraint(equalTo: pictureSlot.bottomAnchor, constant: Self.filenameGap),
+            filenamePillView.leadingAnchor.constraint(equalTo: filenameLabel.leadingAnchor, constant: -pill.width),
+            filenamePillView.trailingAnchor.constraint(equalTo: filenameLabel.trailingAnchor, constant: pill.width),
+            filenamePillView.topAnchor.constraint(equalTo: filenameLabel.topAnchor, constant: -pill.height),
+            filenamePillView.bottomAnchor.constraint(equalTo: filenameLabel.bottomAnchor, constant: pill.height),
             detailLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
             detailLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
             detailLabel.topAnchor.constraint(equalTo: filenameLabel.bottomAnchor, constant: Self.detailGap),
             detailLabel.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -Self.inset),
         ])
+        updatePictureConstraints()
         view = container
         updateSelectionAppearance()
     }
@@ -2737,6 +2915,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         }
         thumbnailView.setStatus(video.accessPresentation)
         thumbnailView.orientation = VideoOrientation(width: video.width, height: video.height)
+        refreshPictureAspect()
         filenameLabel.stringValue = video.filename
         let duration = video.duration.map { formattedDuration($0) } ?? video.fileExtension.uppercased()
         detailLabel.stringValue = duration
@@ -2751,7 +2930,14 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     func setShowsWholeFrame(_ showsWholeFrame: Bool, animated: Bool) {
         loadViewIfNeeded()
         guard thumbnailView.showsWholeFrame != showsWholeFrame else { return }
-        thumbnailView.setShowsWholeFrame(showsWholeFrame, animated: animated)
+        if animated, let layer = view.layer {
+            let fade = CATransition()
+            fade.type = .fade
+            fade.duration = 0.2
+            layer.add(fade, forKey: "showsWholeFrame")
+        }
+        thumbnailView.setShowsWholeFrame(showsWholeFrame)
+        updatePictureConstraints()
         // A filled square crops the frame's long side, so it may need a larger frame than a whole one.
         requestSharpThumbnailIfNeeded()
     }
@@ -2801,17 +2987,13 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     }
 
     private func updateSelectionAppearance() {
-        let backgroundColor: NSColor
-        if isSelected {
-            backgroundColor = NSColor.selectedContentBackgroundColor.withAlphaComponent(0.18)
-        } else if isHovered {
-            backgroundColor = NSColor.secondaryLabelColor.withAlphaComponent(0.12)
-        } else {
-            backgroundColor = .clear
-        }
         CATransaction.begin()
         CATransaction.setDisableActions(true)
-        view.layer?.backgroundColor = backgroundColor.cgColor
+        let looksSelected = looksSelected
+        selectionRingView.isHidden = looksSelected == false && isHovered == false
+        selectionRingView.isEmphasized = looksSelected
+        filenamePillView.isHidden = looksSelected == false
+        filenameLabel.textColor = looksSelected ? .alternateSelectedControlTextColor : .labelColor
         CATransaction.commit()
     }
 }
@@ -2825,7 +3007,9 @@ private final class VideoThumbnailView: NSView {
     private let portraitBadgeView = NSView()
 
     private(set) var image: CGImage?
+    static let cornerRadius: CGFloat = 6
     private(set) var showsWholeFrame = false
+    var onImageChanged: (() -> Void)?
 
     /// Set from the video's dimensions, which may be known before its image arrives.
     var orientation: VideoOrientation? {
@@ -2841,14 +3025,8 @@ private final class VideoThumbnailView: NSView {
         return side * long / short
     }
 
-    func setShowsWholeFrame(_ showsWholeFrame: Bool, animated: Bool) {
+    func setShowsWholeFrame(_ showsWholeFrame: Bool) {
         self.showsWholeFrame = showsWholeFrame
-        if animated, let layer {
-            let fade = CATransition()
-            fade.type = .fade
-            fade.duration = 0.2
-            layer.add(fade, forKey: "showsWholeFrame")
-        }
         layer?.contentsGravity = showsWholeFrame ? .resizeAspect : .resizeAspectFill
         updatePortraitBadge()
     }
@@ -2870,6 +3048,7 @@ private final class VideoThumbnailView: NSView {
         image = newImage
         updatePlaceholder()
         updateImageLayer()
+        onImageChanged?()
     }
 
     private func updatePlaceholder() {
@@ -2895,7 +3074,7 @@ private final class VideoThumbnailView: NSView {
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
         wantsLayer = true
-        layer?.cornerRadius = 6
+        layer?.cornerRadius = Self.cornerRadius
         layer?.masksToBounds = true
         layer?.contentsGravity = .resizeAspectFill
 
@@ -2993,13 +3172,66 @@ private final class VideoThumbnailView: NSView {
     }
 }
 
+/// The accent-coloured mark of a selected item, redrawn when the accent colour or appearance changes.
+@MainActor
+private final class SelectionHighlightView: NSView {
+    enum Style {
+        case ring(width: CGFloat, cornerRadius: CGFloat)
+        case fill
+    }
+
+    private let style: Style
+    /// A ring in the accent colour marks a selected item; a faint one marks the item under the pointer.
+    var isEmphasized = true {
+        didSet { if isEmphasized != oldValue { needsDisplay = true } }
+    }
+
+    init(style: Style) {
+        self.style = style
+        super.init(frame: .zero)
+        wantsLayer = true
+        isHidden = true
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func layout() {
+        super.layout()
+        updateCorners()
+    }
+
+    private func updateCorners() {
+        switch style {
+        case let .ring(_, cornerRadius): layer?.cornerRadius = cornerRadius
+        case .fill: layer?.cornerRadius = min(5, bounds.height / 2)
+        }
+    }
+
+    override func updateLayer() {
+        updateCorners()
+        let accent = NSColor.controlAccentColor.cgColor
+        switch style {
+        case let .ring(width, _):
+            layer?.borderWidth = width
+            layer?.borderColor = isEmphasized ? accent : NSColor.tertiaryLabelColor.cgColor
+            layer?.backgroundColor = nil
+        case .fill:
+            layer?.backgroundColor = accent
+        }
+    }
+}
+
 @MainActor
 private final class VideoCollectionItemView: NSView {
     /// Laid out from the top, like the grid, so a zoom can resize the cell from its top-left corner
     /// while the picture and labels stay put.
     override var isFlipped: Bool { true }
 
-    var onHoverChanged: ((Bool) -> Void)?
     /// Keeps a dragged item in place. NSCollectionView otherwise fades the source items out while
     /// they are dragged and back in on drop, which reads as reordering, and the grid does not reorder.
     var staysVisibleWhileDragged = false {
@@ -3018,48 +3250,6 @@ private final class VideoCollectionItemView: NSView {
     override var alphaValue: CGFloat {
         get { super.alphaValue }
         set { super.alphaValue = staysVisibleWhileDragged ? 1 : newValue }
-    }
-    private var hoverTrackingArea: NSTrackingArea?
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let hoverTrackingArea {
-            removeTrackingArea(hoverTrackingArea)
-        }
-        let trackingArea = NSTrackingArea(
-            rect: .zero,
-            options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(trackingArea)
-        hoverTrackingArea = trackingArea
-        refreshHover()
-    }
-
-    @objc private func refreshHover() {
-        guard let window, window.isKeyWindow else { onHoverChanged?(false); return }
-        let point = convert(window.mouseLocationOutsideOfEventStream, from: nil)
-        onHoverChanged?(visibleRect.contains(point))
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        onHoverChanged?(true)
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        onHoverChanged?(false)
-    }
-
-    override func viewDidMoveToWindow() {
-        super.viewDidMoveToWindow()
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didResignKeyNotification, object: nil)
-        NotificationCenter.default.removeObserver(self, name: NSWindow.didBecomeKeyNotification, object: nil)
-        if let window {
-            NotificationCenter.default.addObserver(self, selector: #selector(refreshHover), name: NSWindow.didResignKeyNotification, object: window)
-            NotificationCenter.default.addObserver(self, selector: #selector(refreshHover), name: NSWindow.didBecomeKeyNotification, object: window)
-        }
-        refreshHover()
     }
 }
 
