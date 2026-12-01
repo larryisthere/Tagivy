@@ -544,6 +544,17 @@ final class SkimmingFramesTests: XCTestCase {
         XCTAssertFalse(FileManager.default.fileExists(atPath: service.skimmingFramesURL(for: "thumb").path))
     }
 
+    // A video whose frames couldn't be read, such as on a drive being ejected, is tried again later.
+    @MainActor
+    func testUnreadableVideoIsTriedAgainAfterAWhile() {
+        let key = "video-\(UUID().uuidString)|thumb" as NSString
+        let failed = Date(timeIntervalSince1970: 1_000)
+        XCTAssertFalse(SkimmingFrameCache.isUnavailable(key, now: failed))
+        SkimmingFrameCache.markUnavailable(key, now: failed)
+        XCTAssertTrue(SkimmingFrameCache.isUnavailable(key, now: failed.addingTimeInterval(60)))
+        XCTAssertFalse(SkimmingFrameCache.isUnavailable(key, now: failed.addingTimeInterval(301)))
+    }
+
     private static func image(width: Int, height: Int) -> CGImage? {
         let context = CGContext(
             data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
