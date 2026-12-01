@@ -2532,6 +2532,8 @@ final class LibraryAccessCoordinator {
             accessLostSourceNameByVideoID.removeValue(forKey: id)
         }
         relocationConflictVideoIDs.subtract(videoIDs)
+        // A file added back later gets a new record; a watch left for the old one would hide it.
+        watchedRelocations = watchedRelocations.filter { videoIDs.contains($0.value.location.videoID) == false }
         let candidateCount = recoveryCandidates.count
         recoveryCandidates.removeAll { videoIDs.contains($0.id) }
         if recoveryCandidates.count != candidateCount, recoveryTask == nil {

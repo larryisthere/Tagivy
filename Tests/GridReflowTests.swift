@@ -154,7 +154,7 @@ final class GridReflowTests: XCTestCase {
                 .filter { $0.animation(forKey: "filterResultRemoval") != nil }
         }
 
-        XCTAssertNotNil(grid.removeVideosAhead(ids: ["v1", "v2"]))
+        grid.removeVideosAhead(ids: ["v1", "v2"])
         XCTAssertEqual(collection.numberOfItems(inSection: 0), 38)
         XCTAssertEqual(leaving().count, 2)
 

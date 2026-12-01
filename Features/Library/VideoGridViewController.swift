@@ -937,32 +937,17 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         notifySelectionChanged()
     }
 
-    /// Takes videos being removed off the grid at once, with the same motion as a narrowing filter:
-    /// they fade and shrink away while the rest close the gap. The library's result that follows
-    /// shows the same videos and changes nothing. Returns what puts them back if the removal fails.
     /// Set while removed videos leave the grid, so they shrink away as deleted rather than filtered.
     private var isRemovingVideosAhead = false
 
-    func removeVideosAhead(ids: [String]) -> (() -> Void)? {
+    /// Takes videos being removed off the grid at once, while the library deletes them: they shrink
+    /// toward their centre and fade, as in Photos, while the rest close the gap.
+    func removeVideosAhead(ids: [String]) {
         let removedIDs = Set(ids)
-        guard videos.contains(where: { removedIDs.contains($0.id) }) else { return nil }
-        let previousOrder = videos.map(\.id)
-        let removedVideos = Dictionary(
-            videos.filter { removedIDs.contains($0.id) }.map { ($0.id, $0) },
-            uniquingKeysWith: { first, _ in first }
-        )
+        guard videos.contains(where: { removedIDs.contains($0.id) }) else { return }
         isRemovingVideosAhead = true
         setVideos(videos.filter { removedIDs.contains($0.id) == false }, isFilterChange: true)
         isRemovingVideosAhead = false
-        return { [weak self] in
-            guard let self else { return }
-            let current = Dictionary(videos.map { ($0.id, $0) }, uniquingKeysWith: { first, _ in first })
-            // Back in their places, among whatever the grid shows by then.
-            var restored = previousOrder.compactMap { current[$0] ?? removedVideos[$0] }
-            let placed = Set(restored.map(\.id))
-            restored += videos.filter { placed.contains($0.id) == false }
-            setVideos(restored, isFilterChange: true)
-        }
     }
 
     // MARK: - Filter result transition
@@ -1202,8 +1187,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         syncCollectionSelectionFromIDs()
         guard let firstIndexPath = indexPath(forVideoID: uniqueVideoIDs[0]) else { return false }
         collectionView.scrollToItems(at: [firstIndexPath], scrollPosition: .centeredVertically)
-        // The shown videos are selected to act on, so commands such as Remove reach them.
-        view.window?.makeFirstResponder(collectionView)
+        // The shown videos are selected to act on, so commands such as Remove reach them. Text being
+        // typed keeps its focus.
+        if let window = view.window, (window.firstResponder is NSText) == false {
+            window.makeFirstResponder(collectionView)
+        }
         notifySelectionChanged()
         return true
     }
