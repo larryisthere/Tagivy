@@ -1277,6 +1277,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         case .completed, .cancelled, .failed:
             isImporting = false
         }
+        // Importing from scan results reports on the scan results page itself.
+        if case .completed = state, isShowingScanResults {
+            videoGridViewController.setImportState(.idle)
+            updateToolbarState()
+            return
+        }
         videoGridViewController.setImportState(state)
         updateToolbarState()
     }

@@ -202,7 +202,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         reloadOutline()
         restoreSelection(selection)
         restoreScrollOrigin(scrollOrigin)
-        refocusInlineEditingIfNeeded()
         showTrailingTexts(rollingFrom: previousCounts)
     }
 
@@ -220,7 +219,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         reloadOutline()
         restoreSelection(selection)
         restoreScrollOrigin(scrollOrigin)
-        refocusInlineEditingIfNeeded()
         showTrailingTexts(rollingFrom: previousCounts)
     }
 
@@ -237,7 +235,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         reloadOutline()
         restoreSelection(selection)
         restoreScrollOrigin(scrollOrigin)
-        refocusInlineEditingIfNeeded()
         showTrailingTexts(rollingFrom: previousCounts)
     }
 
@@ -1000,6 +997,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         isReloadingOutline = false
         isRestoringExpansion = false
         restoreExpansionState()
+        refocusInlineEditingIfNeeded()
     }
 
     private func restoreExpansionState() {
