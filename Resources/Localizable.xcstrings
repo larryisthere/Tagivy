@@ -906,23 +906,6 @@
         }
       }
     },
-    "action.undoRemoval" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Undo Removal"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "撤回移出"
-          }
-        }
-      }
-    },
     "authentication.cancel" : {
       "extractionState" : "manual",
       "localizations" : {

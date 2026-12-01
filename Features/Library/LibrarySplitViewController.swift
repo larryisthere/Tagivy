@@ -286,10 +286,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         videoGridViewController.showRestoredVideos(videoIDs)
     }
 
-    func offerVideoRemovalUndoForCurrentStatus() {
-        videoGridViewController.offerVideoRemovalUndoForCurrentStatus()
-    }
-
     func removeVideoRemovalUndoOffer() {
         videoGridViewController.removeVideoRemovalUndoOffer()
     }
