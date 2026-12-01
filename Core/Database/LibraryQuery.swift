@@ -205,6 +205,16 @@ enum FrameRate {
     /// The same value in SQLite; NULL when the video's frame rate is unknown.
     static let sql = "CASE WHEN json_valid(videos.media_source_info) "
         + "THEN json_extract(videos.media_source_info, '$.frameRate') END"
+
+    /// Rates from this one up share a group.
+    static let groupedHighRate = 120.0
+
+    /// The rate a video is grouped under: the common rate it stands for, as the filter reads it
+    /// (29.97 is 30), or else the rate rounded to a whole number.
+    static func groupRate(_ rate: Double) -> Double {
+        let common: [Double] = [24, 25, 30, 50, 60, groupedHighRate]
+        return common.first { rate >= lowerLimit(forMin: $0) && rate <= upperLimit(forMax: $0) } ?? rate.rounded()
+    }
 }
 
 enum LibraryVideoSortKey: String, Codable, CaseIterable, Sendable {

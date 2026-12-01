@@ -910,6 +910,16 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.toggleAspectRatioGrid()
     }
 
+    @objc func expandAllGroups() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.setAllGroupsExpanded(true)
+    }
+
+    @objc func collapseAllGroups() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.setAllGroupsExpanded(false)
+    }
+
     @objc func saveAsSmartCollection() {
         guard libraryCommandsAvailable, databaseStore != nil else { return }
         libraryViewController.saveAsSmartCollection()
@@ -1073,6 +1083,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case #selector(toggleAspectRatioGrid):
             menuItem.state = libraryViewController.showsAspectRatioGrid ? .on : .off
             return libraryCommandsAvailable
+        case #selector(expandAllGroups):
+            return libraryCommandsAvailable && libraryViewController.canExpandAllGroups
+        case #selector(collapseAllGroups):
+            return libraryCommandsAvailable && libraryViewController.canCollapseAllGroups
         case #selector(saveAsSmartCollection):
             return libraryCommandsAvailable && databaseStore != nil
                 && libraryViewController.canSaveAsSmartCollection

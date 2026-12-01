@@ -548,6 +548,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             return String(localized: "grouping.add", defaultValue: "Add Grouping")
         }
         let key = groupingKeyTitle(context.grouping.key)
+        guard context.grouping.key.hasDirection else {
+            return String(localized: "grouping.summary", defaultValue: "Group: \(key)")
+        }
         let direction = groupingDirectionTitle(context.grouping)
         return String(localized: "grouping.tooltip", defaultValue: "Group by \(key), \(direction)")
     }
@@ -568,10 +571,21 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             String(localized: "filter.sort.fileSize", defaultValue: "File Size")
         case .resolution:
             String(localized: "filter.sort.resolution", defaultValue: "Resolution")
+        case .orientation:
+            String(localized: "filter.type.orientation", defaultValue: "Orientation")
+        case .codec:
+            String(localized: "filter.type.codec", defaultValue: "Codec")
+        case .frameRate:
+            String(localized: "filter.type.frameRate", defaultValue: "Frame Rate")
         }
     }
 
     private func groupingDirectionTitle(_ grouping: VideoGroupingPreference) -> String {
+        if grouping.key == .codec {
+            return grouping.direction == .ascending
+                ? String(localized: "filter.sort.az", defaultValue: "A to Z")
+                : String(localized: "filter.sort.za", defaultValue: "Z to A")
+        }
         let usesDateDirection = [.addedDate, .createdDate, .modifiedDate].contains(grouping.key)
         if usesDateDirection {
             return grouping.direction == .descending
@@ -636,7 +650,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     @objc private func removeGrouping() {
-        context.grouping.key = .none
+        context.grouping.select(.none)
         onGroupingChanged?(context.grouping)
         render()
     }
@@ -670,7 +684,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             item.target = self
             item.representedObject = direction.rawValue
             item.state = context.grouping.direction == direction ? .on : .off
-            item.isEnabled = context.grouping.key != .none
+            item.isEnabled = context.grouping.key.hasDirection
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
@@ -679,7 +693,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     @objc private func selectGroupingKey(_ sender: NSMenuItem) {
         guard let rawValue = sender.representedObject as? String,
               let key = VideoGroupingKey(rawValue: rawValue) else { return }
-        context.grouping.key = key
+        context.grouping.select(key)
         onGroupingChanged?(context.grouping)
         render()
     }
