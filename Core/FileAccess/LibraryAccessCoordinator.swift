@@ -2532,8 +2532,13 @@ final class LibraryAccessCoordinator {
             accessLostSourceNameByVideoID.removeValue(forKey: id)
         }
         relocationConflictVideoIDs.subtract(videoIDs)
-        // A file added back later gets a new record; a watch left for the old one would hide it.
-        watchedRelocations = watchedRelocations.filter { videoIDs.contains($0.value.location.videoID) == false }
+        // A file added back later gets a new record; a watch or conflict mark left for the old one
+        // would hide it.
+        let droppedWatchKeys = watchedRelocations.filter { videoIDs.contains($0.value.location.videoID) }.keys
+        for key in droppedWatchKeys {
+            watchedRelocations.removeValue(forKey: key)
+            relocationConflictPaths.remove(key)
+        }
         let candidateCount = recoveryCandidates.count
         recoveryCandidates.removeAll { videoIDs.contains($0.id) }
         if recoveryCandidates.count != candidateCount, recoveryTask == nil {
@@ -3144,7 +3149,14 @@ final class LibraryAccessCoordinator {
             lastKnownVideoPaths.merge(lastKnownResolution.paths) { _, new in new }
             offlineSourceNameByVideoID.merge(resolution.offlineSourceNames) { _, new in new }
             accessLostSourceNameByVideoID.merge(resolution.accessLostSourceNames) { _, new in new }
-            // Relocation watching covers the whole library at once and is refreshed with it.
+            if recoveryTask == nil {
+                // Relocation watching covers the whole library at once; files already watched are
+                // not read again, so this reads only the videos in scope.
+                let everyLocation = try await database.fetchVideoLocations()
+                scheduleIndexedRelocationCapture(
+                    locations: everyLocation, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys)
+                )
+            }
             return
         }
         resolvedVideoURLs = resolution.resolvedURLs

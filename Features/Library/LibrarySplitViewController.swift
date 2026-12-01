@@ -723,6 +723,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     func updateVideo(_ video: VideoRecord) {
+        if let index = publishedVideos.firstIndex(where: { $0.id == video.id }) {
+            publishedVideos[index] = video
+        }
         videoGridViewController.updateVideo(video)
     }
 
