@@ -204,6 +204,12 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private(set) lazy var showsAspectRatioGrid = defaults.bool(forKey: Self.aspectRatioGridDefaultsKey)
     /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)?
+    /// The frames shown while skimming, made the first time the pointer rests on a thumbnail.
+    var skimmingFrames: ((VideoRecord, Int) async -> AsyncStream<SkimmingFrame>?)?
+    /// View → Skimming: moving the pointer across a thumbnail shows the video at that point.
+    var skimsVideos = true {
+        didSet { if skimsVideos != oldValue { refreshHover() } }
+    }
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
     /// A key press in the grid and the selected videos' ids; returns whether a shortcut used it.
     var onShortcutKey: ((NSEvent, () -> [String]) -> Bool)?
@@ -413,8 +419,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         ])
     }
 
-    /// Marks the one item under the pointer. The grid's layout decides it, after every pointer move
-    /// and scroll: items scrolling under a still pointer get no reliable exit or entry of their own.
+    /// Marks the one item under the pointer, and skims it where the pointer is. The grid's layout
+    /// decides it, after every pointer move and scroll: items scrolling under a still pointer get no
+    /// reliable exit or entry of their own.
     private func refreshHover() {
         guard let window = collectionView.window else { return }
         let point = collectionView.convert(window.mouseLocationOutsideOfEventStream, from: nil)
@@ -422,7 +429,12 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             ? collectionView.indexPathForItem(at: point)
             : nil
         for indexPath in collectionView.indexPathsForVisibleItems() {
-            (collectionView.item(at: indexPath) as? VideoCollectionViewItem)?.setHovered(indexPath == pointed)
+            guard let item = collectionView.item(at: indexPath) as? VideoCollectionViewItem else { continue }
+            if indexPath == pointed {
+                item.setHovered(true, skimmingAt: skimsVideos ? item.view.convert(point, from: collectionView) : nil)
+            } else {
+                item.setHovered(false, skimmingAt: nil)
+            }
         }
     }
 
@@ -1079,6 +1091,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                     let path = IndexPath(item: item, section: section)
                     if let cell = collectionView.item(at: path) as? VideoCollectionViewItem {
                         cell.sharpThumbnail = sharpThumbnail
+                        cell.skimmingFrames = skimmingFrames
                         cell.setShowsWholeFrame(showsAspectRatioGrid, animated: false)
                         cell.configure(with: video, thumbnailURL: thumbnailURL(video), refreshThumbnail: refreshThumbnail)
                     }
@@ -1186,6 +1199,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         guard let video = video(at: indexPath) else { return item }
         item.sharpThumbnail = sharpThumbnail
+        item.skimmingFrames = skimmingFrames
         item.setShowsWholeFrame(showsAspectRatioGrid, animated: false)
         item.configure(with: video, thumbnailURL: thumbnailURL(video))
         return item
@@ -2693,6 +2707,12 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     private var configuredURL: URL?
     private var placeholderWait = ThumbnailWait()
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)?
+    var skimmingFrames: ((VideoRecord, Int) async -> AsyncStream<SkimmingFrame>?)?
+    private var skimTask: Task<Void, Never>?
+    /// The skimming frames of the configured video that are ready, by position.
+    private var skimFrames: [CGImage?] = []
+    /// The frame size shown or being made; zooming in makes larger frames, zooming out keeps these.
+    private var skimPixelSize = 0
     private var sharpTask: Task<Void, Never>?
     /// The sharper frame size shown or being made; a smaller one is never fetched after a larger.
     private var sharpTier: Int?
@@ -2817,6 +2837,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         imageTask?.cancel()
         imageTask = nil
         resetSharpThumbnail()
+        stopSkimming()
         isLoadingImage = false
         imageRequest = UUID()
         configuredVideo = nil
@@ -2845,10 +2866,92 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         }
     }
 
-    func setHovered(_ hovered: Bool) {
-        guard hovered != isHovered else { return }
-        isHovered = hovered
-        updateSelectionAppearance()
+    /// `skimmingAt` is the pointer in the item's view while skimming, or nil to show the thumbnail.
+    func setHovered(_ hovered: Bool, skimmingAt pointer: NSPoint?) {
+        if hovered != isHovered {
+            isHovered = hovered
+            updateSelectionAppearance()
+        }
+        guard hovered, let pointer else {
+            stopSkimming()
+            return
+        }
+        let picture = thumbnailView.frame
+        // Over the name below the picture, the thumbnail shows; frames made so far are kept.
+        guard picture.width > 0, picture.minX...picture.maxX ~= pointer.x,
+              picture.minY...picture.maxY ~= pointer.y else {
+            thumbnailView.showSkimmingFrame(nil, progress: 0)
+            return
+        }
+        startSkimmingIfNeeded()
+        let offset = pointer.x - picture.minX
+        let index = SkimmingFrames.index(forX: offset, width: picture.width)
+        thumbnailView.showSkimmingFrame(
+            skimFrames.indices.contains(index) ? skimFrames[index] : nil,
+            progress: offset / picture.width
+        )
+    }
+
+    /// Shows the frames once ready: kept in memory for videos skimmed recently, read from the
+    /// thumbnail cache, or made from the video once the pointer rests on it briefly, so a pointer
+    /// passing over thumbnails on its way elsewhere makes nothing.
+    private func startSkimmingIfNeeded() {
+        guard let video = configuredVideo, let skimmingFrames,
+              video.availability == .available,
+              let key = SkimmingFrameCache.key(for: video),
+              SkimmingFrameCache.isUnavailable(key) == false else { return }
+        let pixelSize = SkimmingFrames.pixelSize(
+            forLongEdge: thumbnailView.neededLongEdge * (view.window?.backingScaleFactor ?? 2)
+        )
+        guard pixelSize > skimPixelSize else { return }
+        skimTask?.cancel()
+        skimTask = nil
+        skimPixelSize = pixelSize
+        let videoLongEdge = video.width.flatMap { width in video.height.map { max(width, $0) } }
+        if let frames = SkimmingFrameCache.frames(for: key, pixelSize: pixelSize, videoLongEdge: videoLongEdge) {
+            skimFrames = frames
+            return
+        }
+        let request = imageRequest
+        skimTask = Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(120))
+            // None for a video that isn't on this Mac now, such as one still in iCloud; it is asked
+            // again the next time the pointer rests on it.
+            guard !Task.isCancelled, let stream = await skimmingFrames(video, pixelSize), !Task.isCancelled else { return }
+            var made = [CGImage?](repeating: nil, count: SkimmingFrames.count)
+            for await frame in stream {
+                guard !Task.isCancelled, let self, imageRequest == request else { return }
+                made[frame.index] = frame.image
+                // Smaller frames from before a zoom show until the larger ones replace them.
+                var shown = skimFrames.count == SkimmingFrames.count ? skimFrames : made
+                shown[frame.index] = frame.image
+                skimFrames = shown
+                refreshSkimmingFrame()
+            }
+            guard !Task.isCancelled else { return }
+            let frames = made.compactMap { $0 }
+            if frames.count == SkimmingFrames.count {
+                SkimmingFrameCache.remember(frames, for: key)
+            } else if frames.isEmpty {
+                // AVFoundation can't read the video; the thumbnail keeps showing.
+                SkimmingFrameCache.markUnavailable(key)
+            }
+        }
+    }
+
+    /// Shows the frame under the pointer once it arrives.
+    private func refreshSkimmingFrame() {
+        guard let window = view.window else { return }
+        let pointer = view.convert(window.mouseLocationOutsideOfEventStream, from: nil)
+        setHovered(isHovered, skimmingAt: isHovered ? pointer : nil)
+    }
+
+    private func stopSkimming() {
+        skimTask?.cancel()
+        skimTask = nil
+        skimFrames = []
+        skimPixelSize = 0
+        thumbnailView.showSkimmingFrame(nil, progress: 0)
     }
 
     override func loadView() {
@@ -2919,6 +3022,10 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         if isSameVideo == false {
             isHovered = false
             updateSelectionAppearance()
+        }
+        if isSameVideo == false || configuredVideo?.thumbnailID != video.thumbnailID
+            || configuredVideo?.availability != video.availability {
+            stopSkimming()
         }
         configuredVideo = video
         configuredURL = thumbnailURL
@@ -3054,6 +3161,7 @@ private final class VideoThumbnailView: NSView {
     private let offlineBadgeView = NSView()
     private let statusIcon = NSImageView()
     private let portraitBadgeView = NSView()
+    private let skimmingView = SkimmingFrameView()
 
     private(set) var image: CGImage?
     static let cornerRadius: CGFloat = 6
@@ -3077,7 +3185,18 @@ private final class VideoThumbnailView: NSView {
     func setShowsWholeFrame(_ showsWholeFrame: Bool) {
         self.showsWholeFrame = showsWholeFrame
         layer?.contentsGravity = showsWholeFrame ? .resizeAspect : .resizeAspectFill
+        skimmingView.layer?.contentsGravity = layer?.contentsGravity ?? .resizeAspectFill
         updatePortraitBadge()
+    }
+
+    /// Shows a skimming frame over the thumbnail, with how far into the video it is, or the thumbnail
+    /// again for nil.
+    func showSkimmingFrame(_ frame: CGImage?, progress: CGFloat) {
+        guard let frame else {
+            skimmingView.hide()
+            return
+        }
+        skimmingView.show(frame, progress: progress, scale: window?.backingScaleFactor ?? 2)
     }
 
     /// A cropped square hides which way the video runs; the whole frame already shows it.
@@ -3137,6 +3256,11 @@ private final class VideoThumbnailView: NSView {
         placeholderView.imageScaling = .scaleProportionallyUpOrDown
         placeholderView.isHidden = true
         addSubview(placeholderView)
+
+        skimmingView.frame = bounds
+        skimmingView.autoresizingMask = [.width, .height]
+        skimmingView.layer?.contentsGravity = .resizeAspectFill
+        addSubview(skimmingView)
 
         offlineOverlayView.translatesAutoresizingMaskIntoConstraints = false
         offlineOverlayView.wantsLayer = true
@@ -3218,6 +3342,66 @@ private final class VideoThumbnailView: NSView {
         }
         layer?.contents = image
         layer?.contentsScale = window?.backingScaleFactor ?? NSScreen.main?.backingScaleFactor ?? 2
+    }
+}
+
+/// A skimming frame over the thumbnail, with a thin bar along its bottom edge showing how far into
+/// the video the frame is.
+@MainActor
+private final class SkimmingFrameView: NSView {
+    private static let barHeight: CGFloat = 3
+    private let barTrack = NSView()
+    private let barFill = NSView()
+    private var progress: CGFloat = 0
+
+    override init(frame frameRect: NSRect) {
+        super.init(frame: frameRect)
+        wantsLayer = true
+        isHidden = true
+        barTrack.wantsLayer = true
+        barTrack.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.35).cgColor
+        barFill.wantsLayer = true
+        barFill.layer?.backgroundColor = NSColor.white.withAlphaComponent(0.9).cgColor
+        addSubview(barTrack)
+        addSubview(barFill)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The frame and the pointer only; the picture underneath takes the clicks and drags.
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+
+    func show(_ frame: CGImage, progress: CGFloat, scale: CGFloat) {
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        if layer?.contents as AnyObject? !== frame {
+            layer?.contents = frame
+            layer?.contentsScale = scale
+        }
+        self.progress = min(1, max(0, progress))
+        isHidden = false
+        layoutBar()
+        CATransaction.commit()
+    }
+
+    /// Lets go of the frame too: a frame read from the cache holds the memory of all ten.
+    func hide() {
+        isHidden = true
+        layer?.contents = nil
+    }
+
+    override func layout() {
+        super.layout()
+        layoutBar()
+    }
+
+    private func layoutBar() {
+        let track = NSRect(x: 0, y: isFlipped ? bounds.height - Self.barHeight : 0, width: bounds.width, height: Self.barHeight)
+        barTrack.frame = track
+        barFill.frame = NSRect(x: track.minX, y: track.minY, width: (track.width * progress).rounded(), height: track.height)
     }
 }
 
@@ -3319,6 +3503,51 @@ private enum ShownThumbnails {
     static func remember(_ image: CGImage, at url: URL) {
         cache.setObject(image, forKey: url as NSURL, cost: image.bytesPerRow * image.height)
     }
+}
+
+/// Skimming frames of videos skimmed recently, so skimming one again shows them at once.
+@MainActor
+enum SkimmingFrameCache {
+    private final class Frames {
+        let images: [CGImage]
+        init(images: [CGImage]) { self.images = images }
+    }
+
+    private static let cache: NSCache<NSString, Frames> = {
+        let cache = NSCache<NSString, Frames>()
+        cache.totalCostLimit = 96 * 1_024 * 1_024
+        return cache
+    }()
+    /// Videos whose frames could not be read, with when, so they are not tried at every hover. They
+    /// are tried again later, in case the read failed only because the drive was going away.
+    private static var unavailable: [NSString: Date] = [:]
+    private static let retryInterval: TimeInterval = 300
+
+    /// A regenerated thumbnail gets a new identifier, so its skimming frames are made again too.
+    static func key(for video: VideoRecord) -> NSString? {
+        video.thumbnailID.map { "\(video.id)|\($0)" as NSString }
+    }
+
+    static func frames(for key: NSString, pixelSize: Int, videoLongEdge: Int?) -> [CGImage]? {
+        guard let frames = cache.object(forKey: key), let first = frames.images.first,
+              SkimmingFrames.isSharpEnough(
+                framesLongEdge: max(first.width, first.height), pixelSize: pixelSize, videoLongEdge: videoLongEdge
+              ) else { return nil }
+        return frames.images
+    }
+
+    static func remember(_ images: [CGImage], for key: NSString) {
+        // Frames read from the cache share the strip's memory, whose rows are ten frames wide, so the
+        // cost is counted from each frame's own size.
+        let cost = images.reduce(0) { $0 + $1.width * $1.height * 4 }
+        cache.setObject(Frames(images: images), forKey: key, cost: cost)
+    }
+
+    static func isUnavailable(_ key: NSString, now: Date = Date()) -> Bool {
+        unavailable[key].map { now.timeIntervalSince($0) < retryInterval } ?? false
+    }
+
+    static func markUnavailable(_ key: NSString, now: Date = Date()) { unavailable[key] = now }
 }
 
 /// Sharper frames for wide thumbnails, in memory only, so the thumbnail cache on disk does not grow.

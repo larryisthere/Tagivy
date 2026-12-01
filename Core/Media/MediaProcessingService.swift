@@ -68,6 +68,88 @@ enum SharpThumbnailSize {
     }
 }
 
+/// Skimming: moving the pointer across a thumbnail shows the video at that point, from a few small
+/// frames made the first time the pointer rests on it. The frames are saved together as one image
+/// next to the video's thumbnail, so the thumbnail cache's size limit, Clear and cleanup cover them.
+enum SkimmingFrames {
+    static let count = 10
+    /// Frame sizes by long edge, so zooming the grid does not make new frames at every step.
+    static let pixelSizes = [320, 480, 640, 960]
+    private static let fileSuffix = ".skim"
+
+    /// The frame shown with the pointer `x` points from the left of a picture `width` points wide.
+    static func index(forX x: CGFloat, width: CGFloat) -> Int {
+        guard width > 0, x.isFinite else { return 0 }
+        return min(count - 1, max(0, Int((x / width * CGFloat(count)).rounded(.down))))
+    }
+
+    /// Where the frames are taken: the middle of each of `count` equal parts of the video, or nil
+    /// for a video without a usable duration.
+    static func times(duration: Double?) -> [CMTime]? {
+        guard let duration, duration.isFinite, duration > 0 else { return nil }
+        return (0..<count).map {
+            CMTime(seconds: duration * (Double($0) + 0.5) / Double(count), preferredTimescale: 600)
+        }
+    }
+
+    /// The frame size, by long edge, for a picture that needs `longEdge` pixels there.
+    static func pixelSize(forLongEdge longEdge: Double) -> Int {
+        pixelSizes.first { Double($0) >= longEdge } ?? pixelSizes[pixelSizes.count - 1]
+    }
+
+    /// Whether frames `framesLongEdge` pixels long serve a picture that needs `pixelSize`: they do
+    /// when they are that long, or as long as the video itself, which is never enlarged.
+    static func isSharpEnough(framesLongEdge: Int, pixelSize: Int, videoLongEdge: Int?) -> Bool {
+        framesLongEdge >= pixelSize || videoLongEdge.map { framesLongEdge >= $0 - 1 } == true
+    }
+
+    static func fileName(thumbnailID: String) -> String {
+        thumbnailID + fileSuffix
+    }
+
+    /// The thumbnail a file of the cache belongs to: its own identifier, or that of the thumbnail
+    /// whose skimming frames it holds.
+    static func thumbnailID(ofCacheFile url: URL) -> String {
+        let name = url.deletingPathExtension().lastPathComponent
+        return name.hasSuffix(fileSuffix) ? String(name.dropLast(fileSuffix.count)) : name
+    }
+
+    /// The frames side by side in one image, each the size of the first.
+    static func strip(from frames: [CGImage]) -> CGImage? {
+        guard let first = frames.first, first.width > 0, first.height > 0,
+              let context = CGContext(
+                data: nil,
+                width: first.width * frames.count,
+                height: first.height,
+                bitsPerComponent: 8,
+                bytesPerRow: 0,
+                space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                bitmapInfo: CGImageAlphaInfo.noneSkipLast.rawValue
+              ) else { return nil }
+        context.interpolationQuality = .high
+        for (index, frame) in frames.enumerated() {
+            context.draw(frame, in: CGRect(x: first.width * index, y: 0, width: first.width, height: first.height))
+        }
+        return context.makeImage()
+    }
+
+    /// The frames of an image made by `strip(from:)`.
+    static func frames(fromStrip strip: CGImage) -> [CGImage]? {
+        let width = strip.width / count
+        guard width > 0, strip.height > 0 else { return nil }
+        let frames = (0..<count).compactMap {
+            strip.cropping(to: CGRect(x: width * $0, y: 0, width: width, height: strip.height))
+        }
+        return frames.count == count ? frames : nil
+    }
+}
+
+/// A skimming frame as it becomes ready.
+struct SkimmingFrame: @unchecked Sendable {
+    let index: Int
+    let image: CGImage
+}
+
 actor MediaProcessingService {
     static let defaultMaximumCacheBytes: Int64 = 2 * 1_024 * 1_024 * 1_024
 
@@ -208,6 +290,84 @@ actor MediaProcessingService {
         generator.appliesPreferredTrackTransform = true
         generator.maximumSize = CGSize(width: maximumPixelSize, height: maximumPixelSize)
         return try await generator.image(at: Self.thumbnailTime(duration: duration)).image
+    }
+
+    nonisolated func skimmingFramesURL(for thumbnailID: String) -> URL {
+        thumbnailDirectory.appendingPathComponent(SkimmingFrames.fileName(thumbnailID: thumbnailID))
+            .appendingPathExtension("jpg")
+    }
+
+    /// The video's skimming frames, each delivered as it is ready: read from the thumbnail cache, or
+    /// made from the video and then saved there. Ending the stream early stops making them.
+    nonisolated func skimmingFrames(
+        fileURL: URL,
+        thumbnailID: String,
+        duration: Double?,
+        pixelSize: Int,
+        videoLongEdge: Int?
+    ) -> AsyncStream<SkimmingFrame> {
+        AsyncStream { continuation in
+            let task = Task {
+                defer { continuation.finish() }
+                if let cached = await self.cachedSkimmingFrames(
+                    thumbnailID: thumbnailID, pixelSize: pixelSize, videoLongEdge: videoLongEdge
+                ) {
+                    for (index, image) in cached.enumerated() {
+                        continuation.yield(SkimmingFrame(index: index, image: image))
+                    }
+                    return
+                }
+                guard let times = SkimmingFrames.times(duration: duration) else { return }
+                let generator = AVAssetImageGenerator(asset: AVURLAsset(url: fileURL))
+                generator.appliesPreferredTrackTransform = true
+                generator.maximumSize = CGSize(width: pixelSize, height: pixelSize)
+                // Any frame within its tenth of the video will do, so the nearest keyframe is used.
+                let tolerance = CMTime(seconds: (duration ?? 0) / Double(SkimmingFrames.count) / 2, preferredTimescale: 600)
+                generator.requestedTimeToleranceBefore = tolerance
+                generator.requestedTimeToleranceAfter = tolerance
+                var frames = [CGImage?](repeating: nil, count: times.count)
+                await withTaskCancellationHandler {
+                    for await result in generator.images(for: times) {
+                        guard !Task.isCancelled else { break }
+                        guard let index = times.firstIndex(of: result.requestedTime),
+                              let image = try? result.image else { continue }
+                        frames[index] = image
+                        continuation.yield(SkimmingFrame(index: index, image: image))
+                    }
+                } onCancel: {
+                    generator.cancelAllCGImageGeneration()
+                }
+                let made = frames.compactMap { $0 }
+                guard !Task.isCancelled, made.count == times.count else { return }
+                await self.saveSkimmingFrames(made, thumbnailID: thumbnailID)
+            }
+            continuation.onTermination = { _ in task.cancel() }
+        }
+    }
+
+    private func cachedSkimmingFrames(thumbnailID: String, pixelSize: Int, videoLongEdge: Int?) -> [CGImage]? {
+        let url = skimmingFramesURL(for: thumbnailID)
+        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
+              let strip = CGImageSourceCreateImageAtIndex(source, 0, [kCGImageSourceShouldCacheImmediately: true] as CFDictionary),
+              let frames = SkimmingFrames.frames(fromStrip: strip),
+              let first = frames.first,
+              SkimmingFrames.isSharpEnough(
+                framesLongEdge: max(first.width, first.height), pixelSize: pixelSize, videoLongEdge: videoLongEdge
+              ) else { return nil }
+        // Pruning removes the files used longest ago first.
+        try? FileManager.default.setAttributes([.modificationDate: Date()], ofItemAtPath: url.path)
+        return frames
+    }
+
+    private func saveSkimmingFrames(_ frames: [CGImage], thumbnailID: String) {
+        // A thumbnail removed or replaced while the frames were made needs none.
+        guard FileManager.default.fileExists(atPath: thumbnailURL(for: thumbnailID).path),
+              let strip = SkimmingFrames.strip(from: frames) else { return }
+        try? writeJPEG(strip, to: skimmingFramesURL(for: thumbnailID))
+        if Date().timeIntervalSince(lastPrunedAt) >= 60 {
+            try? Self.prune(directory: thumbnailDirectory, maximumBytes: maximumCacheBytes, fileManager: .default)
+            lastPrunedAt = Date()
+        }
     }
 
     func inspectVideo(fileURL: URL) async throws -> VideoMediaInspection {
@@ -560,8 +720,8 @@ actor MediaProcessingService {
 
     func removeThumbnails(identifiers: [String], fileManager: FileManager = .default) throws {
         for identifier in Set(identifiers) {
-            let url = thumbnailURL(for: identifier)
-            if fileManager.fileExists(atPath: url.path) {
+            for url in [thumbnailURL(for: identifier), skimmingFramesURL(for: identifier)]
+            where fileManager.fileExists(atPath: url.path) {
                 try fileManager.removeItem(at: url)
             }
         }
@@ -588,7 +748,7 @@ actor MediaProcessingService {
             options: [.skipsHiddenFiles]
         )
         for url in urls where url.pathExtension.lowercased() == "jpg" {
-            guard identifiers.contains(url.deletingPathExtension().lastPathComponent) == false else { continue }
+            guard identifiers.contains(SkimmingFrames.thumbnailID(ofCacheFile: url)) == false else { continue }
             try fileManager.removeItem(at: url)
         }
     }

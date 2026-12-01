@@ -1738,6 +1738,26 @@ final class LibraryAccessCoordinator {
         )
     }
 
+    /// Skimming frames, only for videos whose file is on this Mac and that have a thumbnail: never
+    /// for offline or unavailable videos, and never ones that would download from iCloud.
+    func skimmingFrames(for video: VideoRecord, pixelSize: Int) async -> AsyncStream<SkimmingFrame>? {
+        guard video.availability == .available,
+              SkimmingFrames.times(duration: video.duration) != nil,
+              let thumbnailID = video.thumbnailID,
+              recoveredMediaExclusions.permitsAutomaticWork(video.id),
+              let mediaService,
+              let fileURL = resolvedVideoURLs[video.id],
+              await mediaService.hasLocalMedia(at: fileURL) else { return nil }
+        let videoLongEdge = video.width.flatMap { width in video.height.map { max(width, $0) } }
+        return mediaService.skimmingFrames(
+            fileURL: fileURL,
+            thumbnailID: thumbnailID,
+            duration: video.duration,
+            pixelSize: pixelSize,
+            videoLongEdge: videoLongEdge
+        )
+    }
+
     /// The camera and location the video was shot with, read from the file when Details shows it.
     func captureInfo(for video: VideoRecord) async -> VideoCaptureInfo? {
         guard video.availability == .available,

@@ -34,6 +34,7 @@ import AppKit
     func zoomOutThumbnails()
     func resetThumbnailSize()
     func toggleAspectRatioGrid()
+    func toggleSkimming()
     func expandAllGroups()
     func collapseAllGroups()
     func toggleLibrarySidebar()
@@ -319,6 +320,11 @@ enum MainMenu {
         menu.addItem(item(
             String(localized: "menu.view.aspectRatioGrid", defaultValue: "Aspect Ratio Grid"),
             #selector(MainMenuActions.toggleAspectRatioGrid),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.skimming", defaultValue: "Skimming"),
+            #selector(MainMenuActions.toggleSkimming),
             target: target
         ))
         menu.addItem(item(
