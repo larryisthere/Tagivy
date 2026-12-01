@@ -236,10 +236,11 @@ check("CHANGELOG has an entry for the current version") do
   "no `## [#{version}]` or `## #{version}` heading" unless read("CHANGELOG.md").match?(/^##\s*\[?v?#{Regexp.escape(version.to_s)}\]?/)
 end
 
-# Localization: English is the development language; every string ships complete in en and zh-Hans
-# with the same format placeholders, so neither language ever shows a key or drops an argument.
-check("Every localized string is translated in en and zh-Hans with matching placeholders") do
+# Localization: English is the development language; every string ships complete in en, zh-Hans, and ja
+# with the same format placeholders, so no language ever shows a key or drops an argument.
+check("Every localized string is translated in en, zh-Hans, and ja with matching placeholders") do
   catalog = JSON.parse(read("Resources/Localizable.xcstrings"))
+  languages = %w[en zh-Hans ja]
   problems = []
   problems << "sourceLanguage is #{catalog["sourceLanguage"]}" unless catalog["sourceLanguage"] == "en"
   conversion = /%(?:(\d+)\$)?(?:#@(\w+)@|(?:ll|l)?[@dfuixX])/
@@ -263,7 +264,7 @@ check("Every localized string is translated in en and zh-Hans with matching plac
   catalog["strings"].each do |key, entry|
     localizations = entry["localizations"] || {}
     next if entry["shouldTranslate"] == false
-    signatures = %w[en zh-Hans].map do |language|
+    signatures = languages.map do |language|
       node = localizations[language] || {}
       units = units_in.call(node)
       if units.empty? || units.any? { |unit| unit["state"] != "translated" || unit["value"].to_s.empty? }
@@ -271,8 +272,8 @@ check("Every localized string is translated in en and zh-Hans with matching plac
       end
       arguments_in.call(node).flatten.sort.uniq
     end
-    problems << "#{key}: en uses arguments #{signatures[0]}, zh-Hans uses #{signatures[1]}" unless signatures.uniq.size == 1
-    extra = localizations.keys - %w[en zh-Hans]
+    problems << "#{key}: arguments differ across #{languages.join(", ")}: #{signatures}" unless signatures.uniq.size == 1
+    extra = localizations.keys - languages
     problems << "#{key}: unexpected languages #{extra}" unless extra.empty?
   end
   problems

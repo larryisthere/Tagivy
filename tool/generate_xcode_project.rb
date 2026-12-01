@@ -8,7 +8,7 @@ project.root_object.attributes["LastSwiftUpdateCheck"] = "2650"
 project.root_object.attributes["LastUpgradeCheck"] = "2650"
 project.root_object.attributes["BuildIndependentTargetsInParallel"] = "YES"
 project.root_object.development_region = "en"
-project.root_object.known_regions = ["en", "zh-Hans", "Base"]
+project.root_object.known_regions = ["en", "zh-Hans", "ja", "Base"]
 
 app_target = project.new_target(:application, "VideoTagManager", :osx, "14.0")
 test_target = project.new_target(:unit_test_bundle, "VideoTagManagerTests", :osx, "14.0")

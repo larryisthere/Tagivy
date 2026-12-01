@@ -12,7 +12,7 @@ Tagivy is a native, local-first macOS video tag manager for organizing videos ac
 
 [Download the latest release](https://github.com/larryisthere/Tagivy/releases/latest) · [Browse all releases](https://github.com/larryisthere/Tagivy/releases) · [Website](https://zhxl.me/tagivy/en/)
 
-> Tagivy supports English and Simplified Chinese and follows the language configured for the app in macOS.
+> Tagivy supports English, Simplified Chinese, and Japanese and follows the language configured for the app in macOS.
 
 <p align="center">
   <img src="docs/assets/readme/tagivy-video-tag-manager.png" alt="Tagivy local-first macOS video tag manager with a hierarchical tag tree, searchable video grid, and batch tag editing">
