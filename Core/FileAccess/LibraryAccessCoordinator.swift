@@ -2453,6 +2453,10 @@ final class LibraryAccessCoordinator {
         }
     }
 
+    func recentlyAssignedTagIDs() async -> [String] {
+        (try? await database.recentlyAssignedTagIDs(libraryID: LibraryRecord.primaryID)) ?? []
+    }
+
     func undoLastMutation() {
         guard canUndoLastMutation else { return }
         let undoneTagMutation: Bool
