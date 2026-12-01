@@ -2492,7 +2492,7 @@ final class LibraryAccessCoordinator {
             do {
                 let restoredVideoIDs = try await database.restoreVideos(snapshot)
                 do {
-                    try await refreshResolvedVideoURLs()
+                    try await refreshResolvedVideoURLs(onlyVideoIDs: Set(restoredVideoIDs))
                     try await refreshTags(libraryID: LibraryRecord.primaryID)
                     try await refreshVisibleVideosNow()
                     onTagAssignmentsChanged?()
@@ -3075,9 +3075,17 @@ final class LibraryAccessCoordinator {
         }
     }
 
-    private func refreshResolvedVideoURLs() async throws {
-        let locations = try await database.fetchVideoLocations()
-        let allLocations = try await database.fetchVideoLocations(includeUnavailable: true)
+    /// Works out where every video's file is and whether it can be opened. That reads each file's
+    /// state on disk, which takes seconds in a large library; `onlyVideoIDs` limits it to videos
+    /// whose records just changed, such as ones an undo brought back, and keeps what is known about
+    /// the rest.
+    private func refreshResolvedVideoURLs(onlyVideoIDs scope: Set<String>? = nil) async throws {
+        var locations = try await database.fetchVideoLocations()
+        var allLocations = try await database.fetchVideoLocations(includeUnavailable: true)
+        if let scope {
+            locations = locations.filter { scope.contains($0.videoID) }
+            allLocations = allLocations.filter { scope.contains($0.videoID) }
+        }
         let knownURLs = knownSourceURLs
         let activeSourceIDs = Set(resources.keys)
         let authorizedSourceIDs = Set(sourceBookmarks.keys)
@@ -3113,9 +3121,7 @@ final class LibraryAccessCoordinator {
         restorePhase = "locations.confirm-missing"
         try await database.confirmMissingLocations(resolution.confirmedMissingLocations)
         try Task.checkCancellation()
-        resolvedVideoURLs = resolution.resolvedURLs
-        cloudPlaceholderURLs = resolution.cloudPlaceholderURLs
-        relocationConflictVideoIDs = Set(locations.compactMap { location in
+        let conflictVideoIDs = Set(locations.compactMap { location -> String? in
             guard resolution.resolvedURLs[location.videoID] == nil,
                   resolution.cloudPlaceholderURLs[location.videoID] == nil,
                   let path = location.lastKnownPath,
@@ -3128,6 +3134,20 @@ final class LibraryAccessCoordinator {
         )
         restorePhase = "locations.update-last-known-paths"
         try await database.updateVideoLocationLastKnownPaths(lastKnownResolution.updates)
+        if let scope {
+            forgetResolvedAccess(videoIDs: scope)
+            resolvedVideoURLs.merge(resolution.resolvedURLs) { _, new in new }
+            cloudPlaceholderURLs.merge(resolution.cloudPlaceholderURLs) { _, new in new }
+            relocationConflictVideoIDs.formUnion(conflictVideoIDs)
+            lastKnownVideoPaths.merge(lastKnownResolution.paths) { _, new in new }
+            offlineSourceNameByVideoID.merge(resolution.offlineSourceNames) { _, new in new }
+            accessLostSourceNameByVideoID.merge(resolution.accessLostSourceNames) { _, new in new }
+            // Relocation watching covers the whole library at once and is refreshed with it.
+            return
+        }
+        resolvedVideoURLs = resolution.resolvedURLs
+        cloudPlaceholderURLs = resolution.cloudPlaceholderURLs
+        relocationConflictVideoIDs = conflictVideoIDs
         lastKnownVideoPaths = lastKnownResolution.paths
         offlineSourceNameByVideoID = resolution.offlineSourceNames
         accessLostSourceNameByVideoID = resolution.accessLostSourceNames
