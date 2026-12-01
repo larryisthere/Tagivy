@@ -465,12 +465,6 @@ final class LibraryAccessCoordinator {
         pendingTagMutationCount == 0 && pendingSmartCollectionMutationCount == 0 && undoManager.canUndo
     }
 
-    var canUndoVideoRemoval: Bool {
-        guard canUndoLastMutation else { return false }
-        if case .videoRemoval = lastUndoMutation { return true }
-        return false
-    }
-
     var onVideoRemovalRestored: (([String]) -> Void)?
 
     init(

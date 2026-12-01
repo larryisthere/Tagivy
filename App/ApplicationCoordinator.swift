@@ -302,16 +302,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             self?.libraryViewController.updateVideo(video)
         }
         libraryAccessCoordinator?.onImportStateChanged = { [weak self] state in
-            guard let self else { return }
-            libraryViewController.setImportState(state)
-            switch state {
-            case .completed, .cancelled, .failed:
-                if libraryAccessCoordinator?.canUndoVideoRemoval == true {
-                    libraryViewController.offerVideoRemovalUndoForCurrentStatus()
-                }
-            case .idle, .importing:
-                break
-            }
+            self?.libraryViewController.setImportState(state)
         }
         libraryAccessCoordinator?.onUndoHistoryChanged = { [weak self] in
             self?.dismissTagDeletionNoticeIfNoLongerUndoable()

@@ -123,7 +123,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private var scrollTopWithoutStatus: NSLayoutConstraint?
     private var statusLayout: [NSLayoutConstraint] = []
     private var importState: LibraryImportState = .idle
-    private var operationStatus: LibraryOperationStatus?
+    /// The removal notice, so it can be taken down once its removal can no longer be undone.
+    private var videoRemovalNotice: TransientNotice.ID?
+    private var relinkNotice: TransientNotice.ID?
     private var relinkingVideoID: String?
     private var relinkBrowsingContextRevision: Int?
     private var browsingContextRevision = 0
@@ -291,15 +293,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         importStatusView.translatesAutoresizingMaskIntoConstraints = false
         importStatusView.onCancel = { [weak self] in self?.onCancelImport() }
         importStatusView.onDismiss = { [weak self] in self?.dismissNotification() }
-        importStatusView.onView = { [weak self] in self?.viewVideosForCurrentStatus() }
-        importStatusView.onUndo = { [weak self] in
-            self?.onUndoLastMutation()
-        }
-        importStatusView.onRetry = { [weak self] in
-            guard let self,
-                  case let .relinkFailed(videoID, _) = operationStatus else { return }
-            onRetryRelinkVideo(videoID)
-        }
+        importStatusView.onView = { [weak self] in self?.viewImportedVideos() }
         container.addSubview(scrollViewport)
         container.addSubview(emptyState)
         let scrollTopWithoutStatus = scrollViewport.topAnchor.constraint(equalTo: container.topAnchor)
@@ -688,7 +682,6 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     func setImportState(_ state: LibraryImportState) {
         loadViewIfNeeded()
         importState = state
-        guard operationStatus == nil else { return }
         renderImportState(state)
     }
 
@@ -742,21 +735,22 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
     }
 
+    /// Relink results are one-off, so they appear as a notice that fades on its own; the import banner is left as it is.
     func setOperationStatus(_ status: LibraryOperationStatus?) {
         loadViewIfNeeded()
         if status != nil,
            relinkBrowsingContextRevision != browsingContextRevision {
             return
         }
-        operationStatus = status
-        guard let status else {
-            renderImportState(importState)
-            return
+        if let relinkNotice {
+            TransientNotice.dismiss(relinkNotice)
+            self.relinkNotice = nil
         }
-        importState = .idle
+        guard let status, let window = view.window else { return }
         switch status {
         case let .relinkSucceeded(filename):
-            importStatusView.configurePassive(
+            relinkNotice = TransientNotice.show(
+                in: window,
                 title: String(
                     localized: "unavailable.relink.succeeded",
                     defaultValue: "Relinked"
@@ -769,8 +763,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                     filename
                 )
             )
-        case .relinkExisting:
-            importStatusView.configureViewExisting(
+        case let .relinkExisting(existingVideoID, isUnavailable):
+            relinkNotice = TransientNotice.show(
+                in: window,
                 title: String(
                     localized: "unavailable.relink.existing.title",
                     defaultValue: "The selected file already exists in Tagivy"
@@ -779,22 +774,29 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                     localized: "unavailable.relink.existing.detail",
                     defaultValue: "The current unavailable record was not changed."
                 ),
-                actionTitle: String(
+                action: TransientNotice.Action(title: String(
                     localized: "unavailable.relink.existing.view",
                     defaultValue: "View Existing Video"
-                )
+                )) { [weak self] in
+                    self?.onViewVideos?(VideoRevealRequest(
+                        videoIDs: [existingVideoID],
+                        destination: isUnavailable ? .unavailable : .all
+                    ))
+                }
             )
-        case let .relinkFailed(_, message):
-            importStatusView.configureRetry(
+        case let .relinkFailed(videoID, message):
+            relinkNotice = TransientNotice.show(
+                in: window,
                 title: String(
                     localized: "unavailable.relink.failed",
                     defaultValue: "Could Not Relink Original"
                 ),
                 detail: message,
-                actionTitle: String(localized: "action.retry", defaultValue: "Retry")
+                action: TransientNotice.Action(title: String(localized: "action.retry", defaultValue: "Retry")) { [weak self] in
+                    self?.onRetryRelinkVideo(videoID)
+                }
             )
         }
-        showImportStatus()
     }
 
     func setRelinkingVideoID(_ videoID: String?) {
@@ -815,41 +817,30 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     func endBrowsingContextNotificationLifecycle() {
         browsingContextRevision &+= 1
-        operationStatus = nil
         clearFinishedImportState()
     }
 
     private func dismissNotification() {
-        if operationStatus != nil {
-            operationStatus = nil
-            renderImportState(importState)
-            return
-        }
         setImportState(.idle)
-        onDismissNotification()
     }
 
-    func offerVideoRemovalUndoForCurrentStatus() {
-        importStatusView.configureUndoActionOnly()
-    }
-
+    /// Undo stays on Edit > Undo after the notice fades; the notice goes as soon as the removal can no longer be undone.
     func showVideoRemovalUndo(videoCount: Int) {
-        importStatusView.configureUndo(
+        guard let window = view.window else { return }
+        videoRemovalNotice = TransientNotice.show(
+            in: window,
             title: String(localized: .videoResultRemoved(videoCount)),
-            detail: String(localized: .importResultOriginalRemains(videoCount))
+            detail: String(localized: .importResultOriginalRemains(videoCount)),
+            action: TransientNotice.Action(title: String(localized: .actionUndo)) { [weak self] in
+                self?.onUndoLastMutation()
+            }
         )
-        showImportStatus()
     }
 
     func removeVideoRemovalUndoOffer() {
-        switch importState {
-        case .importing:
-            importStatusView.configureCancelActionOnly()
-        case let .completed(summary) where hasViewableImportResult(summary):
-            importStatusView.configureViewActionOnly()
-        case .idle, .completed, .cancelled, .failed:
-            importStatusView.configureDismissActionOnly()
-        }
+        guard let videoRemovalNotice else { return }
+        TransientNotice.dismiss(videoRemovalNotice)
+        self.videoRemovalNotice = nil
     }
 
     /// The import result, naming only the counts that aren't zero.
@@ -873,14 +864,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         summary.addedVideoIDs.isEmpty == false || summary.existingVideoIDs.isEmpty == false
     }
 
-    private func viewVideosForCurrentStatus() {
+    private func viewImportedVideos() {
         let request: VideoRevealRequest?
-        if case let .relinkExisting(existingVideoID, isUnavailable) = operationStatus {
-            request = VideoRevealRequest(
-                videoIDs: [existingVideoID],
-                destination: isUnavailable ? .unavailable : .all
-            )
-        } else if case let .completed(summary) = importState {
+        if case let .completed(summary) = importState {
             if summary.existingVideoIDs.isEmpty {
                 request = VideoRevealRequest(videoIDs: summary.addedVideoIDs, destination: .recent)
             } else {
@@ -1186,11 +1172,13 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     func showRestoredVideos(_ videoIDs: [String]) {
         setSelectedVideoIDs(videoIDs)
-        importStatusView.configureFinished(
+        videoRemovalNotice = nil
+        guard let window = view.window else { return }
+        TransientNotice.show(
+            in: window,
             title: String(localized: .importResultRestored(videoIDs.count)),
             detail: String(localized: .importResultRestoredDetail(videoIDs.count))
         )
-        showImportStatus()
     }
 
     func numberOfSections(in collectionView: NSCollectionView) -> Int {
@@ -1964,15 +1952,11 @@ private final class ImportStatusView: NSView {
         case cancel
         case dismiss
         case view
-        case undo
-        case retry
     }
 
     var onCancel: (() -> Void)?
     var onDismiss: (() -> Void)?
     var onView: (() -> Void)?
-    var onUndo: (() -> Void)?
-    var onRetry: (() -> Void)?
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
@@ -2083,15 +2067,6 @@ private final class ImportStatusView: NSView {
         closeButton.isHidden = true
     }
 
-    func configurePassive(title: String, detail: String) {
-        titleLabel.stringValue = title
-        detailLabel.stringValue = detail
-        progressIndicator.stopAnimation(nil)
-        progressIndicator.isHidden = true
-        actionButton.isHidden = true
-        closeButton.isHidden = false
-    }
-
     func configureFinished(title: String, detail: String) {
         titleLabel.stringValue = title
         detailLabel.stringValue = detail
@@ -2114,69 +2089,11 @@ private final class ImportStatusView: NSView {
         closeButton.isHidden = false
     }
 
-    func configureUndo(title: String, detail: String) {
-        titleLabel.stringValue = title
-        detailLabel.stringValue = detail
-        progressIndicator.stopAnimation(nil)
-        progressIndicator.isHidden = true
-        actionButton.title = String(localized: .actionUndo)
-        actionMode = .undo
-        actionButton.isHidden = false
-        closeButton.isHidden = false
-    }
-
-    func configureRetry(title: String, detail: String, actionTitle: String) {
-        configureAction(title: title, detail: detail, actionTitle: actionTitle, mode: .retry)
-    }
-
-    func configureViewExisting(title: String, detail: String, actionTitle: String) {
-        configureAction(title: title, detail: detail, actionTitle: actionTitle, mode: .view)
-    }
-
-    private func configureAction(
-        title: String,
-        detail: String,
-        actionTitle: String,
-        mode: ActionMode
-    ) {
-        titleLabel.stringValue = title
-        detailLabel.stringValue = detail
-        progressIndicator.stopAnimation(nil)
-        progressIndicator.isHidden = true
-        actionButton.title = actionTitle
-        actionMode = mode
-        actionButton.isHidden = false
-        closeButton.isHidden = false
-    }
-
-    func configureUndoActionOnly() {
-        actionButton.title = String(localized: .actionUndoRemoval)
-        actionMode = .undo
-    }
-
-    func configureCancelActionOnly() {
-        actionButton.title = String(localized: .actionCancel)
-        actionMode = .cancel
-        closeButton.isHidden = true
-    }
-
-    func configureDismissActionOnly() {
-        actionButton.title = String(localized: .actionDone)
-        actionMode = .dismiss
-    }
-
-    func configureViewActionOnly() {
-        actionButton.title = String(localized: .actionView)
-        actionMode = .view
-    }
-
     @objc private func performAction() {
         switch actionMode {
         case .cancel: onCancel?()
         case .dismiss: onDismiss?()
         case .view: onView?()
-        case .undo: onUndo?()
-        case .retry: onRetry?()
         }
     }
 
