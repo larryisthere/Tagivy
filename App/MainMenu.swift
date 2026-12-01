@@ -41,6 +41,8 @@ import AppKit
     func toggleLibraryInspector()
     func focusLibrarySidebar()
     func focusVideoGrid()
+    func focusNextPane()
+    func focusPreviousPane()
 
     func toggleFloatOnTop()
     func showLibraryWindow()
@@ -362,6 +364,19 @@ enum MainMenu {
             "2", [.command, .option],
             target: target
         ))
+        // Control-Tab moves between panes even from a text field, where Tab is taken, as in Finder and Xcode.
+        menu.addItem(item(
+            String(localized: "menu.view.focusNextPane", defaultValue: "Focus Next Pane"),
+            #selector(MainMenuActions.focusNextPane),
+            "\t", [.control],
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.focusPreviousPane", defaultValue: "Focus Previous Pane"),
+            #selector(MainMenuActions.focusPreviousPane),
+            "\t", [.control, .shift],
+            target: target
+        ))
         menu.addItem(.separator())
         // The window gives these two their current title, such as Hide Toolbar or Exit Full Screen.
         menu.addItem(item(
@@ -422,6 +437,65 @@ enum SidebarRenameKey {
         event.type == .keyDown
             && event.keyCode == returnKeyCode
             && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+    }
+}
+
+/// Home, End, Page Up and Page Down scroll the grid without changing the selection, as in Finder.
+enum VideoGridScrollKey: Equatable {
+    case top
+    case bottom
+    case pageUp
+    case pageDown
+
+    static let homeKeyCode: UInt16 = 115
+    static let pageUpKeyCode: UInt16 = 116
+    static let endKeyCode: UInt16 = 119
+    static let pageDownKeyCode: UInt16 = 121
+
+    init?(_ event: NSEvent) {
+        guard event.type == .keyDown,
+              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return nil }
+        switch event.keyCode {
+        case Self.homeKeyCode: self = .top
+        case Self.endKeyCode: self = .bottom
+        case Self.pageUpKeyCode: self = .pageUp
+        case Self.pageDownKeyCode: self = .pageDown
+        default: return nil
+        }
+    }
+
+    /// The new distance from the top of the grid. A page keeps `pageOverlap` of the previous view in sight.
+    func targetOffset(current: CGFloat, visibleHeight: CGFloat, contentHeight: CGFloat, pageOverlap: CGFloat) -> CGFloat {
+        let maximum = max(0, contentHeight - visibleHeight)
+        let page = max(visibleHeight - pageOverlap, 1)
+        let target: CGFloat
+        switch self {
+        case .top: target = 0
+        case .bottom: target = maximum
+        case .pageUp: target = current - page
+        case .pageDown: target = current + page
+        }
+        return min(max(target, 0), maximum)
+    }
+}
+
+enum LibraryPane: CaseIterable, Equatable {
+    case sidebar
+    case videoGrid
+    case inspector
+
+    /// The pane after (or before) `current` among those that can take focus now, wrapping around.
+    /// From outside any pane, the next pane is the first one and the previous pane the last one.
+    static func neighbor(of current: LibraryPane?, in available: [LibraryPane], forward: Bool) -> LibraryPane? {
+        let ordered = allCases.filter(available.contains)
+        guard ordered.isEmpty == false else { return nil }
+        guard let current, let index = allCases.firstIndex(of: current) else {
+            return forward ? ordered.first : ordered.last
+        }
+        let candidates = forward
+            ? Array(allCases[(index + 1)...]) + Array(allCases[...index])
+            : Array(allCases[..<index].reversed()) + Array(allCases[index...].reversed())
+        return candidates.first { ordered.contains($0) && $0 != current } ?? ordered.first
     }
 }
 

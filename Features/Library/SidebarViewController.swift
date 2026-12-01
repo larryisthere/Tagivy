@@ -38,6 +38,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// one: every parent tag starts open.
     private var expandedTagIDs: Set<String>?
     private var isRestoringExpansion = false
+    /// Reloading the outline ends any inline editing; that is not the user finishing the name.
+    private var isReloadingOutline = false
     private var pendingRootTagDraft: SidebarDraftTagNode?
     private var isResolvingRootTagDraft = false
     private var inlineRenameTarget: SidebarInlineRenameTarget?
@@ -200,7 +202,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         reloadOutline()
         restoreSelection(selection)
         restoreScrollOrigin(scrollOrigin)
-        refocusInlineRenameIfNeeded()
         showTrailingTexts(rollingFrom: previousCounts)
     }
 
@@ -218,7 +219,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         reloadOutline()
         restoreSelection(selection)
         restoreScrollOrigin(scrollOrigin)
-        refocusInlineRenameIfNeeded()
         showTrailingTexts(rollingFrom: previousCounts)
     }
 
@@ -235,7 +235,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         reloadOutline()
         restoreSelection(selection)
         restoreScrollOrigin(scrollOrigin)
-        refocusInlineRenameIfNeeded()
         showTrailingTexts(rollingFrom: previousCounts)
     }
 
@@ -553,9 +552,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             cell.imageView?.image = tagDotSymbol(description: name)
             cell.imageView?.imageAlignment = .alignRight
             cell.imageView?.contentTintColor = TagColor(storedValue: tag.tag.color)?.color ?? .secondaryLabelColor
-        } else if item is SidebarDraftTagNode {
+        } else if let draft = item as? SidebarDraftTagNode {
             cell.textField?.identifier = SidebarInlineTextField.draftIdentifier
-            cell.textField?.stringValue = ""
+            cell.textField?.stringValue = draft.name
             cell.textField?.placeholderString = String(localized: .tagCreateTitle)
             cell.textField?.isEditable = true
             cell.textField?.isSelectable = true
@@ -993,9 +992,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     /// Every reload of the sidebar goes through here, so tags the user closed stay closed.
     private func reloadOutline() {
         isRestoringExpansion = true
+        isReloadingOutline = true
         outlineView.reloadData()
+        isReloadingOutline = false
         isRestoringExpansion = false
         restoreExpansionState()
+        refocusInlineEditingIfNeeded()
     }
 
     private func restoreExpansionState() {
@@ -1066,10 +1068,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         DispatchQueue.main.async { [weak self] in self?.focusRootTagDraft() }
     }
 
-    private func focusRootTagDraft() {
+    private func focusRootTagDraft(selectAll: Bool = true) {
         guard pendingRootTagDraft != nil else { return }
         for row in 0..<outlineView.numberOfRows where outlineView.item(atRow: row) is SidebarDraftTagNode {
-            outlineView.editColumn(0, row: row, with: nil, select: true)
+            outlineView.editColumn(0, row: row, with: nil, select: selectAll)
             return
         }
     }
@@ -1139,7 +1141,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func controlTextDidEndEditing(_ notification: Notification) {
-        guard let field = notification.object as? NSTextField else { return }
+        guard isReloadingOutline == false,
+              let field = notification.object as? NSTextField else { return }
         switch field.identifier {
         case SidebarInlineTextField.draftIdentifier:
             resolveRootTagDraft(name: field.stringValue)
@@ -1152,6 +1155,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func controlTextDidChange(_ notification: Notification) {
         guard let field = notification.object as? NSTextField else { return }
+        if field.identifier == SidebarInlineTextField.draftIdentifier {
+            pendingRootTagDraft?.name = field.stringValue
+            return
+        }
         guard field.identifier == SidebarInlineTextField.renameIdentifier else { return }
         inlineRenameName = field.stringValue
         hasEditedInlineRenameName = true
@@ -1347,9 +1354,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         isResolvingInlineRename = false
     }
 
-    private func refocusInlineRenameIfNeeded() {
-        guard inlineRenameTarget != nil else { return }
-        DispatchQueue.main.async { [weak self] in self?.focusInlineRename(selectAll: false) }
+    /// Library updates, such as counts changing during an import, reload the sidebar; a name being
+    /// typed there carries on.
+    private func refocusInlineEditingIfNeeded() {
+        if pendingRootTagDraft != nil {
+            DispatchQueue.main.async { [weak self] in self?.focusRootTagDraft(selectAll: false) }
+        } else if inlineRenameTarget != nil {
+            DispatchQueue.main.async { [weak self] in self?.focusInlineRename(selectAll: false) }
+        }
     }
 
     private func focusInlineRename(selectAll: Bool) {

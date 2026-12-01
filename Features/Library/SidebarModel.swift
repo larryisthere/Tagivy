@@ -115,7 +115,9 @@ final class SidebarPlaceholderNode {
     }
 }
 
-final class SidebarDraftTagNode {}
+final class SidebarDraftTagNode {
+    var name = ""
+}
 
 final class SmartCollectionNode {
     let collection: SmartCollectionRecord

@@ -55,6 +55,8 @@ final class MainMenuTests: XCTestCase {
             (#selector(MainMenuActions.toggleLibraryInspector), Shortcut("i", [.command, .option])),
             (#selector(MainMenuActions.focusLibrarySidebar), Shortcut("1", [.command, .option])),
             (#selector(MainMenuActions.focusVideoGrid), Shortcut("2", [.command, .option])),
+            (#selector(MainMenuActions.focusNextPane), Shortcut("\t", [.control])),
+            (#selector(MainMenuActions.focusPreviousPane), Shortcut("\t", [.control, .shift])),
             (#selector(NSWindow.toggleToolbarShown(_:)), Shortcut("t", [.command, .option])),
             (#selector(NSWindow.toggleFullScreen(_:)), Shortcut("f", [.command, .control])),
 
@@ -176,6 +178,52 @@ final class MainMenuTests: XCTestCase {
         XCTAssertTrue(VideoGridOpenKey.matches(try keyEvent(code, modifiers: [.command, .function, .numericPad])))
         XCTAssertFalse(VideoGridOpenKey.matches(try keyEvent(code, modifiers: [.function, .numericPad])))
         XCTAssertFalse(VideoGridOpenKey.matches(try keyEvent(code, modifiers: [.command, .shift])))
+    }
+
+    func testHomeEndAndPageKeysScrollTheGrid() throws {
+        let keys: [(UInt16, VideoGridScrollKey)] = [
+            (VideoGridScrollKey.homeKeyCode, .top),
+            (VideoGridScrollKey.endKeyCode, .bottom),
+            (VideoGridScrollKey.pageUpKeyCode, .pageUp),
+            (VideoGridScrollKey.pageDownKeyCode, .pageDown),
+        ]
+        for (code, key) in keys {
+            XCTAssertEqual(VideoGridScrollKey(try keyEvent(code, modifiers: [.function])), key)
+            XCTAssertNil(VideoGridScrollKey(try keyEvent(code, modifiers: [.function, .shift])))
+        }
+        XCTAssertNil(VideoGridScrollKey(try keyEvent(VideoGridOpenKey.downArrowKeyCode)))
+    }
+
+    func testGridPageScrollingStaysInsideTheContent() {
+        func offset(_ key: VideoGridScrollKey, from current: CGFloat) -> CGFloat {
+            key.targetOffset(current: current, visibleHeight: 500, contentHeight: 2000, pageOverlap: 20)
+        }
+        XCTAssertEqual(offset(.top, from: 900), 0)
+        XCTAssertEqual(offset(.bottom, from: 0), 1500)
+        XCTAssertEqual(offset(.pageDown, from: 0), 480)
+        XCTAssertEqual(offset(.pageDown, from: 1400), 1500)
+        XCTAssertEqual(offset(.pageUp, from: 900), 420)
+        XCTAssertEqual(offset(.pageUp, from: 100), 0)
+        XCTAssertEqual(
+            VideoGridScrollKey.bottom.targetOffset(current: 0, visibleHeight: 500, contentHeight: 300, pageOverlap: 0),
+            0
+        )
+    }
+
+    func testControlTabCyclesThroughTheAvailablePanes() {
+        let all = LibraryPane.allCases
+        XCTAssertEqual(LibraryPane.neighbor(of: .sidebar, in: all, forward: true), .videoGrid)
+        XCTAssertEqual(LibraryPane.neighbor(of: .inspector, in: all, forward: true), .sidebar)
+        XCTAssertEqual(LibraryPane.neighbor(of: .sidebar, in: all, forward: false), .inspector)
+        XCTAssertEqual(LibraryPane.neighbor(of: .videoGrid, in: all, forward: false), .sidebar)
+        XCTAssertEqual(LibraryPane.neighbor(of: nil, in: all, forward: true), .sidebar)
+        XCTAssertEqual(LibraryPane.neighbor(of: nil, in: all, forward: false), .inspector)
+        // A hidden sidebar or an inspector with nothing to focus is skipped.
+        XCTAssertEqual(LibraryPane.neighbor(of: .videoGrid, in: [.videoGrid, .inspector], forward: true), .inspector)
+        XCTAssertEqual(LibraryPane.neighbor(of: .inspector, in: [.videoGrid, .inspector], forward: true), .videoGrid)
+        XCTAssertEqual(LibraryPane.neighbor(of: .sidebar, in: [.videoGrid], forward: true), .videoGrid)
+        XCTAssertEqual(LibraryPane.neighbor(of: .videoGrid, in: [.videoGrid], forward: true), .videoGrid)
+        XCTAssertNil(LibraryPane.neighbor(of: .videoGrid, in: [], forward: true))
     }
 
     func testOpeningMoreThanTenVideosAsksFirst() {

@@ -453,7 +453,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         updateToolbarState()
         if !isShowingScanResults, selectedSmartCollection == nil,
            !isPresetVisible(currentBaseFilter) {
-            requestNavigation(to: .filter(.all))
+            // The preset emptied because of what was just done in it, such as removing its last videos,
+            // so the result and its Undo stay offered in All Videos.
+            performNavigation(to: .filter(.all), endsNotificationLifecycle: false)
         }
     }
 
@@ -934,10 +936,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
 
-    private func performNavigation(to target: NavigationTarget) {
+    private func performNavigation(to target: NavigationTarget, endsNotificationLifecycle: Bool = true) {
         leaveScanResults()
         pendingNavigationTarget = nil
-        onEndVideoRemovalUndo()
+        if endsNotificationLifecycle {
+            onEndVideoRemovalUndo()
+        }
         transitionGrouping(to: target)
         let isPendingVideoRevealTarget: Bool
         switch target {
@@ -961,7 +965,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             selectedSmartCollection = nil
             currentBaseFilter = filter
             sidebarViewController.selectFilter(filter)
-            updateContext(for: filter)
+            updateContext(for: filter, endsNotificationLifecycle: endsNotificationLifecycle)
         case let .smartCollection(collection):
             selectedSmartCollection = collection
             currentBaseFilter = .all
@@ -1019,26 +1023,29 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
 
-    private func updateContext(for filter: LibraryFilter) {
+    private func updateContext(for filter: LibraryFilter, endsNotificationLifecycle: Bool = true) {
+        let title: String
+        var tagID: String?
         switch filter {
         case .all:
-            setContextTitle(String(localized: .libraryAllVideos), tagID: nil)
+            title = String(localized: .libraryAllVideos)
         case .untagged:
-            setContextTitle(String(localized: .libraryUntagged), tagID: nil)
+            title = String(localized: .libraryUntagged)
         case .recent:
-            setContextTitle(String(localized: .libraryRecent), tagID: nil)
+            title = String(localized: .libraryRecent)
         case .unavailable:
-            setContextTitle(String(
+            title = String(
                 localized: "library.unavailable",
                 defaultValue: "Unavailable Videos"
-            ), tagID: nil)
-        case let .tag(tagID):
-            let title = tags.first(where: { $0.id == tagID })?.name
+            )
+        case let .tag(id):
+            title = tags.first(where: { $0.id == id })?.name
                 ?? String(localized: "filter.deletedTag", defaultValue: "Deleted Tag")
-            setContextTitle(title, tagID: tagID)
+            tagID = id
         case let .tags(tagIDs):
-            setContextTitle(String(localized: .selectionTagCount(tagIDs.count)), tagID: nil)
+            title = String(localized: .selectionTagCount(tagIDs.count))
         }
+        setContextTitle(title, tagID: tagID, endsNotificationLifecycle: endsNotificationLifecycle)
     }
 
     private func presentSmartCollectionLeaveConfirmation() {
@@ -1269,6 +1276,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             }
         case .completed, .cancelled, .failed:
             isImporting = false
+        }
+        // Importing from scan results reports on the scan results page itself.
+        if case .completed = state, isShowingScanResults {
+            videoGridViewController.setImportState(.idle)
+            updateToolbarState()
+            return
         }
         videoGridViewController.setImportState(state)
         updateToolbarState()
@@ -1524,10 +1537,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         updateWindowTitle()
     }
 
-    private func setContextTitle(_ title: String, tagID: String?) {
+    private func setContextTitle(_ title: String, tagID: String?, endsNotificationLifecycle: Bool = true) {
         contextTitle = title
         contextTagID = tagID
-        videoGridViewController.endBrowsingContextNotificationLifecycle()
+        if endsNotificationLifecycle {
+            videoGridViewController.endBrowsingContextNotificationLifecycle()
+        }
         if isImporting == false {
             contextStatus = nil
         }
@@ -1662,6 +1677,36 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             item.animator().isCollapsed = false
         } completionHandler: { [weak self] in
             self?.sidebarViewController.focusOutline()
+        }
+    }
+
+    var focusablePanes: [LibraryPane] {
+        var panes: [LibraryPane] = []
+        if isSidebarCollapsed == false { panes.append(.sidebar) }
+        if canFocusVideoGrid { panes.append(.videoGrid) }
+        if isInspectorCollapsed == false, inspectorViewController.canFocusTagSearchInPlace { panes.append(.inspector) }
+        return panes
+    }
+
+    private var focusedPane: LibraryPane? {
+        var responder = view.window?.firstResponder
+        // In a text field, the first responder is the window's field editor; the field is its delegate.
+        if let editor = responder as? NSTextView, editor.isFieldEditor {
+            responder = editor.delegate as? NSResponder
+        }
+        guard let focusedView = responder as? NSView else { return nil }
+        if focusedView.isDescendant(of: sidebarViewController.view) { return .sidebar }
+        if focusedView.isDescendant(of: videoGridViewController.view) { return .videoGrid }
+        if focusedView.isDescendant(of: inspectorViewController.view) { return .inspector }
+        return nil
+    }
+
+    func focusNeighborPane(forward: Bool) {
+        switch LibraryPane.neighbor(of: focusedPane, in: focusablePanes, forward: forward) {
+        case .sidebar: sidebarViewController.focusOutline()
+        case .videoGrid: focusVideoGrid()
+        case .inspector: inspectorViewController.focusTagSearchInPlace()
+        case nil: break
         }
     }
 

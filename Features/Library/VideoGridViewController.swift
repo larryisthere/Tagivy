@@ -183,6 +183,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private var selectedVideoIDs = Set<String>()
     private var selectionAnchorVideoID: String?
     private var selectionGestureMode: SelectionGestureMode = .replacing
+    /// A plain click on one of several selected videos narrows the selection to it right away, but a drag
+    /// that starts from that click still carries all of them, as in Finder.
+    private var selectionBeforeClickNarrowed: Set<String>?
     private var isSynchronizingSelection = false
     private var draggedItemViews: [VideoCollectionItemView] = []
     private var draggedExportIndexPaths = Set<IndexPath>()
@@ -353,7 +356,6 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         importStatusView.translatesAutoresizingMaskIntoConstraints = false
         importStatusView.onCancel = { [weak self] in self?.onCancelImport() }
         importStatusView.onDismiss = { [weak self] in self?.dismissNotification() }
-        importStatusView.onView = { [weak self] in self?.viewImportedVideos() }
         container.addSubview(scrollViewport)
         container.addSubview(emptyState)
         let scrollTopWithoutStatus = scrollViewport.topAnchor.constraint(equalTo: container.topAnchor)
@@ -659,39 +661,14 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             importStatusView.configureImporting(title: title, detail: detail, progress: progress)
             showImportStatus()
         case let .completed(summary):
-            let hasReportedResult = summary.addedCount > 0
-                || summary.existingCount > 0
-                || summary.failedVideoCount > 0
-                || summary.failedInputCount > 0
-            if hasReportedResult == false {
-                let checkedDescription = summary.checkedFolderCount == summary.checkedInputCount
-                    ? String(localized: .importCheckedFolderCount(summary.checkedInputCount))
-                    : String(localized: .importCheckedItemCount(summary.checkedInputCount))
-                importStatusView.configureFinished(
-                    title: String(localized: .importNoVideosTitle),
-                    detail: checkedDescription
-                )
-            } else {
-                let resultDetail = AppLocalization.list(Self.importResultParts(
-                    added: summary.addedCount,
-                    existing: summary.existingCount,
-                    createdFolderTags: summary.createdFolderTagCount,
-                    failedVideos: summary.failedVideoCount,
-                    failedInputs: summary.failedInputCount
-                ))
-                if hasViewableImportResult(summary) {
-                    importStatusView.configureCompleted(title: summary.title, detail: resultDetail)
-                } else {
-                    importStatusView.configureFinished(title: summary.title, detail: resultDetail)
-                }
-            }
-            showImportStatus()
+            hideImportStatus()
+            showImportResult(summary)
         case .cancelled:
-            importStatusView.configureFinished(
+            hideImportStatus()
+            showImportNotice(
                 title: String(localized: .importCancelledTitle),
                 detail: String(localized: .importCancelledDetail)
             )
-            showImportStatus()
         case let .failed(message):
             importStatusView.configureFinished(
                 title: String(localized: .importFailedTitle),
@@ -826,26 +803,43 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         return parts
     }
 
-    private func hasViewableImportResult(_ summary: LibraryImportSummary) -> Bool {
-        summary.addedVideoIDs.isEmpty == false || summary.existingVideoIDs.isEmpty == false
+    /// A finished import is a one-off result, so it fades on its own like other notices; only an import
+    /// in progress or one that failed keeps the banner above the grid.
+    private func showImportResult(_ summary: LibraryImportSummary) {
+        let hasReportedResult = summary.addedCount > 0
+            || summary.existingCount > 0
+            || summary.failedVideoCount > 0
+            || summary.failedInputCount > 0
+        guard hasReportedResult else {
+            showImportNotice(
+                title: String(localized: .importNoVideosTitle),
+                detail: summary.checkedFolderCount == summary.checkedInputCount
+                    ? String(localized: .importCheckedFolderCount(summary.checkedInputCount))
+                    : String(localized: .importCheckedItemCount(summary.checkedInputCount))
+            )
+            return
+        }
+        let detail = AppLocalization.list(Self.importResultParts(
+            added: summary.addedCount,
+            existing: summary.existingCount,
+            createdFolderTags: summary.createdFolderTagCount,
+            failedVideos: summary.failedVideoCount,
+            failedInputs: summary.failedInputCount
+        ))
+        let request = summary.existingVideoIDs.isEmpty
+            ? VideoRevealRequest(videoIDs: summary.addedVideoIDs, destination: .recent)
+            : VideoRevealRequest(videoIDs: summary.addedVideoIDs + summary.existingVideoIDs, destination: .all)
+        let action = request.videoIDs.isEmpty
+            ? nil
+            : TransientNotice.Action(title: String(localized: .actionView)) { [weak self] in
+                self?.onViewVideos?(request)
+            }
+        showImportNotice(title: summary.title, detail: detail, action: action)
     }
 
-    private func viewImportedVideos() {
-        let request: VideoRevealRequest?
-        if case let .completed(summary) = importState {
-            if summary.existingVideoIDs.isEmpty {
-                request = VideoRevealRequest(videoIDs: summary.addedVideoIDs, destination: .recent)
-            } else {
-                request = VideoRevealRequest(
-                    videoIDs: summary.addedVideoIDs + summary.existingVideoIDs,
-                    destination: .all
-                )
-            }
-        } else {
-            request = nil
-        }
-        guard let request, request.videoIDs.isEmpty == false else { return }
-        onViewVideos?(request)
+    private func showImportNotice(title: String, detail: String, action: TransientNotice.Action? = nil) {
+        guard let window = view.window else { return }
+        TransientNotice.show(in: window, title: title, detail: detail, action: action)
     }
 
     private func showImportStatus() {
@@ -1118,7 +1112,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     }
 
     func selectedVideos() -> [VideoRecord] {
-        videos.filter { selectedVideoIDs.contains($0.id) }
+        videosInGridOrder(selectedVideoIDs)
+    }
+
+    private func videosInGridOrder(_ ids: Set<String>) -> [VideoRecord] {
+        videos.filter { ids.contains($0.id) }
     }
 
     func setSelectedVideoIDs(_ videoIDs: [String], notify: Bool = true) {
@@ -1251,7 +1249,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
         let selectedIDs = collectionView.selectionIndexPaths.contains(indexPath)
-            ? selectedVideos().map(\.id)
+            ? videosInGridOrder(selectionBeforeClickNarrowed ?? selectedVideoIDs).map(\.id)
             : video(at: indexPath).map { [$0.id] } ?? []
         guard selectedIDs.isEmpty == false else { return nil }
         // Writers are requested just before the collection view hides the dragged items, so pin them now.
@@ -1277,6 +1275,12 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         willBeginAt screenPoint: NSPoint,
         forItemsAt indexPaths: Set<IndexPath>
     ) {
+        if let selectionBeforeClickNarrowed {
+            self.selectionBeforeClickNarrowed = nil
+            selectedVideoIDs = selectionBeforeClickNarrowed
+            syncCollectionSelectionFromIDs()
+            notifySelectionChanged()
+        }
         for itemView in indexPaths.compactMap({ collectionView.item(at: $0)?.view as? VideoCollectionItemView })
         where draggedItemViews.contains(where: { $0 === itemView }) == false {
             itemView.staysVisibleWhileDragged = true
@@ -1571,9 +1575,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 ? String(localized: .videoRemoveDetailMultiple)
                 : String(localized: .videoRemoveDetailSingle)
         }
-        alert.addButton(withTitle: String(localized: .actionRemove))
-        alert.addButton(withTitle: String(localized: .actionCancel))
-        alert.buttons.first?.hasDestructiveAction = true
+        alert.addRemoveAndCancelButtons()
         let videoIDs = selected.map(\.id)
         let removalContextRevision = browsingContextRevision
         alert.beginSheetModal(for: window) { [weak self] response in
@@ -1594,6 +1596,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         modifiers: NSEvent.ModifierFlags
     ) -> Bool {
         let modifiers = modifiers.intersection(.deviceIndependentFlagsMask)
+        selectionBeforeClickNarrowed = nil
         selectionGestureMode = modifiers.contains(.command) || modifiers.contains(.shift)
             ? .extending
             : .replacing
@@ -1614,6 +1617,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             if modifiers.contains(.command) == false,
                collectionView.selectionIndexPaths.contains(indexPath),
                selectedVideoIDs != [selectedVideo.id] {
+                selectionBeforeClickNarrowed = selectedVideoIDs
                 selectedVideoIDs = [selectedVideo.id]
                 notifySelectionChanged()
             }
@@ -2166,12 +2170,10 @@ private final class ImportStatusView: NSView {
     private enum ActionMode {
         case cancel
         case dismiss
-        case view
     }
 
     var onCancel: (() -> Void)?
     var onDismiss: (() -> Void)?
-    var onView: (() -> Void)?
 
     private let titleLabel = NSTextField(labelWithString: "")
     private let detailLabel = NSTextField(labelWithString: "")
@@ -2293,22 +2295,10 @@ private final class ImportStatusView: NSView {
         closeButton.isHidden = false
     }
 
-    func configureCompleted(title: String, detail: String) {
-        titleLabel.stringValue = title
-        detailLabel.stringValue = detail
-        progressIndicator.stopAnimation(nil)
-        progressIndicator.isHidden = true
-        actionButton.title = String(localized: .actionView)
-        actionMode = .view
-        actionButton.isHidden = false
-        closeButton.isHidden = false
-    }
-
     @objc private func performAction() {
         switch actionMode {
         case .cancel: onCancel?()
         case .dismiss: onDismiss?()
-        case .view: onView?()
         }
     }
 
@@ -2599,6 +2589,20 @@ private final class VideoCollectionView: NSCollectionView {
         if event.phase == .ended || event.phase == .cancelled { pinchSinceStep = 0 }
     }
 
+    private func scroll(by key: VideoGridScrollKey) {
+        guard let scrollView = enclosingScrollView else { return }
+        let clipView = scrollView.contentView
+        var bounds = clipView.bounds
+        bounds.origin.y = key.targetOffset(
+            current: bounds.origin.y,
+            visibleHeight: bounds.height,
+            contentHeight: frame.height,
+            pageOverlap: scrollView.verticalPageScroll
+        )
+        clipView.setBoundsOrigin(clipView.constrainBoundsRect(bounds).origin)
+        scrollView.reflectScrolledClipView(clipView)
+    }
+
     override func selectAll(_ sender: Any?) {
         guard let onSelectAll else { return super.selectAll(sender) }
         onSelectAll()
@@ -2633,6 +2637,10 @@ private final class VideoCollectionView: NSCollectionView {
         }
         if VideoGridOpenKey.matches(event) {
             onOpenSelection?()
+            return
+        }
+        if let scrollKey = VideoGridScrollKey(event) {
+            scroll(by: scrollKey)
             return
         }
         let disallowedModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
@@ -3775,5 +3783,14 @@ extension VideoGridViewController: NSCollectionViewDelegateFlowLayout {
             return inset
         }
         return NSEdgeInsets(top: 0, left: inset.left, bottom: 0, right: inset.right)
+    }
+}
+
+extension NSAlert {
+    /// Removing videos from the library keeps the files and can be undone, so Remove is the default
+    /// button. It isn't marked as destructive: in an alert, a destructive button doesn't respond to Return.
+    func addRemoveAndCancelButtons() {
+        addButton(withTitle: String(localized: .actionRemove)).keyEquivalent = "\r"
+        addButton(withTitle: String(localized: .actionCancel)).keyEquivalent = "\u{1b}"
     }
 }
