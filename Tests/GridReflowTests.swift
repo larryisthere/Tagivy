@@ -96,7 +96,7 @@ final class GridReflowTests: XCTestCase {
             let transform = try XCTUnwrap(zoom.fromValue as? NSValue).caTransform3DValue
             let picture = apply(transform, to: thumbnail.frame, position: GridReflow.position(of: thumbnailLayer, frame: thumbnail.frame))
             XCTAssertEqual(picture, CGRect(x: 8, y: 8, width: start.width - 16, height: start.width - 16), accuracy: 0.5)
-            for label in view.subviews.dropFirst() {
+            for label in view.subviews.compactMap({ $0 as? NSTextField }) {
                 let glide = try XCTUnwrap(label.layer?.animation(forKey: GridReflow.glideAnimationKey) as? CABasicAnimation)
                 XCTAssertEqual(glide.keyPath, "transform.translation")
             }

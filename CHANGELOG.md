@@ -18,6 +18,8 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Details sections can all be collapsed or expanded at once with the button next to the file name, or by Option-clicking a section's title. The copy button next to the file name shows a checkmark after copying.
 - View > Aspect Ratio Grid shows each video whole in its thumbnail, as in Photos, so landscape and portrait videos keep their shape. Choose it again to go back to square thumbnails. Tagivy remembers the choice.
 - Filters and smart filters can match videos by orientation: landscape, portrait, or square. Orientation is how the video plays, so an iPhone video shot upright is portrait.
+- Pinch on the trackpad to zoom the video grid in or out, a column at a time.
+- Drag from empty space in the video grid to select the videos inside a rectangle. Videos show as selected while the rectangle passes over them. Hold Shift or Command to add to the selection.
 
 ### Changed
 
@@ -26,6 +28,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - When app lock is on, the lock screen works like the Passwords app: while Tagivy is in front, touch the sensor to unlock, with no dialog to click through first. Use Password… turns the screen into a field for your Mac login password, and Escape goes back to Touch ID. When Touch ID can't be used, such as with the lid closed, the password field appears right away.
 - Thumbnails in the grid are square, as in Photos: each video fills its square, so rows of landscape and portrait videos line up. A small badge marks portrait videos.
 - Zooming the thumbnails animates as in Photos: thumbnails grow or shrink in place, and the selected video, or the one nearest the middle, stays where it is on screen.
+- Thumbnails sit directly on the window, as in Photos, without a gray card behind each one. A selected video has a ring in the accent color around its thumbnail and a highlighted name; the video under the pointer has a light gray ring. In Aspect Ratio Grid, each video is centered in its square and the ring follows its shape.
 - Removed videos shrink away as soon as you confirm, and the videos around them close the gap. Removing videos and undoing a removal no longer take seconds in large libraries.
 - Results of a single action, such as removing videos or relinking a video, appear as a notice at the bottom of the window instead of a banner above the grid. After removing videos, the notice has an Undo button, and Edit > Undo still works after it closes. Notices slide up as they appear and down as they close.
 
