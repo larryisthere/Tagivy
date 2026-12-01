@@ -20,6 +20,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Filters and smart filters can match videos by orientation: landscape, portrait, or square. Orientation is how the video plays, so an iPhone video shot upright is portrait.
 - Pinch on the trackpad to zoom the video grid in or out, a column at a time.
 - Drag from empty space in the video grid to select the videos inside a rectangle. Videos show as selected while the rectangle passes over them. Hold Shift or Command to add to the selection.
+- Filters and smart filters can match videos by codec and by frame rate. Codec offers the codecs of the videos in your library, such as HEVC / H.265 or Apple ProRes 422. Frame rate takes a minimum and a maximum, like duration, with stops at common rates from 24 to 240 fps; each rate also covers its NTSC counterpart, so 30 fps finds 29.97 fps videos and 24 fps finds 23.976 fps ones. Videos whose codec or frame rate isn't known, such as ones Tagivy can't read yet, don't match. Smart filters that use these conditions don't open in earlier versions of Tagivy.
 
 ### Changed
 

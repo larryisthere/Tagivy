@@ -1612,6 +1612,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         set { inspectorViewController.loadCaptureInfo = newValue }
     }
 
+    /// The codecs of the library's videos, which a codec filter offers.
+    var videoCodecTags: (() async -> [String])? {
+        get { ruleBarViewController.loadVideoCodecTags }
+        set { ruleBarViewController.loadVideoCodecTags = newValue }
+    }
+
     /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)? {
         get { videoGridViewController.sharpThumbnail }

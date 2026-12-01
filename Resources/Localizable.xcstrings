@@ -1,6 +1,14 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "filter.type.codec" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Codec" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "コーデック" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "编解码器" } } } },
+    "filter.type.frameRate" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Frame Rate" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "フレームレート" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "帧速率" } } } },
+    "filter.codecIs" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Codec: %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "コーデック: %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "编解码器：%@" } } } },
+    "filter.frameRateRange" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Frame Rate %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "フレームレート %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "帧速率 %@" } } } },
+    "filter.frameRateAtLeast" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Frame Rate ≥ %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "フレームレート ≥ %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "帧速率 ≥ %@" } } } },
+    "filter.frameRateAtMost" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Frame Rate ≤ %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "フレームレート ≤ %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "帧速率 ≤ %@" } } } },
+    "filter.unit.fps" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "%@ fps" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "%@ fps" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "%@ fps" } } } },
+    "filter.validation.noCodecs" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "No videos have codec information yet." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "コーデック情報のあるビデオはまだありません。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "还没有视频带有编解码器信息。" } } } },
     "detail.copied" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Copied" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "コピーしました" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "已拷贝" } } } },
     "detail.expandAll" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Expand All" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "すべてを展開" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全部展开" } } } },
     "detail.collapseAll" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Collapse All" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "すべてを折りたたむ" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "全部收起" } } } },
@@ -1328,7 +1336,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "音频编码"
+            "value" : "音频编解码器"
           }
         }
       }
@@ -1513,7 +1521,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "编码标记"
+            "value" : "编解码器标记"
           }
         }
       }
@@ -1605,7 +1613,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "帧率"
+            "value" : "帧速率"
           }
         }
       }
@@ -1904,7 +1912,7 @@
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "视频编码"
+            "value" : "视频编解码器"
           }
         }
       }

@@ -21,12 +21,17 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
     case fileSizeRange(min: Int64?, max: Int64?)
     case resolutionTierRange(min: Int?, max: Int?)
     case orientation(VideoOrientation)
+    /// A video codec, by the sample entry tag of its family's first tag (see `VideoCodec`).
+    case videoCodec(String)
+    /// Frames per second; 30 also covers 29.97 (see `FrameRate`).
+    case frameRateRange(min: Double?, max: Double?)
 
     /// A range with both ends open, possible only while its editor is open; it filters nothing
     /// and is dropped when the editor closes.
     var isUnboundedRange: Bool {
         switch self {
-        case .durationRange(nil, nil), .fileSizeRange(nil, nil), .resolutionTierRange(nil, nil): true
+        case .durationRange(nil, nil), .fileSizeRange(nil, nil), .resolutionTierRange(nil, nil),
+             .frameRateRange(nil, nil): true
         default: false
         }
     }
@@ -43,6 +48,11 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
         case let .resolutionTierRange(low, high):
             let bounds = Self.ordered(low, high)
             return .resolutionTierRange(min: bounds.min, max: bounds.max)
+        case let .frameRateRange(low, high):
+            let bounds = Self.ordered(low, high)
+            return .frameRateRange(min: bounds.min, max: bounds.max)
+        case let .videoCodec(tag):
+            return .videoCodec(VideoCodec.canonicalTag(for: tag))
         case .tags, .untagged, .addedWithinDays, .createdWithinDays, .orientation:
             return self
         }
@@ -64,6 +74,8 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
         case fileSizeRange(min: Int64?, max: Int64?)
         case resolutionTierRange(min: Int?, max: Int?)
         case orientation(VideoOrientation)
+        case videoCodec(String)
+        case frameRateRange(min: Double?, max: Double?)
         case durationAtLeast(Double)
         case fileSizeAtLeast(Int64)
         case resolutionWidthAtLeast(Int)
@@ -80,6 +92,8 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
         case let .fileSizeRange(low, high): self = .fileSizeRange(min: low, max: high)
         case let .resolutionTierRange(low, high): self = .resolutionTierRange(min: low, max: high)
         case let .orientation(orientation): self = .orientation(orientation)
+        case let .videoCodec(tag): self = .videoCodec(tag)
+        case let .frameRateRange(low, high): self = .frameRateRange(min: low, max: high)
         case let .durationAtLeast(seconds): self = .durationRange(min: seconds, max: nil)
         case let .fileSizeAtLeast(bytes): self = .fileSizeRange(min: bytes, max: nil)
         case let .resolutionWidthAtLeast(width):
@@ -88,6 +102,11 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
             self = .resolutionTierRange(
                 min: low.map(ResolutionTier.tier(forLegacyWidth:)),
                 max: high.map(ResolutionTier.tier(forLegacyWidth:))
+            )
+        }
+        if case let .videoCodec(tag) = self, tag.isEmpty {
+            throw DecodingError.dataCorrupted(
+                DecodingError.Context(codingPath: decoder.codingPath, debugDescription: "Codec without a tag")
             )
         }
         if isUnboundedRange {
@@ -108,6 +127,8 @@ enum LibraryFilterCondition: Codable, Equatable, Sendable {
         case let .fileSizeRange(low, high): .fileSizeRange(min: low, max: high)
         case let .resolutionTierRange(low, high): .resolutionTierRange(min: low, max: high)
         case let .orientation(orientation): .orientation(orientation)
+        case let .videoCodec(tag): .videoCodec(tag)
+        case let .frameRateRange(low, high): .frameRateRange(min: low, max: high)
         }
         try stored.encode(to: encoder)
     }
@@ -163,6 +184,27 @@ enum ResolutionTier {
         let tiers = [1280: 720, 1920: 1080, 2560: 1440, 3840: 2160, 7680: 4320]
         return tiers[width] ?? Int((Double(width) * 9 / 16).rounded())
     }
+}
+
+/// Frame rates as people name them: 30 fps also means the 29.97 fps of NTSC video, and 24 the
+/// 23.976 of film transferred to it. Bounds take in those rates and the small drift that
+/// variable-frame-rate phone video reports, such as 29.98 or 30.02.
+enum FrameRate {
+    static let tolerance = 0.05
+
+    /// The lowest rate an "at least `rate`" bound admits.
+    static func lowerLimit(forMin rate: Double) -> Double {
+        rate * 1000 / 1001 - tolerance
+    }
+
+    /// The highest rate an "at most `rate`" bound admits.
+    static func upperLimit(forMax rate: Double) -> Double {
+        rate + tolerance
+    }
+
+    /// The same value in SQLite; NULL when the video's frame rate is unknown.
+    static let sql = "CASE WHEN json_valid(videos.media_source_info) "
+        + "THEN json_extract(videos.media_source_info, '$.frameRate') END"
 }
 
 enum LibraryVideoSortKey: String, Codable, CaseIterable, Sendable {

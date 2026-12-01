@@ -1748,6 +1748,11 @@ final class LibraryAccessCoordinator {
         return await VideoCaptureInfo.load(fileURL: fileURL)
     }
 
+    /// The codecs a filter can offer: those of the library's available videos.
+    func videoCodecTags() async -> [String] {
+        (try? await database.fetchVideoCodecTags(libraryID: LibraryRecord.primaryID)) ?? []
+    }
+
     /// The videos in the scopes, as a drag out of Tagivy or an export to an editing app hands them over.
     func resolveVideos(in scopes: [VideoScope]) async throws -> ResolvedVideos {
         let database = database
