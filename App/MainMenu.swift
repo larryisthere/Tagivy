@@ -35,6 +35,8 @@ import AppKit
     func resetThumbnailSize()
     func toggleAspectRatioGrid()
     func toggleSkimming()
+    func expandAllGroups()
+    func collapseAllGroups()
     func toggleLibrarySidebar()
     func toggleLibraryInspector()
     func focusLibrarySidebar()
@@ -321,6 +323,16 @@ enum MainMenu {
         menu.addItem(item(
             String(localized: "menu.view.skimming", defaultValue: "Skimming"),
             #selector(MainMenuActions.toggleSkimming),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.expandAllGroups", defaultValue: "Expand All Groups"),
+            #selector(MainMenuActions.expandAllGroups),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.collapseAllGroups", defaultValue: "Collapse All Groups"),
+            #selector(MainMenuActions.collapseAllGroups),
             target: target
         ))
         menu.addItem(.separator())

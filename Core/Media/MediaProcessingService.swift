@@ -600,29 +600,7 @@ actor MediaProcessingService {
     /// The readable name of a video codec tag, or the tag itself when it has none. Details looks names
     /// up again, so videos read before a name was added show it too.
     nonisolated static func videoCodecName(tag: String?) -> String? {
-        switch tag {
-        case "avc1", "avc3": "H.264 / AVC"
-        case "hvc1", "hev1": "HEVC / H.265"
-        case "av01": "AV1"
-        case "vp09": "VP9"
-        case "mp4v": "MPEG-4 Visual"
-        case "jpeg", "mjpg": "Motion JPEG"
-        case "ap4h": "Apple ProRes 4444"
-        case "apch": "Apple ProRes 422 HQ"
-        case "apcn": "Apple ProRes 422"
-        case "apcs": "Apple ProRes 422 LT"
-        case "apco": "Apple ProRes 422 Proxy"
-        case "mp2v", "mpg2", "xdv1", "xdv2", "xdv3", "xdv4", "xdv5", "xdv6", "xdv7", "xdv8", "xdv9", "xdva",
-             "xdvb", "xdvc", "xdvd", "xdve", "xdvf", "xd51", "xd52", "xd53", "xd54", "xd55", "xd56", "xd57",
-             "xd58", "xd59", "xd5a", "xd5b", "xd5c", "xd5d", "xd5e", "xd5f", "mx3p", "mx4p", "mx5p", "mx3n",
-             "mx4n", "mx5n", "hdv1", "hdv2", "hdv3", "hdv5", "hdv6", "hdv7", "hdv8", "hdv9":
-            "MPEG-2 Video"
-        case "ai5p", "ai5q", "ai52", "ai53", "ai55", "ai56", "ai1p", "ai1q", "ai12", "ai13", "ai15", "ai16":
-            "AVC-Intra"
-        case "AVdn", "AVdh": "Avid DNxHD / DNxHR"
-        case "dvh5", "dvh6", "dvhp", "dvhq", "dvh2", "dvh3": "DVCPRO HD"
-        default: tag
-        }
+        VideoCodec.name(tag: tag)
     }
 
     private func audioCodecName(formatID: AudioFormatID, tag: String?) -> String? {
@@ -823,4 +801,55 @@ enum VideoCloudReadiness {
     static func isPlaceholder(status: URLUbiquitousItemDownloadingStatus?, dataless: Bool) -> Bool {
         dataless || status == .notDownloaded
     }
+}
+
+/// Video codecs by the sample entry tags that files store them under. Several tags can name one
+/// codec, such as avc1 and avc3 for H.264; a codec is known by its first tag.
+enum VideoCodec {
+    private static let families: [(name: String, tags: [String])] = [
+        ("H.264 / AVC", ["avc1", "avc3"]),
+        ("HEVC / H.265", ["hvc1", "hev1"]),
+        ("AV1", ["av01"]),
+        ("VP9", ["vp09"]),
+        ("MPEG-4 Visual", ["mp4v"]),
+        ("Motion JPEG", ["jpeg", "mjpg"]),
+        ("Apple ProRes 4444", ["ap4h"]),
+        ("Apple ProRes 422 HQ", ["apch"]),
+        ("Apple ProRes 422", ["apcn"]),
+        ("Apple ProRes 422 LT", ["apcs"]),
+        ("Apple ProRes 422 Proxy", ["apco"]),
+        ("MPEG-2 Video", [
+            "mp2v", "mpg2", "xdv1", "xdv2", "xdv3", "xdv4", "xdv5", "xdv6", "xdv7", "xdv8", "xdv9", "xdva",
+            "xdvb", "xdvc", "xdvd", "xdve", "xdvf", "xd51", "xd52", "xd53", "xd54", "xd55", "xd56", "xd57",
+            "xd58", "xd59", "xd5a", "xd5b", "xd5c", "xd5d", "xd5e", "xd5f", "mx3p", "mx4p", "mx5p", "mx3n",
+            "mx4n", "mx5n", "hdv1", "hdv2", "hdv3", "hdv5", "hdv6", "hdv7", "hdv8", "hdv9",
+        ]),
+        ("AVC-Intra", ["ai5p", "ai5q", "ai52", "ai53", "ai55", "ai56", "ai1p", "ai1q", "ai12", "ai13", "ai15", "ai16"]),
+        ("Avid DNxHD / DNxHR", ["AVdn", "AVdh"]),
+        ("DVCPRO HD", ["dvh5", "dvh6", "dvhp", "dvhq", "dvh2", "dvh3"]),
+    ]
+
+    private static let familyByTag: [String: (name: String, tags: [String])] = Dictionary(
+        families.flatMap { family in family.tags.map { ($0, family) } },
+        uniquingKeysWith: { first, _ in first }
+    )
+
+    static func name(tag: String?) -> String? {
+        guard let tag else { return nil }
+        return familyByTag[tag]?.name ?? tag
+    }
+
+    /// The tag a codec is known by: its family's first tag, or the tag itself for codecs without a name.
+    static func canonicalTag(for tag: String) -> String {
+        familyByTag[tag]?.tags.first ?? tag
+    }
+
+    /// Every tag that stores the same codec as `tag`.
+    static func tags(matching tag: String) -> [String] {
+        familyByTag[tag]?.tags ?? [tag]
+    }
+
+    /// The video's codec tag in SQLite; NULL when it is unknown.
+    static let sql = "CASE WHEN json_valid(videos.media_source_info) "
+        + "THEN json_extract(videos.media_source_info, '$.videoCodecTag') END"
 }

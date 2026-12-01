@@ -151,6 +151,51 @@ final class NumericConditionSliderTests: XCTestCase {
         XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#"{"orientation":{"_0":"portrait"}}"#))
     }
 
+    func testCodecAndFrameRateRoundTrip() throws {
+        let conditions: [LibraryFilterCondition] = [
+            .videoCodec("hvc1"),
+            .frameRateRange(min: 23.976, max: 30),
+            .frameRateRange(min: 60, max: nil),
+        ]
+        let data = try JSONEncoder().encode(conditions)
+        XCTAssertEqual(try JSONDecoder().decode([LibraryFilterCondition].self, from: data), conditions)
+        XCTAssertTrue(String(decoding: data, as: UTF8.self).contains(#"{"videoCodec":{"_0":"hvc1"}}"#))
+    }
+
+    func testCodecIsKeptByItsFirstTagAndEmptyOnesAreRejected() throws {
+        let saved = Data(#"[{"videoCodec":{"_0":"hev1"}}]"#.utf8)
+        XCTAssertEqual(try JSONDecoder().decode([LibraryFilterCondition].self, from: saved), [.videoCodec("hvc1")])
+        XCTAssertThrowsError(
+            try JSONDecoder().decode([LibraryFilterCondition].self, from: Data(#"[{"videoCodec":{"_0":""}}]"#.utf8))
+        )
+        XCTAssertThrowsError(
+            try JSONDecoder().decode([LibraryFilterCondition].self, from: Data(#"[{"frameRateRange":{}}]"#.utf8))
+        )
+    }
+
+    func testCodecNamesCoverEveryTagOfACodec() {
+        XCTAssertEqual(VideoCodec.name(tag: "hev1"), "HEVC / H.265")
+        XCTAssertEqual(VideoCodec.name(tag: "xyz1"), "xyz1")
+        XCTAssertEqual(VideoCodec.tags(matching: "avc3"), ["avc1", "avc3"])
+        XCTAssertEqual(VideoCodec.canonicalTag(for: "xyz1"), "xyz1")
+    }
+
+    func testFrameRateTextAndTypedValues() {
+        let kind = NumericConditionKind.frameRate
+        XCTAssertEqual(kind.formatted(30), "30 fps")
+        XCTAssertEqual(kind.formatted(23.976), "23.976 fps")
+        XCTAssertEqual(kind.formattedRange(24, 30), "24–30 fps")
+        XCTAssertEqual(kind.parse("29.97", currentValue: 30), 29.97)
+        XCTAssertEqual(kind.parse("60 fps", currentValue: 30), 60)
+        XCTAssertEqual(kind.parse("48p", currentValue: 30), 48)
+        XCTAssertNil(kind.parse("fast", currentValue: 30))
+        XCTAssertNil(kind.parse("0", currentValue: 30))
+        XCTAssertEqual(
+            NumericConditionKind.label(for: .frameRateRange(min: 60, max: nil)),
+            "Frame Rate ≥ 60 fps"
+        )
+    }
+
     func testOrientationFollowsShownDimensions() {
         XCTAssertEqual(VideoOrientation(width: 1920, height: 1080), .landscape)
         XCTAssertEqual(VideoOrientation(width: 1080, height: 1920), .portrait)

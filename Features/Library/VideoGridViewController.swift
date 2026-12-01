@@ -10,6 +10,19 @@ enum VideoGroupingKey: String, CaseIterable, Sendable {
     case duration
     case fileSize
     case resolution
+    case orientation
+    case codec
+    case frameRate
+
+    /// Codecs read A to Z first; other groupings start with the newest or largest.
+    var defaultDirection: VideoGroupingDirection {
+        self == .codec ? .ascending : .descending
+    }
+
+    /// Orientations always follow one another as landscape, portrait, square.
+    var hasDirection: Bool {
+        self != .none && self != .orientation
+    }
 }
 
 enum VideoGroupingDirection: String, CaseIterable, Sendable {
@@ -17,26 +30,65 @@ enum VideoGroupingDirection: String, CaseIterable, Sendable {
     case descending
 }
 
+/// The grouping in use, and the order chosen for each kind of grouping, which comes back when
+/// that grouping is chosen again, as Finder remembers each column's sort order.
 struct VideoGroupingPreference: Equatable, Sendable {
     private static let keyDefaultsKey = "VideoGroupingKey"
+    /// The current grouping's order; earlier versions kept only this one.
     private static let directionDefaultsKey = "VideoGroupingDirection"
+    private static let directionsDefaultsKey = "VideoGroupingDirections"
 
-    var key: VideoGroupingKey
-    var direction: VideoGroupingDirection
+    private(set) var key: VideoGroupingKey
+    var direction: VideoGroupingDirection {
+        didSet { directions[key] = direction }
+    }
+    private(set) var directions: [VideoGroupingKey: VideoGroupingDirection]
 
-    static let standard = VideoGroupingPreference(key: .none, direction: .descending)
+    init(
+        key: VideoGroupingKey,
+        direction: VideoGroupingDirection? = nil,
+        directions: [VideoGroupingKey: VideoGroupingDirection] = [:]
+    ) {
+        self.key = key
+        let direction = direction ?? directions[key] ?? key.defaultDirection
+        self.direction = direction
+        var directions = directions
+        directions[key] = direction
+        self.directions = directions
+    }
+
+    static let standard = VideoGroupingPreference(key: .none)
+
+    /// Switches to another grouping in the order last chosen for it.
+    mutating func select(_ key: VideoGroupingKey) {
+        self = VideoGroupingPreference(key: key, directions: directions)
+    }
 
     static func persisted(defaults: UserDefaults = .standard) -> VideoGroupingPreference {
         let key = defaults.string(forKey: keyDefaultsKey)
             .flatMap(VideoGroupingKey.init(rawValue:)) ?? .none
-        let direction = defaults.string(forKey: directionDefaultsKey)
-            .flatMap(VideoGroupingDirection.init(rawValue:)) ?? .descending
-        return VideoGroupingPreference(key: key, direction: direction)
+        let stored = defaults.dictionary(forKey: directionsDefaultsKey) as? [String: String]
+        guard let stored else {
+            // Saved by an earlier version: its one order belongs to the grouping in use.
+            let direction = defaults.string(forKey: directionDefaultsKey)
+                .flatMap(VideoGroupingDirection.init(rawValue:))
+            return VideoGroupingPreference(key: key, direction: direction)
+        }
+        let directions = Dictionary(uniqueKeysWithValues: stored.compactMap { rawKey, rawDirection in
+            VideoGroupingKey(rawValue: rawKey).flatMap { key in
+                VideoGroupingDirection(rawValue: rawDirection).map { (key, $0) }
+            }
+        })
+        return VideoGroupingPreference(key: key, directions: directions)
     }
 
     func persist(defaults: UserDefaults = .standard) {
         defaults.set(key.rawValue, forKey: Self.keyDefaultsKey)
         defaults.set(direction.rawValue, forKey: Self.directionDefaultsKey)
+        defaults.set(
+            Dictionary(uniqueKeysWithValues: directions.map { ($0.key.rawValue, $0.value.rawValue) }),
+            forKey: Self.directionsDefaultsKey
+        )
     }
 }
 
@@ -88,13 +140,6 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let id: String
         let title: String?
         var videos: [VideoRecord]
-    }
-
-    private struct GroupBucket {
-        let id: String
-        let title: String
-        let rank: Int
-        let isUnknown: Bool
     }
 
     private enum SelectionGestureMode {
@@ -439,6 +484,10 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
     }
 
+    private func groupBucket(for video: VideoRecord) -> VideoGroupBucket {
+        VideoGroupBucket.bucket(for: video, key: grouping.key)
+    }
+
     private func rebuildSections() {
         guard grouping.key != .none else {
             sections = [GroupSection(id: "all", title: nil, videos: videos)]
@@ -447,7 +496,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             return
         }
 
-        var buckets: [String: (bucket: GroupBucket, videos: [VideoRecord])] = [:]
+        var buckets: [String: (bucket: VideoGroupBucket, videos: [VideoRecord])] = [:]
         for video in videos {
             let bucket = groupBucket(for: video)
             buckets[bucket.id, default: (bucket, [])].videos.append(video)
@@ -457,7 +506,13 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 if left.bucket.isUnknown != right.bucket.isUnknown {
                     return right.bucket.isUnknown
                 }
-                if grouping.direction == .descending {
+                if let leftName = left.bucket.sortName, let rightName = right.bucket.sortName {
+                    var order = leftName.localizedStandardCompare(rightName)
+                    // Unnamed tags differing only in case compare the same; keep their order stable.
+                    if order == .orderedSame { order = left.bucket.id < right.bucket.id ? .orderedAscending : .orderedDescending }
+                    return grouping.direction == .ascending ? order == .orderedAscending : order == .orderedDescending
+                }
+                if grouping.direction == .descending, grouping.key.hasDirection {
                     return left.bucket.rank > right.bucket.rank
                 }
                 return left.bucket.rank < right.bucket.rank
@@ -473,155 +528,6 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         updateCollectionLayoutForGrouping()
     }
 
-    private func groupBucket(for video: VideoRecord) -> GroupBucket {
-        switch grouping.key {
-        case .none:
-            return GroupBucket(id: "all", title: "", rank: 0, isUnknown: false)
-        case .addedDate:
-            return dateBucket(for: video.firstIndexedAt)
-        case .createdDate:
-            return dateBucket(for: video.creationDate)
-        case .modifiedDate:
-            return dateBucket(for: video.modificationDate)
-        case .duration:
-            guard let duration = video.duration, duration.isFinite, duration > 0 else {
-                return unknownBucket(
-                    id: "duration-unknown",
-                    title: String(localized: "grouping.section.durationUnknown", defaultValue: "Duration Unknown")
-                )
-            }
-            if duration < 60 {
-                return GroupBucket(
-                    id: "duration-under-1",
-                    title: String(localized: "grouping.section.durationUnder1", defaultValue: "Under 1 Minute"),
-                    rank: 0,
-                    isUnknown: false
-                )
-            }
-            if duration < 180 {
-                return GroupBucket(
-                    id: "duration-1-3",
-                    title: String(localized: "grouping.section.duration1To3", defaultValue: "1–3 Minutes"),
-                    rank: 1,
-                    isUnknown: false
-                )
-            }
-            return GroupBucket(
-                id: "duration-over-3",
-                title: String(localized: "grouping.section.durationOver3", defaultValue: "3 Minutes or More"),
-                rank: 2,
-                isUnknown: false
-            )
-        case .fileSize:
-            guard video.fileSize > 0 else {
-                return unknownBucket(
-                    id: "size-unknown",
-                    title: String(localized: "grouping.section.sizeUnknown", defaultValue: "Size Unknown")
-                )
-            }
-            let gigabyte = Int64(1_000_000_000)
-            if video.fileSize < gigabyte {
-                return GroupBucket(
-                    id: "size-under-1",
-                    title: String(localized: "grouping.section.sizeUnder1GB", defaultValue: "Under 1 GB"),
-                    rank: 0,
-                    isUnknown: false
-                )
-            }
-            if video.fileSize < gigabyte * 2 {
-                return GroupBucket(
-                    id: "size-1-2",
-                    title: String(localized: "grouping.section.size1To2GB", defaultValue: "1–2 GB"),
-                    rank: 1,
-                    isUnknown: false
-                )
-            }
-            return GroupBucket(
-                id: "size-over-2",
-                title: String(localized: "grouping.section.sizeOver2GB", defaultValue: "2 GB or More"),
-                rank: 2,
-                isUnknown: false
-            )
-        case .resolution:
-            guard let width = video.width, let height = video.height, width > 0, height > 0 else {
-                return unknownBucket(
-                    id: "resolution-unknown",
-                    title: String(localized: "grouping.section.resolutionUnknown", defaultValue: "Resolution Unknown")
-                )
-            }
-            let tier = ResolutionTier.value(width: width, height: height)
-            if tier >= 2160 {
-                return GroupBucket(
-                    id: "resolution-4k",
-                    title: String(localized: "grouping.section.resolution4K", defaultValue: "4K or Higher"),
-                    rank: 2,
-                    isUnknown: false
-                )
-            }
-            if tier >= 1080 {
-                return GroupBucket(
-                    id: "resolution-full-hd",
-                    title: String(localized: "grouping.section.resolutionFullHD", defaultValue: "Full HD"),
-                    rank: 1,
-                    isUnknown: false
-                )
-            }
-            return GroupBucket(
-                id: "resolution-720",
-                title: String(localized: "grouping.section.resolution720", defaultValue: "720p or Lower"),
-                rank: 0,
-                isUnknown: false
-            )
-        }
-    }
-
-    private func dateBucket(for date: Date?) -> GroupBucket {
-        guard let date else {
-            return unknownBucket(
-                id: "date-unknown",
-                title: String(localized: "grouping.section.dateUnknown", defaultValue: "Date Unknown")
-            )
-        }
-        let calendar = Calendar.autoupdatingCurrent
-        let today = calendar.startOfDay(for: Date())
-        let valueDay = calendar.startOfDay(for: date)
-        let elapsedDays = max(0, calendar.dateComponents([.day], from: valueDay, to: today).day ?? 0)
-        if elapsedDays == 0 {
-            return GroupBucket(
-                id: "today",
-                title: String(localized: "grouping.section.today", defaultValue: "Today"),
-                rank: 3,
-                isUnknown: false
-            )
-        }
-        if elapsedDays <= 7 {
-            return GroupBucket(
-                id: "last-7-days",
-                title: String(localized: "grouping.section.last7Days", defaultValue: "Last 7 Days"),
-                rank: 2,
-                isUnknown: false
-            )
-        }
-        if elapsedDays <= 30 {
-            return GroupBucket(
-                id: "last-30-days",
-                title: String(localized: "grouping.section.last30Days", defaultValue: "Last 30 Days"),
-                rank: 1,
-                isUnknown: false
-            )
-        }
-        return GroupBucket(
-            id: "older",
-            title: String(localized: "grouping.section.older", defaultValue: "Older"),
-            rank: 0,
-            isUnknown: false
-        )
-    }
-
-    private func unknownBucket(id: String, title: String) -> GroupBucket {
-        GroupBucket(id: id, title: title, rank: Int.min, isUnknown: true)
-    }
-
     private func updateCollectionLayoutForGrouping() {
         guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
         let isGrouped = grouping.key != .none
@@ -634,6 +540,23 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             right: 20
         )
         layout.invalidateLayout()
+    }
+
+    var canExpandAllGroups: Bool {
+        grouping.key != .none && sections.contains { collapsedGroupIDs.contains($0.id) }
+    }
+
+    var canCollapseAllGroups: Bool {
+        grouping.key != .none && sections.contains { collapsedGroupIDs.contains($0.id) == false }
+    }
+
+    func setAllGroupsExpanded(_ expanded: Bool) {
+        guard grouping.key != .none else { return }
+        let collapsed = expanded ? Set<String>() : Set(sections.map(\.id))
+        guard collapsed != collapsedGroupIDs else { return }
+        collapsedGroupIDs = collapsed
+        reloadCollectionDataPreservingSelection()
+        notifySelectionChanged()
     }
 
     private func toggleGroup(_ groupID: String) {
@@ -1294,10 +1217,12 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         header.configure(
             title: section.title ?? "",
             count: section.videos.count,
-            isExpanded: collapsedGroupIDs.contains(section.id) == false
-        ) { [weak self] in
-            self?.toggleGroup(section.id)
-        }
+            isExpanded: collapsedGroupIDs.contains(section.id) == false,
+            canExpandAll: canExpandAllGroups,
+            canCollapseAll: canCollapseAllGroups,
+            onToggle: { [weak self] in self?.toggleGroup(section.id) },
+            onSetAllExpanded: { [weak self] expanded in self?.setAllGroupsExpanded(expanded) }
+        )
         return header
     }
 
@@ -2067,6 +1992,10 @@ private final class VideoGroupHeaderView: NSView {
     private let countLabel = NSTextField(labelWithString: "")
     private let separator = NSBox()
     private var onToggle: (() -> Void)?
+    private var onSetAllExpanded: ((Bool) -> Void)?
+    private var isExpanded = true
+    private var canExpandAll = false
+    private var canCollapseAll = false
 
     override init(frame frameRect: NSRect) {
         super.init(frame: frameRect)
@@ -2079,16 +2008,17 @@ private final class VideoGroupHeaderView: NSView {
         disclosureButton.bezelStyle = .inline
         disclosureButton.controlSize = .small
         disclosureButton.contentTintColor = .secondaryLabelColor
-        disclosureButton.target = self
-        disclosureButton.action = #selector(toggle)
+        // The whole row is one control (see `mouseDown`); the arrow and title only show its state.
+        disclosureButton.refusesFirstResponder = true
+        disclosureButton.setAccessibilityElement(false)
 
         titleButton.translatesAutoresizingMaskIntoConstraints = false
         titleButton.isBordered = false
         titleButton.bezelStyle = .inline
         titleButton.alignment = .left
         titleButton.font = .systemFont(ofSize: 12, weight: .semibold)
-        titleButton.target = self
-        titleButton.action = #selector(toggle)
+        titleButton.refusesFirstResponder = true
+        titleButton.setAccessibilityElement(false)
 
         countLabel.translatesAutoresizingMaskIntoConstraints = false
         countLabel.font = .systemFont(ofSize: 11)
@@ -2128,8 +2058,20 @@ private final class VideoGroupHeaderView: NSView {
         layer?.backgroundColor = NSColor.controlBackgroundColor.withAlphaComponent(0.94).cgColor
     }
 
-    func configure(title: String, count: Int, isExpanded: Bool, onToggle: @escaping () -> Void) {
+    func configure(
+        title: String,
+        count: Int,
+        isExpanded: Bool,
+        canExpandAll: Bool,
+        canCollapseAll: Bool,
+        onToggle: @escaping () -> Void,
+        onSetAllExpanded: @escaping (Bool) -> Void
+    ) {
         self.onToggle = onToggle
+        self.onSetAllExpanded = onSetAllExpanded
+        self.isExpanded = isExpanded
+        self.canExpandAll = canExpandAll
+        self.canCollapseAll = canCollapseAll
         disclosureButton.image = NSImage(
             systemSymbolName: isExpanded ? "chevron.down" : "chevron.right",
             accessibilityDescription: nil
@@ -2143,8 +2085,79 @@ private final class VideoGroupHeaderView: NSView {
         setAccessibilityExpanded(isExpanded)
     }
 
-    @objc private func toggle() {
-        onToggle?()
+    /// Clicks anywhere in the row reach the row itself, as with a group header in Finder's list view.
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        guard frame.contains(point) else { return nil }
+        return self
+    }
+
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+
+    /// A click on the row opens or closes its group once the button comes up inside the row;
+    /// Option-click opens or closes every group, as a disclosure triangle does in Finder.
+    override func mouseDown(with event: NSEvent) {
+        guard event.modifierFlags.contains(.control) == false else {
+            super.mouseDown(with: event)
+            return
+        }
+        // Decide now: a library refresh while the button is down can reuse this view for another group.
+        let action: (() -> Void)?
+        if event.modifierFlags.contains(.option) {
+            let expand = isExpanded == false
+            action = onSetAllExpanded.map { setAll in { setAll(expand) } }
+        } else {
+            action = onToggle
+        }
+        while let next = window?.nextEvent(matching: [.leftMouseUp, .leftMouseDragged]) {
+            guard next.type == .leftMouseUp else { continue }
+            if bounds.contains(convert(next.locationInWindow, from: nil)) {
+                action?()
+            }
+            return
+        }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        toggle(all: false)
+        return true
+    }
+
+    private func toggle(all: Bool) {
+        if all {
+            onSetAllExpanded?(isExpanded == false)
+        } else {
+            onToggle?()
+        }
+    }
+
+    override func menu(for event: NSEvent) -> NSMenu? {
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        let expand = NSMenuItem(
+            title: String(localized: "menu.view.expandAllGroups", defaultValue: "Expand All Groups"),
+            action: #selector(expandAll),
+            keyEquivalent: ""
+        )
+        expand.target = self
+        expand.isEnabled = canExpandAll
+        let collapse = NSMenuItem(
+            title: String(localized: "menu.view.collapseAllGroups", defaultValue: "Collapse All Groups"),
+            action: #selector(collapseAll),
+            keyEquivalent: ""
+        )
+        collapse.target = self
+        collapse.isEnabled = canCollapseAll
+        menu.addItem(expand)
+        menu.addItem(collapse)
+        return menu
+    }
+
+    @objc private func expandAll() {
+        onSetAllExpanded?(true)
+    }
+
+    @objc private func collapseAll() {
+        onSetAllExpanded?(false)
     }
 }
 
@@ -3559,5 +3572,208 @@ enum OpenVideosConfirmation {
 
     static func isNeeded(count: Int) -> Bool {
         count > threshold
+    }
+}
+
+/// A section of the grouped video grid. Sections with a sort name follow it; the others their rank.
+struct VideoGroupBucket {
+    let id: String
+    let title: String
+    let rank: Int
+    let isUnknown: Bool
+    var sortName: String? = nil
+
+    static func bucket(for video: VideoRecord, key: VideoGroupingKey) -> VideoGroupBucket {
+        switch key {
+        case .none:
+            return VideoGroupBucket(id: "all", title: "", rank: 0, isUnknown: false)
+        case .addedDate:
+            return dateBucket(for: video.firstIndexedAt)
+        case .createdDate:
+            return dateBucket(for: video.creationDate)
+        case .modifiedDate:
+            return dateBucket(for: video.modificationDate)
+        case .duration:
+            guard let duration = video.duration, duration.isFinite, duration > 0 else {
+                return unknownBucket(
+                    id: "duration-unknown",
+                    title: String(localized: "grouping.section.durationUnknown", defaultValue: "Duration Unknown")
+                )
+            }
+            if duration < 60 {
+                return VideoGroupBucket(
+                    id: "duration-under-1",
+                    title: String(localized: "grouping.section.durationUnder1", defaultValue: "Under 1 Minute"),
+                    rank: 0,
+                    isUnknown: false
+                )
+            }
+            if duration < 180 {
+                return VideoGroupBucket(
+                    id: "duration-1-3",
+                    title: String(localized: "grouping.section.duration1To3", defaultValue: "1–3 Minutes"),
+                    rank: 1,
+                    isUnknown: false
+                )
+            }
+            return VideoGroupBucket(
+                id: "duration-over-3",
+                title: String(localized: "grouping.section.durationOver3", defaultValue: "3 Minutes or More"),
+                rank: 2,
+                isUnknown: false
+            )
+        case .fileSize:
+            guard video.fileSize > 0 else {
+                return unknownBucket(
+                    id: "size-unknown",
+                    title: String(localized: "grouping.section.sizeUnknown", defaultValue: "Size Unknown")
+                )
+            }
+            let gigabyte = Int64(1_000_000_000)
+            if video.fileSize < gigabyte {
+                return VideoGroupBucket(
+                    id: "size-under-1",
+                    title: String(localized: "grouping.section.sizeUnder1GB", defaultValue: "Under 1 GB"),
+                    rank: 0,
+                    isUnknown: false
+                )
+            }
+            if video.fileSize < gigabyte * 2 {
+                return VideoGroupBucket(
+                    id: "size-1-2",
+                    title: String(localized: "grouping.section.size1To2GB", defaultValue: "1–2 GB"),
+                    rank: 1,
+                    isUnknown: false
+                )
+            }
+            return VideoGroupBucket(
+                id: "size-over-2",
+                title: String(localized: "grouping.section.sizeOver2GB", defaultValue: "2 GB or More"),
+                rank: 2,
+                isUnknown: false
+            )
+        case .resolution:
+            guard let width = video.width, let height = video.height, width > 0, height > 0 else {
+                return unknownBucket(
+                    id: "resolution-unknown",
+                    title: String(localized: "grouping.section.resolutionUnknown", defaultValue: "Resolution Unknown")
+                )
+            }
+            // The tiers of the resolution filter: each covers every frame below the next one.
+            let value = ResolutionTier.value(width: width, height: height)
+            let steps = NumericConditionKind.resolutionSteps
+            guard let index = steps.lastIndex(where: { value >= Double($0.tier) }), index > 0 else {
+                return VideoGroupBucket(
+                    id: "resolution-720",
+                    title: String(localized: "grouping.section.resolution720", defaultValue: "720p or Lower"),
+                    rank: 0,
+                    isUnknown: false
+                )
+            }
+            return VideoGroupBucket(id: "resolution-\(steps[index].tier)", title: steps[index].name, rank: index, isUnknown: false)
+        case .orientation:
+            guard let orientation = VideoOrientation(width: video.width, height: video.height) else {
+                return unknownBucket(
+                    id: "orientation-unknown",
+                    title: String(localized: "grouping.section.orientationUnknown", defaultValue: "Orientation Unknown")
+                )
+            }
+            let rank = VideoOrientation.allCases.firstIndex(of: orientation) ?? 0
+            return VideoGroupBucket(id: "orientation-\(orientation.rawValue)", title: orientation.title, rank: rank, isUnknown: false)
+        case .codec:
+            guard let tag = video.mediaSourceInfo?.videoCodecTag, tag.isEmpty == false else {
+                return unknownBucket(
+                    id: "codec-unknown",
+                    title: String(localized: "grouping.section.codecUnknown", defaultValue: "Codec Unknown")
+                )
+            }
+            let canonicalTag = VideoCodec.canonicalTag(for: tag)
+            let name = VideoCodec.name(tag: canonicalTag) ?? canonicalTag
+            return VideoGroupBucket(id: "codec-\(canonicalTag)", title: name, rank: 0, isUnknown: false, sortName: name)
+        case .frameRate:
+            guard let measuredRate = video.mediaSourceInfo?.frameRate, measuredRate.isFinite, measuredRate > 0 else {
+                return unknownBucket(
+                    id: "frame-rate-unknown",
+                    title: String(localized: "grouping.section.frameRateUnknown", defaultValue: "Frame Rate Unknown")
+                )
+            }
+            let rate = FrameRate.groupRate(measuredRate)
+            if rate >= FrameRate.groupedHighRate {
+                return VideoGroupBucket(
+                    id: "frame-rate-high",
+                    title: String(localized: "grouping.section.frameRateHigh", defaultValue: "120 fps or More"),
+                    rank: Int(FrameRate.groupedHighRate),
+                    isUnknown: false
+                )
+            }
+            return VideoGroupBucket(
+                id: "frame-rate-\(Int(rate))",
+                title: NumericConditionKind.frameRate.formatted(rate),
+                rank: Int(rate),
+                isUnknown: false
+            )
+        }
+    }
+
+    private static func dateBucket(for date: Date?) -> VideoGroupBucket {
+        guard let date else {
+            return unknownBucket(
+                id: "date-unknown",
+                title: String(localized: "grouping.section.dateUnknown", defaultValue: "Date Unknown")
+            )
+        }
+        let calendar = Calendar.autoupdatingCurrent
+        let today = calendar.startOfDay(for: Date())
+        let valueDay = calendar.startOfDay(for: date)
+        let elapsedDays = max(0, calendar.dateComponents([.day], from: valueDay, to: today).day ?? 0)
+        if elapsedDays == 0 {
+            return VideoGroupBucket(
+                id: "today",
+                title: String(localized: "grouping.section.today", defaultValue: "Today"),
+                rank: 3,
+                isUnknown: false
+            )
+        }
+        if elapsedDays <= 7 {
+            return VideoGroupBucket(
+                id: "last-7-days",
+                title: String(localized: "grouping.section.last7Days", defaultValue: "Last 7 Days"),
+                rank: 2,
+                isUnknown: false
+            )
+        }
+        if elapsedDays <= 30 {
+            return VideoGroupBucket(
+                id: "last-30-days",
+                title: String(localized: "grouping.section.last30Days", defaultValue: "Last 30 Days"),
+                rank: 1,
+                isUnknown: false
+            )
+        }
+        return VideoGroupBucket(
+            id: "older",
+            title: String(localized: "grouping.section.older", defaultValue: "Older"),
+            rank: 0,
+            isUnknown: false
+        )
+    }
+
+    private static func unknownBucket(id: String, title: String) -> VideoGroupBucket {
+        VideoGroupBucket(id: id, title: title, rank: Int.min, isUnknown: true)
+    }
+}
+
+extension VideoGridViewController: NSCollectionViewDelegateFlowLayout {
+    /// A collapsed group is its header alone, so collapsed groups sit one under another.
+    func collectionView(
+        _ collectionView: NSCollectionView,
+        layout collectionViewLayout: NSCollectionViewLayout,
+        insetForSectionAt section: Int
+    ) -> NSEdgeInsets {
+        let inset = (collectionViewLayout as? NSCollectionViewFlowLayout)?.sectionInset ?? NSEdgeInsetsZero
+        guard sections.indices.contains(section), collapsedGroupIDs.contains(sections[section].id) else {
+            return inset
+        }
+        return NSEdgeInsets(top: 0, left: inset.left, bottom: 0, right: inset.right)
     }
 }

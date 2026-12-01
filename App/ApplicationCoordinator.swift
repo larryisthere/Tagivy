@@ -279,6 +279,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.captureInfo = { [weak self] video in
             await self?.libraryAccessCoordinator?.captureInfo(for: video)
         }
+        libraryViewController.videoCodecTags = { [weak self] in
+            await self?.libraryAccessCoordinator?.videoCodecTags() ?? []
+        }
         libraryViewController.recentlyAssignedTagIDs = { [weak self] in
             await self?.libraryAccessCoordinator?.recentlyAssignedTagIDs() ?? []
         }
@@ -917,6 +920,16 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         preferencesStore.skimmingEnabled.toggle()
     }
 
+    @objc func expandAllGroups() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.setAllGroupsExpanded(true)
+    }
+
+    @objc func collapseAllGroups() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.setAllGroupsExpanded(false)
+    }
+
     @objc func saveAsSmartCollection() {
         guard libraryCommandsAvailable, databaseStore != nil else { return }
         libraryViewController.saveAsSmartCollection()
@@ -1083,6 +1096,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case #selector(toggleSkimming):
             menuItem.state = preferencesStore.skimmingEnabled ? .on : .off
             return true
+        case #selector(expandAllGroups):
+            return libraryCommandsAvailable && libraryViewController.canExpandAllGroups
+        case #selector(collapseAllGroups):
+            return libraryCommandsAvailable && libraryViewController.canCollapseAllGroups
         case #selector(saveAsSmartCollection):
             return libraryCommandsAvailable && databaseStore != nil
                 && libraryViewController.canSaveAsSmartCollection
