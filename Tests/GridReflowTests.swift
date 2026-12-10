@@ -216,6 +216,29 @@ final class GridReflowTests: XCTestCase {
     }
 
     @MainActor
+    func testNamesOnThumbnailsLeaveNoRoomBelowThePicturesAndAreRemembered() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 12)
+        func itemSize(_ collection: NSCollectionView) throws -> NSSize {
+            try XCTUnwrap(collection.collectionViewLayout as? NSCollectionViewFlowLayout).itemSize
+        }
+        XCTAssertFalse(grid.showsNamesOnThumbnails)
+        let withNamesBelow = try itemSize(collection)
+
+        grid.toggleNamesOnThumbnails()
+        XCTAssertTrue(grid.showsNamesOnThumbnails)
+        let withNamesOnThumbnails = try itemSize(collection)
+        XCTAssertEqual(withNamesOnThumbnails.width, withNamesBelow.width)
+        XCTAssertLessThan(withNamesOnThumbnails.height, withNamesBelow.height)
+
+        let (reopened, reopenedCollection) = makeGrid(defaults: defaults, count: 12)
+        XCTAssertTrue(reopened.showsNamesOnThumbnails)
+        XCTAssertEqual(try itemSize(reopenedCollection), withNamesOnThumbnails)
+    }
+
+    @MainActor
     func testZoomAtTheTopKeepsTheTop() throws {
         let suiteName = "GridReflowTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
