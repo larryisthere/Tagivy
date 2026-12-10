@@ -423,6 +423,18 @@ final class SkimmingFramesTests: XCTestCase {
         XCTAssertEqual(SkimmingFrames.index(forX: 10, width: 0), 0)
     }
 
+    func testSkimmingShowsTheNearestReadyFrameWhileOthersAreStillBeingMade() {
+        let ready = [true, false, false, true, false, false, false, false, false, true]
+        XCTAssertEqual(SkimmingFrames.nearestReady(to: 0, ready: ready), 0)
+        XCTAssertEqual(SkimmingFrames.nearestReady(to: 2, ready: ready), 3)
+        XCTAssertEqual(SkimmingFrames.nearestReady(to: 5, ready: ready), 3)
+        XCTAssertEqual(SkimmingFrames.nearestReady(to: 7, ready: ready), 9)
+        // At equal distance, the earlier frame.
+        XCTAssertEqual(SkimmingFrames.nearestReady(to: 6, ready: ready), 3)
+        XCTAssertNil(SkimmingFrames.nearestReady(to: 4, ready: Array(repeating: false, count: 10)))
+        XCTAssertNil(SkimmingFrames.nearestReady(to: 4, ready: []))
+    }
+
     func testFramesAreTakenFromTheMiddleOfEachTenthOfTheVideo() throws {
         let times = try XCTUnwrap(SkimmingFrames.times(duration: 20))
         XCTAssertEqual(times.map(\.seconds), [1, 3, 5, 7, 9, 11, 13, 15, 17, 19])

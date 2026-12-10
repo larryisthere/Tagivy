@@ -273,8 +273,10 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
         let layout = NSCollectionViewFlowLayout()
         layout.itemSize = gridItemSize(for: Self.persistedGridItemWidth(defaults: defaults))
-        layout.minimumInteritemSpacing = 16
-        layout.minimumLineSpacing = 20
+        // Each item already keeps room around its picture for the selection ring, so the grid adds
+        // little more between items.
+        layout.minimumInteritemSpacing = 4
+        layout.minimumLineSpacing = 8
         layout.sectionInset = NSEdgeInsets(top: 20, left: Self.contentLeadingInset, bottom: 20, right: 20)
         collectionView.collectionViewLayout = layout
         collectionView.postsFrameChangedNotifications = true
@@ -2932,8 +2934,9 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         startSkimmingIfNeeded()
         let offset = pointer.x - picture.minX
         let index = SkimmingFrames.index(forX: offset, width: picture.width)
+        let shown = SkimmingFrames.nearestReady(to: index, ready: skimFrames.map { $0 != nil })
         thumbnailView.showSkimmingFrame(
-            skimFrames.indices.contains(index) ? skimFrames[index] : nil,
+            shown.flatMap { skimFrames[$0] },
             progress: offset / picture.width
         )
     }
