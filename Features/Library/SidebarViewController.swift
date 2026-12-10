@@ -1083,6 +1083,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         if let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView,
            let editor = cell.textField?.currentEditor(),
            view.window?.firstResponder === editor {
+            if selectAll { editor.selectAll(nil) }
             return
         }
         outlineView.editColumn(0, row: row, with: nil, select: selectAll)

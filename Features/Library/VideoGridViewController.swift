@@ -184,7 +184,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private var selectionAnchorVideoID: String? {
         didSet { selectionLeadVideoID = nil }
     }
-    /// The moving end of a range grown with Shift from the anchor, where the next Shift-key step starts.
+    /// Where the next Shift-Page step starts.
     private var selectionLeadVideoID: String?
     private var selectionGestureMode: SelectionGestureMode = .replacing
     /// A plain click on one of several selected videos narrows the selection to it right away, but a drag
@@ -1236,6 +1236,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         didSelectItemsAt indexPaths: Set<IndexPath>
     ) {
         guard isSynchronizingSelection == false else { return }
+        noteKeyboardSelectionChange(selected: indexPaths)
         let visibleIDs = Set(collectionView.selectionIndexPaths.compactMap { video(at: $0)?.id })
         if selectionGestureMode == .replacing {
             selectedVideoIDs = visibleIDs
@@ -1250,8 +1251,21 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         didDeselectItemsAt indexPaths: Set<IndexPath>
     ) {
         guard isSynchronizingSelection == false else { return }
+        noteKeyboardSelectionChange(selected: [])
         selectedVideoIDs.subtract(indexPaths.compactMap { video(at: $0)?.id })
         notifySelectionChanged()
+    }
+
+    /// Arrow keys move the selection inside the collection view: a plain arrow starts a new range from
+    /// the video it lands on, and Shift-arrow moves the range's far end away from any lead set earlier.
+    private func noteKeyboardSelectionChange(selected indexPaths: Set<IndexPath>) {
+        guard let event = NSApp.currentEvent, event.type == .keyDown else { return }
+        if event.modifierFlags.contains(.shift) == false,
+           indexPaths.count == 1, let indexPath = indexPaths.first, let video = video(at: indexPath) {
+            selectionAnchorVideoID = video.id
+        } else {
+            selectionLeadVideoID = nil
+        }
     }
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
@@ -1663,7 +1677,18 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         let anchorPosition = position(selectionAnchorVideoID)
             ?? visibleIndexPaths.firstIndex { collectionView.selectionIndexPaths.contains($0) }
-        let leadPosition = position(selectionLeadVideoID) ?? anchorPosition
+        // Shift-arrow keys grow the range inside the collection view, so without a lead of our own the
+        // far end of the selected run that holds the anchor is where the range last grew to.
+        let leadPosition = position(selectionLeadVideoID) ?? anchorPosition.map { anchor -> Int in
+            let isSelected = { (index: Int) in
+                self.collectionView.selectionIndexPaths.contains(visibleIndexPaths[index])
+            }
+            var after = anchor
+            while after + 1 < visibleIndexPaths.count, isSelected(after + 1) { after += 1 }
+            var before = anchor
+            while before > 0, isSelected(before - 1) { before -= 1 }
+            return after - anchor >= anchor - before ? after : before
+        }
         let frames = visibleIndexPaths.map {
             collectionView.layoutAttributesForItem(at: $0)?.frame ?? .zero
         }
@@ -1681,7 +1706,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         selectedVideoIDs = Set(range.compactMap { video(at: $0)?.id })
         syncCollectionSelectionFromIDs()
         notifySelectionChanged()
-        collectionView.scrollToItems(at: [visibleIndexPaths[targetPosition]], scrollPosition: .nearestVerticalEdge)
+        // In a vertical grid, the horizontal edges are the top and bottom.
+        collectionView.scrollToItems(at: [visibleIndexPaths[targetPosition]], scrollPosition: .nearestHorizontalEdge)
     }
 
     private func makeContextMenuItem(title: String, action: Selector, isEnabled: Bool) -> NSMenuItem {

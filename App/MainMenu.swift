@@ -458,7 +458,6 @@ enum VideoGridScrollKey: Equatable {
         self.init(keyDown: event)
     }
 
-    /// Shift with Home, End, Page Up or Page Down, which extends the grid's selection.
     static func selectionExtension(_ event: NSEvent) -> VideoGridScrollKey? {
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift else { return nil }
         return VideoGridScrollKey(keyDown: event)
@@ -493,7 +492,7 @@ enum VideoGridScrollKey: Equatable {
     /// to from the video at `lead`: the first or last video, or the one about a page above or below
     /// in the same column.
     func selectionTarget(from lead: Int, frames: [NSRect], pageHeight: CGFloat) -> Int? {
-        guard frames.indices.contains(lead) else { return frames.isEmpty ? nil : 0 }
+        guard frames.indices.contains(lead) else { return nil }
         switch self {
         case .top: return 0
         case .bottom: return frames.count - 1
