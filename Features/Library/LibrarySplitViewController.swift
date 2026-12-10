@@ -1774,8 +1774,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     /// Actual Size: as many columns as fit at the thumbnail size a new library starts with.
     func resetZoom() { videoGridViewController.resetZoom() }
     var showsAspectRatioGrid: Bool { videoGridViewController.showsAspectRatioGrid }
-    var showsNamesOnThumbnails: Bool { videoGridViewController.showsNamesOnThumbnails }
-    func toggleNamesOnThumbnails() { videoGridViewController.toggleNamesOnThumbnails() }
+    var showsFileNames: Bool { videoGridViewController.showsFileNames }
+    func toggleFileNames() { videoGridViewController.toggleFileNames() }
     func toggleAspectRatioGrid() {
         videoGridViewController.toggleAspectRatioGrid()
         aspectRatioGridButton?.state = showsAspectRatioGrid ? .on : .off

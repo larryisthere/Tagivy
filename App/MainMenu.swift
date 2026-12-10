@@ -34,7 +34,7 @@ import AppKit
     func zoomOutThumbnails()
     func resetThumbnailSize()
     func toggleAspectRatioGrid()
-    func toggleNamesOnThumbnails()
+    func toggleFileNames()
     func toggleSkimming()
     func expandAllGroups()
     func collapseAllGroups()
@@ -325,8 +325,8 @@ enum MainMenu {
             target: target
         ))
         menu.addItem(item(
-            String(localized: "menu.view.namesOnThumbnails", defaultValue: "Names on Thumbnails"),
-            #selector(MainMenuActions.toggleNamesOnThumbnails),
+            String(localized: "menu.view.showFileNames", defaultValue: "Show File Names"),
+            #selector(MainMenuActions.toggleFileNames),
             target: target
         ))
         menu.addItem(item(

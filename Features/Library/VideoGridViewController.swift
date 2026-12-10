@@ -131,14 +131,14 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private static let gridItemWidthDefaultsKey = "VideoGridItemWidth"
     private static let gridColumnCountDefaultsKey = "VideoGridColumnCount"
     private static let aspectRatioGridDefaultsKey = "VideoGridShowsAspectRatio"
-    private static let namesOnThumbnailsDefaultsKey = "VideoGridShowsNamesOnThumbnails"
+    private static let fileNamesDefaultsKey = "VideoGridShowsFileNames"
     static let defaultGridItemWidth = 180.0
     static let minimumGridItemWidth = 150.0
     static let maximumGridItemWidth = 280.0
     /// The cell's height beyond its width: the square picture is inset from the cell's sides and
     /// top, and the filename and duration sit below it.
-    fileprivate static func gridItemChromeHeight(namesOnThumbnails: Bool) -> Double {
-        namesOnThumbnails ? 0 : 28
+    fileprivate static func gridItemChromeHeight(showsFileNames: Bool) -> Double {
+        showsFileNames ? 28 : 0
     }
     private let defaults: UserDefaults
 
@@ -212,9 +212,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     var onZoomChanged: (() -> Void)?
     /// As in Photos' Aspect Ratio Grid: every video shown whole in its square, instead of filling it.
     private(set) lazy var showsAspectRatioGrid = defaults.bool(forKey: Self.aspectRatioGridDefaultsKey)
-    /// View → Names on Thumbnails: names sit over the bottom of the pictures instead of below them,
-    /// so more rows fit.
-    private(set) lazy var showsNamesOnThumbnails = defaults.bool(forKey: Self.namesOnThumbnailsDefaultsKey)
+    /// View → Show File Names: without them, only the pictures show and more rows fit.
+    private(set) lazy var showsFileNames = defaults.object(forKey: Self.fileNamesDefaultsKey) as? Bool ?? true
     /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)?
     /// The frames shown while skimming, made the first time the pointer rests on a thumbnail.
@@ -1100,7 +1099,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                         cell.sharpThumbnail = sharpThumbnail
                         cell.skimmingFrames = skimmingFrames
                         cell.setShowsWholeFrame(showsAspectRatioGrid, animated: false)
-                        cell.setShowsNamesOnThumbnails(showsNamesOnThumbnails)
+                        cell.setShowsFileNames(showsFileNames)
                         cell.configure(with: video, thumbnailURL: thumbnailURL(video), refreshThumbnail: refreshThumbnail)
                     }
                     break
@@ -1209,7 +1208,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         item.sharpThumbnail = sharpThumbnail
         item.skimmingFrames = skimmingFrames
         item.setShowsWholeFrame(showsAspectRatioGrid, animated: false)
-        item.setShowsNamesOnThumbnails(showsNamesOnThumbnails)
+        item.setShowsFileNames(showsFileNames)
         item.configure(with: video, thumbnailURL: thumbnailURL(video))
         return item
     }
@@ -1797,11 +1796,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         relayoutKeepingVisibleVideo { _ in }
     }
 
-    func toggleNamesOnThumbnails() {
-        showsNamesOnThumbnails.toggle()
-        defaults.set(showsNamesOnThumbnails, forKey: Self.namesOnThumbnailsDefaultsKey)
+    func toggleFileNames() {
+        showsFileNames.toggle()
+        defaults.set(showsFileNames, forKey: Self.fileNamesDefaultsKey)
         for case let item as VideoCollectionViewItem in collectionView.visibleItems() {
-            item.setShowsNamesOnThumbnails(showsNamesOnThumbnails)
+            item.setShowsFileNames(showsFileNames)
         }
         relayoutKeepingVisibleVideo { layout in
             layout.itemSize = gridItemSize(for: layout.itemSize.width)
@@ -2089,7 +2088,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private func gridItemSize(for width: Double) -> NSSize {
         NSSize(
             width: width,
-            height: ceil(width + Self.gridItemChromeHeight(namesOnThumbnails: showsNamesOnThumbnails))
+            height: ceil(width + Self.gridItemChromeHeight(showsFileNames: showsFileNames))
         )
     }
 
@@ -2770,12 +2769,11 @@ private final class VideoCollectionView: NSCollectionView {
 @MainActor
 private final class VideoCollectionViewItem: NSCollectionViewItem {
     fileprivate static let inset: CGFloat = 6
-    /// Below the picture: its name, unless names show on the thumbnails, then the item's own margin.
-    /// The grid sets each item's height, so the picture takes what is left.
-    private static func slotBottomMargin(namesOnThumbnails: Bool) -> CGFloat {
-        CGFloat(VideoGridViewController.gridItemChromeHeight(namesOnThumbnails: namesOnThumbnails)) + inset
+    /// The grid sets each item's height, so the picture takes what the name below it leaves.
+    private static func slotBottomMargin(showsFileNames: Bool) -> CGFloat {
+        CGFloat(VideoGridViewController.gridItemChromeHeight(showsFileNames: showsFileNames)) + inset
     }
-    private var showsNamesOnThumbnails = false
+    private var showsFileNames = true
     private var slotBottomConstraint: NSLayoutConstraint?
     private static let filenameGap: CGFloat = 10
     /// The selection ring sits this far outside the picture: a small gap, then the ring itself.
@@ -2836,7 +2834,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         let width = size.width - 2 * Self.inset
         let slot = NSRect(
             x: Self.inset, y: Self.inset, width: width,
-            height: size.height - Self.slotBottomMargin(namesOnThumbnails: showsNamesOnThumbnails) - Self.inset
+            height: size.height - Self.slotBottomMargin(showsFileNames: showsFileNames) - Self.inset
         )
         let thumbnail = Self.pictureFrame(in: slot, aspect: shownAspect)
         let ring = thumbnail.insetBy(dx: -Self.ringOutset, dy: -Self.ringOutset)
@@ -3098,7 +3096,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         ])
         let slotBottom = pictureSlot.bottomAnchor.constraint(
             equalTo: container.bottomAnchor,
-            constant: -Self.slotBottomMargin(namesOnThumbnails: showsNamesOnThumbnails)
+            constant: -Self.slotBottomMargin(showsFileNames: showsFileNames)
         )
         slotBottom.isActive = true
         slotBottomConstraint = slotBottom
@@ -3167,15 +3165,14 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         thumbnailView.orientation = VideoOrientation(width: video.width, height: video.height)
         refreshPictureAspect()
         filenameLabel.stringValue = video.filename
-        thumbnailView.setInfo(name: video.filename, duration: video.duration, fallback: video.fileExtension.uppercased())
+        thumbnailView.setDuration(video.duration, fallback: video.fileExtension.uppercased())
     }
 
-    func setShowsNamesOnThumbnails(_ showsNamesOnThumbnails: Bool) {
+    func setShowsFileNames(_ showsFileNames: Bool) {
         loadViewIfNeeded()
-        guard self.showsNamesOnThumbnails != showsNamesOnThumbnails else { return }
-        self.showsNamesOnThumbnails = showsNamesOnThumbnails
-        slotBottomConstraint?.constant = -Self.slotBottomMargin(namesOnThumbnails: showsNamesOnThumbnails)
-        thumbnailView.showsName = showsNamesOnThumbnails
+        guard self.showsFileNames != showsFileNames else { return }
+        self.showsFileNames = showsFileNames
+        slotBottomConstraint?.constant = -Self.slotBottomMargin(showsFileNames: showsFileNames)
         updateSelectionAppearance()
     }
 
@@ -3244,8 +3241,8 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         let looksSelected = looksSelected
         selectionRingView.isHidden = looksSelected == false && isHovered == false
         selectionRingView.isEmphasized = looksSelected
-        filenameLabel.isHidden = showsNamesOnThumbnails
-        filenamePillView.isHidden = looksSelected == false || showsNamesOnThumbnails
+        filenameLabel.isHidden = showsFileNames == false
+        filenamePillView.isHidden = looksSelected == false || showsFileNames == false
         filenameLabel.textColor = looksSelected ? .alternateSelectedControlTextColor : .labelColor
         CATransaction.commit()
     }
@@ -3259,15 +3256,14 @@ private final class VideoThumbnailView: NSView {
     private let statusIcon = NSImageView()
     private let skimmingView = SkimmingFrameView()
     private let infoShade = NSView()
-    private let nameLabel = NSTextField(labelWithString: "")
     private let portraitIcon = NSImageView()
     private let timeLabel = NSTextField(labelWithString: "")
     private let timeGroup = NSStackView()
     private var duration: Double?
     private var durationFallback = ""
-    private var isSkimming = false
-    /// Narrower pictures show only the time, so the name is never cut down to a letter or two.
-    private static let minimumWidthForName: CGFloat = 100
+    private var isSkimming = false {
+        didSet { if isSkimming != oldValue { dimInfo(isSkimming) } }
+    }
 
     private(set) var image: CGImage?
     static let cornerRadius: CGFloat = 6
@@ -3279,13 +3275,9 @@ private final class VideoThumbnailView: NSView {
         didSet { updatePortraitBadge() }
     }
 
-    var showsName = false {
-        didSet { updateInfo() }
-    }
-
     /// A zoom scales the picture's layer, text included, so the text sits out the zoom and fades back.
     func fadeInInfoAfterZoom() {
-        for layer in [infoShade.layer, nameLabel.layer, timeGroup.layer] {
+        for layer in [infoShade.layer, timeGroup.layer] {
             guard let layer else { continue }
             let fade = CABasicAnimation(keyPath: "opacity")
             fade.fromValue = 0
@@ -3297,15 +3289,13 @@ private final class VideoThumbnailView: NSView {
         }
     }
 
-    func setInfo(name: String, duration: Double?, fallback: String) {
-        nameLabel.stringValue = name
+    func setDuration(_ duration: Double?, fallback: String) {
         self.duration = duration
         durationFallback = fallback
         updateInfo()
     }
 
     private func updateInfo(skimmingFrame: Int? = nil) {
-        updateNameVisibility()
         let time: String
         if let skimmingFrame, let duration, let times = SkimmingFrames.times(duration: duration),
            times.indices.contains(skimmingFrame) {
@@ -3316,19 +3306,20 @@ private final class VideoThumbnailView: NSView {
         if timeLabel.stringValue != time { timeLabel.stringValue = time }
     }
 
-    private func updateNameVisibility() {
-        let hidesName = showsName == false || isSkimming || bounds.width < Self.minimumWidthForName
-        if nameLabel.isHidden != hidesName { nameLabel.isHidden = hidesName }
+    /// While skimming, the time steps back so the frame reads cleanly.
+    private func dimInfo(_ dims: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.allowsImplicitAnimation = true
+            for view in [infoShade, timeGroup] {
+                view.animator().alphaValue = dims ? 0.35 : 1
+            }
+        }
     }
 
     private static func formattedTime(_ duration: Double) -> String {
         let seconds = max(0, Int(duration.rounded()))
         return String(format: "%d:%02d", seconds / 60, seconds % 60)
-    }
-
-    override func layout() {
-        super.layout()
-        updateNameVisibility()
     }
 
     /// Pixels on the frame's long edge, in points, that fill the square without softening.
@@ -3455,19 +3446,9 @@ private final class VideoThumbnailView: NSView {
         textShadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
         textShadow.shadowBlurRadius = 2
         textShadow.shadowOffset = NSSize(width: 0, height: -0.5)
-        for label in [nameLabel, timeLabel] {
-            label.wantsLayer = true
-            label.translatesAutoresizingMaskIntoConstraints = false
-            label.textColor = .white
-            label.shadow = textShadow
-            label.setContentHuggingPriority(.required, for: .vertical)
-        }
-        // Camera file names differ near their end, so the middle gives way.
-        nameLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        nameLabel.lineBreakMode = .byTruncatingMiddle
-        nameLabel.allowsExpansionToolTips = true
-        nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
-        nameLabel.isHidden = true
+        timeLabel.translatesAutoresizingMaskIntoConstraints = false
+        timeLabel.textColor = .white
+        timeLabel.shadow = textShadow
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
@@ -3488,7 +3469,6 @@ private final class VideoThumbnailView: NSView {
         infoShade.layer = shade
         infoShade.wantsLayer = true
         addSubview(infoShade)
-        addSubview(nameLabel)
         addSubview(timeGroup)
 
         NSLayoutConstraint.activate([
@@ -3514,9 +3494,6 @@ private final class VideoThumbnailView: NSView {
             infoShade.heightAnchor.constraint(equalToConstant: 26),
             timeGroup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
             timeGroup.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
-            nameLabel.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 6),
-            nameLabel.trailingAnchor.constraint(lessThanOrEqualTo: timeGroup.leadingAnchor, constant: -6),
-            nameLabel.firstBaselineAnchor.constraint(equalTo: timeLabel.firstBaselineAnchor),
         ])
     }
 

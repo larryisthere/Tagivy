@@ -933,9 +933,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.toggleAspectRatioGrid()
     }
 
-    @objc func toggleNamesOnThumbnails() {
+    @objc func toggleFileNames() {
         guard libraryCommandsAvailable else { return }
-        libraryViewController.toggleNamesOnThumbnails()
+        libraryViewController.toggleFileNames()
     }
 
     @objc func toggleSkimming() {
@@ -1117,8 +1117,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case #selector(toggleAspectRatioGrid):
             menuItem.state = libraryViewController.showsAspectRatioGrid ? .on : .off
             return libraryCommandsAvailable
-        case #selector(toggleNamesOnThumbnails):
-            menuItem.state = libraryViewController.showsNamesOnThumbnails ? .on : .off
+        case #selector(toggleFileNames):
+            menuItem.state = libraryViewController.showsFileNames ? .on : .off
             return libraryCommandsAvailable
         case #selector(toggleSkimming):
             menuItem.state = preferencesStore.skimmingEnabled ? .on : .off
