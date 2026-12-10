@@ -1071,9 +1071,21 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private func focusRootTagDraft(selectAll: Bool = true) {
         guard pendingRootTagDraft != nil else { return }
         for row in 0..<outlineView.numberOfRows where outlineView.item(atRow: row) is SidebarDraftTagNode {
-            outlineView.editColumn(0, row: row, with: nil, select: selectAll)
+            focusInlineField(atRow: row, selectAll: selectAll)
             return
         }
+    }
+
+    /// Starting to edit a field that is already being edited ends that editing first, which
+    /// resolves an empty New Tag draft as if the user had finished it; a reload and the command
+    /// that started the draft both ask for focus, so a field that has it is left alone.
+    private func focusInlineField(atRow row: Int, selectAll: Bool) {
+        if let cell = outlineView.view(atColumn: 0, row: row, makeIfNecessary: false) as? NSTableCellView,
+           let editor = cell.textField?.currentEditor(),
+           view.window?.firstResponder === editor {
+            return
+        }
+        outlineView.editColumn(0, row: row, with: nil, select: selectAll)
     }
 
     @objc private func toggleTagGroup(_ sender: Any?) {
@@ -1367,7 +1379,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private func focusInlineRename(selectAll: Bool) {
         guard let inlineRenameTarget,
               let row = row(for: inlineRenameTarget) else { return }
-        outlineView.editColumn(0, row: row, with: nil, select: selectAll)
+        focusInlineField(atRow: row, selectAll: selectAll)
     }
 
     private func inlineRenameField() -> NSTextField? {

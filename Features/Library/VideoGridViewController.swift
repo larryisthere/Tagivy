@@ -181,7 +181,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private var grouping = VideoGroupingPreference.standard
     private var collapsedGroupIDs = Set<String>()
     private var selectedVideoIDs = Set<String>()
-    private var selectionAnchorVideoID: String?
+    private var selectionAnchorVideoID: String? {
+        didSet { selectionLeadVideoID = nil }
+    }
+    /// The moving end of a range grown with Shift from the anchor, where the next Shift-key step starts.
+    private var selectionLeadVideoID: String?
     private var selectionGestureMode: SelectionGestureMode = .replacing
     /// A plain click on one of several selected videos narrows the selection to it right away, but a drag
     /// that starts from that click still carries all of them, as in Finder.
@@ -315,6 +319,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         collectionView.onSelectAll = { [weak self] in
             self?.selectAllVisibleVideos()
+        }
+        collectionView.onExtendSelection = { [weak self] key in
+            self?.extendSelection(key)
         }
         collectionView.onPointerMoved = { [weak self] in self?.refreshHover() }
         collectionView.onPinchStep = { [weak self] zoomsIn in
@@ -1630,6 +1637,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             .flatMap(indexPath(forVideoID:))
             .flatMap { visibleIndexPaths.firstIndex(of: $0) } ?? targetPosition
         selectionAnchorVideoID = video(at: visibleIndexPaths[anchorPosition])?.id
+        selectionLeadVideoID = selectedVideo.id
 
         let lowerBound = min(anchorPosition, targetPosition)
         let upperBound = max(anchorPosition, targetPosition)
@@ -1642,6 +1650,38 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         syncCollectionSelectionFromIDs()
         notifySelectionChanged()
         return true
+    }
+
+    /// Shift with Home, End, Page Up or Page Down: selects from the anchor to the first or last video,
+    /// or moves the far end of the range by a page, as Shift-click would.
+    private func extendSelection(_ key: VideoGridScrollKey) {
+        let visibleIndexPaths = visibleItemIndexPaths()
+        guard visibleIndexPaths.isEmpty == false else { return }
+        let position: (String?) -> Int? = { [weak self] id in
+            guard let self, let id, self.selectedVideoIDs.contains(id) else { return nil }
+            return self.indexPath(forVideoID: id).flatMap { visibleIndexPaths.firstIndex(of: $0) }
+        }
+        let anchorPosition = position(selectionAnchorVideoID)
+            ?? visibleIndexPaths.firstIndex { collectionView.selectionIndexPaths.contains($0) }
+        let leadPosition = position(selectionLeadVideoID) ?? anchorPosition
+        let frames = visibleIndexPaths.map {
+            collectionView.layoutAttributesForItem(at: $0)?.frame ?? .zero
+        }
+        let scrollView = collectionView.enclosingScrollView
+        let pageHeight = max((scrollView?.contentView.bounds.height ?? 0) - (scrollView?.verticalPageScroll ?? 0), 1)
+        guard let targetPosition = key.selectionTarget(
+            from: leadPosition ?? 0,
+            frames: frames,
+            pageHeight: pageHeight
+        ) else { return }
+        let anchor = anchorPosition ?? targetPosition
+        selectionAnchorVideoID = video(at: visibleIndexPaths[anchor])?.id
+        selectionLeadVideoID = video(at: visibleIndexPaths[targetPosition])?.id
+        let range = visibleIndexPaths[min(anchor, targetPosition)...max(anchor, targetPosition)]
+        selectedVideoIDs = Set(range.compactMap { video(at: $0)?.id })
+        syncCollectionSelectionFromIDs()
+        notifySelectionChanged()
+        collectionView.scrollToItems(at: [visibleIndexPaths[targetPosition]], scrollPosition: .nearestVerticalEdge)
     }
 
     private func makeContextMenuItem(title: String, action: Selector, isEnabled: Bool) -> NSMenuItem {
@@ -2523,6 +2563,7 @@ private final class VideoCollectionView: NSCollectionView {
     var onRemoveSelection: (() -> Void)?
     var onOpenSelection: (() -> Void)?
     var onSelectAll: (() -> Void)?
+    var onExtendSelection: ((VideoGridScrollKey) -> Void)?
     var onShortcutKey: ((NSEvent) -> Bool)?
     var onPointerMoved: (() -> Void)?
     private var pointerTrackingArea: NSTrackingArea?
@@ -2641,6 +2682,10 @@ private final class VideoCollectionView: NSCollectionView {
         }
         if let scrollKey = VideoGridScrollKey(event) {
             scroll(by: scrollKey)
+            return
+        }
+        if let extensionKey = VideoGridScrollKey.selectionExtension(event), let onExtendSelection {
+            onExtendSelection(extensionKey)
             return
         }
         let disallowedModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
@@ -2940,6 +2985,9 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
 
         filenameLabel.translatesAutoresizingMaskIntoConstraints = false
         filenameLabel.lineBreakMode = .byTruncatingMiddle
+        // As in Finder, the full name shows over the label only when it is cut short; a tooltip
+        // over the whole item covered the thumbnail while skimming and repeated the label.
+        filenameLabel.allowsExpansionToolTips = true
         filenameLabel.alignment = .center
         filenameLabel.font = .systemFont(ofSize: 12, weight: .medium)
 
@@ -3050,7 +3098,6 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         filenameLabel.stringValue = video.filename
         let duration = video.duration.map { formattedDuration($0) } ?? video.fileExtension.uppercased()
         detailLabel.stringValue = duration
-        view.toolTip = video.filename
     }
 
     override func viewDidLayout() {

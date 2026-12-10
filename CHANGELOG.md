@@ -25,6 +25,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Filters and smart filters can match videos by codec and by frame rate. Codec offers the codecs of the videos in your library, such as HEVC / H.265 or Apple ProRes 422. Frame rate takes a minimum and a maximum, like duration, with stops at common rates from 24 to 240 fps; each rate also covers its NTSC counterpart, so 30 fps finds 29.97 fps videos and 24 fps finds 23.976 fps ones. Videos whose codec or frame rate isn't known, such as ones Tagivy can't read yet, don't match. Smart filters that use these conditions don't open in earlier versions of Tagivy.
 - Videos can be grouped by orientation, codec, or frame rate. Orientation groups are always landscape, portrait, then square; codec groups are named as in Details and ordered A to Z or Z to A; frame rate groups fold NTSC rates into the rate they stand for, such as 29.97 fps into 30 fps, and put 120 fps and above together. Grouping by resolution uses the same tiers as the resolution filter: 720p or lower, 1080p, 1440p, 4K, and 8K. Videos whose value isn't known are grouped last. Each kind of grouping remembers its own order, as Finder does for each column: codecs start A to Z, the others newest or largest first.
 - View > Expand All Groups and Collapse All Groups open or close every group in the grid, and so does Option-clicking a group's title; both commands are also in a group title's shortcut menu.
+- In the video grid, Shift with Home or End selects every video from the selected one to the first or last video, and Shift with Page Up or Page Down extends the selection by a page, as in Finder's list view.
 - The Tags inspector lists the tags you assigned most recently first, under Recently Used, while the search field is empty. Down Arrow moves from the search field into the tag list. Return adds the tag named exactly as you typed it, or, when no tag has that name, creates it and adds it, as the line under the search field says; to pick a tag that only partly matches, press Down Arrow first. With nothing typed, Return adds the first listed tag the selected videos don't all have yet.
 
 ### Changed
@@ -37,6 +38,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Zooming the thumbnails animates as in Photos: thumbnails grow or shrink in place, and the selected video, or the one nearest the middle, stays where it is on screen.
 - Thumbnails sit directly on the window, as in Photos, without a gray card behind each one. A selected video has a ring in the accent color around its thumbnail and a highlighted name; the video under the pointer has a light gray ring. In Aspect Ratio Grid, each video is centered in its square and the ring follows its shape.
 - Removed videos shrink away as soon as you confirm, and the videos around them close the gap. Removing videos and undoing a removal no longer take seconds in large libraries.
+- Pointing at a video in the grid no longer shows its name in a tooltip over the thumbnail, which covered it while skimming. A name that's cut short under its thumbnail shows in full when you point at the name.
 - Results of a single action, such as removing videos or relinking a video, appear as a notice at the bottom of the window instead of a banner above the grid. After removing videos, the notice has an Undo button, and Edit > Undo still works after it closes. Notices slide up as they appear and down as they close.
 - A finished or cancelled import shows its result as a notice at the bottom of the window instead of a banner you close by hand; View in the notice shows the imported videos. The banner above the grid appears only while an import is in progress or when it fails.
 
@@ -49,6 +51,8 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Collapsed groups in the grid sit directly one under another, without empty space between them.
 - After View shows the videos you just imported, commands such as Remove from Library (Command-Delete) act on them right away.
 - Removing the last videos in Untagged or Unavailable Videos keeps the notice and its Undo button when Tagivy switches to All Videos because that list is now empty.
+- New Tag, from the File menu, the + button in the sidebar, or Shift-Command-N, waits for you to type the tag's name again instead of closing right away.
+- In Settings > Shortcuts, the list fits the window, so the button that restores a changed shortcut is always in view and the list no longer scrolls sideways.
 
 ## [1.0.18] - 2026-11-28
 
