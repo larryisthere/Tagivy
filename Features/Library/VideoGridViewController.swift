@@ -3317,12 +3317,8 @@ private final class VideoThumbnailView: NSView {
     }
 
     private func updateNameVisibility() {
-        let isTooNarrow = bounds.width < Self.minimumWidthForName
-        let hidesName = showsName == false || isSkimming || isTooNarrow
+        let hidesName = showsName == false || isSkimming || bounds.width < Self.minimumWidthForName
         if nameLabel.isHidden != hidesName { nameLabel.isHidden = hidesName }
-        // Too narrow for its name, the picture names the video when pointed at instead.
-        let toolTip = showsName && isTooNarrow ? nameLabel.stringValue : nil
-        if self.toolTip != toolTip { self.toolTip = toolTip }
     }
 
     private static func formattedTime(_ duration: Double) -> String {
