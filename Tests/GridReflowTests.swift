@@ -71,13 +71,13 @@ final class GridReflowTests: XCTestCase {
         defaults.set(180.0, forKey: "VideoGridItemWidth")
         let (grid, collection) = makeGrid(defaults: defaults, count: 12)
 
-        // 960 points for thumbnails: a saved 180-point width becomes 4 columns, applied without zooming.
+        // 960 points for thumbnails: a saved 180-point width becomes 5 columns, applied without zooming.
         let before = itemViews(collection).mapValues(\.frame)
-        XCTAssertEqual(grid.displayedColumnCount, 4)
+        XCTAssertEqual(grid.displayedColumnCount, 5)
         XCTAssertTrue(itemViews(collection).values.allSatisfy { $0.layer?.animationKeys() == nil })
 
         grid.zoomIn()
-        XCTAssertEqual(grid.displayedColumnCount, 3)
+        XCTAssertEqual(grid.displayedColumnCount, 4)
         let after = itemViews(collection)
         XCTAssertFalse(after.isEmpty)
         for (index, view) in after {
@@ -106,7 +106,7 @@ final class GridReflowTests: XCTestCase {
             let zoom = try XCTUnwrap(zoomGroup.animations?.first as? CABasicAnimation)
             let transform = try XCTUnwrap(zoom.fromValue as? NSValue).caTransform3DValue
             let picture = apply(transform, to: thumbnail.frame, position: GridReflow.position(of: thumbnailLayer, frame: thumbnail.frame))
-            XCTAssertEqual(picture, CGRect(x: 8, y: 8, width: start.width - 16, height: start.width - 16), accuracy: 0.5)
+            XCTAssertEqual(picture, CGRect(x: 6, y: 6, width: start.width - 12, height: start.width - 12), accuracy: 0.5)
             for label in view.subviews.compactMap({ $0 as? NSTextField }) {
                 let glide = try XCTUnwrap(label.layer?.animation(forKey: GridReflow.glideAnimationKey) as? CABasicAnimation)
                 XCTAssertEqual(glide.keyPath, "transform.translation")
