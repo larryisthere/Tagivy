@@ -320,6 +320,7 @@ enum MainMenu {
         menu.addItem(item(
             String(localized: "menu.view.aspectRatioGrid", defaultValue: "Aspect Ratio Grid"),
             #selector(MainMenuActions.toggleAspectRatioGrid),
+            "0", [.command, .option],
             target: target
         ))
         menu.addItem(item(

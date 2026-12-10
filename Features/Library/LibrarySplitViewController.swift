@@ -11,6 +11,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private static let searchItemIdentifier = NSToolbarItem.Identifier("LibrarySearch")
     private static let scanItemIdentifier = NSToolbarItem.Identifier("ScanForNewVideos")
     private static let zoomItemIdentifier = NSToolbarItem.Identifier("LibraryZoom")
+    private static let aspectRatioGridItemIdentifier = NSToolbarItem.Identifier("LibraryAspectRatioGrid")
     private static let zoomOutItemIdentifier = NSToolbarItem.Identifier("LibraryZoomOut")
     private static let zoomSliderItemIdentifier = NSToolbarItem.Identifier("LibraryZoomSlider")
     private static let zoomInItemIdentifier = NSToolbarItem.Identifier("LibraryZoomIn")
@@ -109,6 +110,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private weak var searchToolbarItem: NSSearchToolbarItem?
     private weak var scanToolbarButton: NSButton?
     private weak var zoomSlider: NSSlider?
+    private weak var aspectRatioGridButton: NSButton?
     private weak var zoomOutButton: NSButton?
     private weak var zoomInButton: NSButton?
     private weak var sidebarToggleButton: NSButton?
@@ -1306,6 +1308,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             .sidebarTrackingSeparator,
             Self.contextTitleItemIdentifier,
             .flexibleSpace,
+            Self.aspectRatioGridItemIdentifier,
             Self.zoomItemIdentifier,
             .space,
             Self.scanItemIdentifier,
@@ -1322,6 +1325,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             .sidebarTrackingSeparator,
             Self.contextTitleItemIdentifier,
             .flexibleSpace,
+            Self.aspectRatioGridItemIdentifier,
             Self.zoomItemIdentifier,
             .space,
             Self.scanItemIdentifier,
@@ -1392,6 +1396,23 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             return item
         case Self.zoomItemIdentifier:
             return makeZoomToolbarItem(identifier: itemIdentifier)
+        case Self.aspectRatioGridItemIdentifier:
+            let label = String(localized: "menu.view.aspectRatioGrid", defaultValue: "Aspect Ratio Grid")
+            let button = makeToolbarIconButton(
+                symbolName: "aspectratio",
+                label: label,
+                target: self,
+                action: #selector(toggleAspectRatioGridFromToolbar(_:)),
+                buttonType: .pushOnPushOff
+            )
+            button.state = showsAspectRatioGrid ? .on : .off
+            aspectRatioGridButton = button
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            item.label = label
+            item.paletteLabel = label
+            item.toolTip = label
+            item.view = button
+            return item
         default:
             return nil
         }
@@ -1399,7 +1420,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
-        case Self.searchItemIdentifier, Self.zoomItemIdentifier:
+        case Self.searchItemIdentifier, Self.zoomItemIdentifier, Self.aspectRatioGridItemIdentifier:
             true
         case Self.scanItemIdentifier:
             canScanForNewVideos
@@ -1753,7 +1774,14 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     /// Actual Size: as many columns as fit at the thumbnail size a new library starts with.
     func resetZoom() { videoGridViewController.resetZoom() }
     var showsAspectRatioGrid: Bool { videoGridViewController.showsAspectRatioGrid }
-    func toggleAspectRatioGrid() { videoGridViewController.toggleAspectRatioGrid() }
+    func toggleAspectRatioGrid() {
+        videoGridViewController.toggleAspectRatioGrid()
+        aspectRatioGridButton?.state = showsAspectRatioGrid ? .on : .off
+    }
+
+    @objc private func toggleAspectRatioGridFromToolbar(_ sender: NSButton) {
+        toggleAspectRatioGrid()
+    }
     var canExpandAllGroups: Bool { videoGridViewController.canExpandAllGroups }
     var canCollapseAllGroups: Bool { videoGridViewController.canCollapseAllGroups }
     func setAllGroupsExpanded(_ expanded: Bool) { videoGridViewController.setAllGroupsExpanded(expanded) }
