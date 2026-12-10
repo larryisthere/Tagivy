@@ -1794,7 +1794,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         for case let item as VideoCollectionViewItem in collectionView.visibleItems() {
             item.setShowsWholeFrame(showsAspectRatioGrid, animated: animates)
         }
-        relayoutKeepingVisibleVideo {}
+        relayoutKeepingVisibleVideo { _ in }
     }
 
     func toggleNamesOnThumbnails() {
