@@ -34,6 +34,7 @@ import AppKit
     func zoomOutThumbnails()
     func resetThumbnailSize()
     func toggleAspectRatioGrid()
+    func toggleFileNames()
     func toggleSkimming()
     func expandAllGroups()
     func collapseAllGroups()
@@ -320,6 +321,12 @@ enum MainMenu {
         menu.addItem(item(
             String(localized: "menu.view.aspectRatioGrid", defaultValue: "Aspect Ratio Grid"),
             #selector(MainMenuActions.toggleAspectRatioGrid),
+            "0", [.command, .option],
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.showFileNames", defaultValue: "Show File Names"),
+            #selector(MainMenuActions.toggleFileNames),
             target: target
         ))
         menu.addItem(item(
@@ -441,6 +448,7 @@ enum SidebarRenameKey {
 }
 
 /// Home, End, Page Up and Page Down scroll the grid without changing the selection, as in Finder.
+/// With Shift they extend the selection instead, to the first or last video or by a page.
 enum VideoGridScrollKey: Equatable {
     case top
     case bottom
@@ -453,8 +461,17 @@ enum VideoGridScrollKey: Equatable {
     static let pageDownKeyCode: UInt16 = 121
 
     init?(_ event: NSEvent) {
-        guard event.type == .keyDown,
-              event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return nil }
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return nil }
+        self.init(keyDown: event)
+    }
+
+    static func selectionExtension(_ event: NSEvent) -> VideoGridScrollKey? {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift else { return nil }
+        return VideoGridScrollKey(keyDown: event)
+    }
+
+    private init?(keyDown event: NSEvent) {
+        guard event.type == .keyDown else { return nil }
         switch event.keyCode {
         case Self.homeKeyCode: self = .top
         case Self.endKeyCode: self = .bottom
@@ -476,6 +493,33 @@ enum VideoGridScrollKey: Equatable {
         case .pageDown: target = current + page
         }
         return min(max(target, 0), maximum)
+    }
+
+    /// The position, among `frames` in grid order, that Shift with this key extends the selection
+    /// to from the video at `lead`: the first or last video, or the one about a page above or below
+    /// in the same column.
+    func selectionTarget(from lead: Int, frames: [NSRect], pageHeight: CGFloat) -> Int? {
+        guard frames.indices.contains(lead) else { return nil }
+        switch self {
+        case .top: return 0
+        case .bottom: return frames.count - 1
+        case .pageUp, .pageDown:
+            let leadFrame = frames[lead]
+            let targetY = self == .pageDown ? leadFrame.midY + pageHeight : leadFrame.midY - pageHeight
+            // The row nearest the target height without going past it, at least one row on; then the
+            // nearest column in it. At the first or last row the lead stays where it is.
+            let rowYs = Set(frames.map(\.midY))
+            let rowY: CGFloat
+            if self == .pageDown {
+                let below = rowYs.filter { $0 > leadFrame.midY }
+                rowY = below.filter { $0 <= targetY }.max() ?? below.min() ?? leadFrame.midY
+            } else {
+                let above = rowYs.filter { $0 < leadFrame.midY }
+                rowY = above.filter { $0 >= targetY }.min() ?? above.max() ?? leadFrame.midY
+            }
+            let row = frames.indices.filter { frames[$0].midY == rowY }
+            return row.min { abs(frames[$0].midX - leadFrame.midX) < abs(frames[$1].midX - leadFrame.midX) }
+        }
     }
 }
 

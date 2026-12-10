@@ -57,6 +57,29 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
     @available(*, unavailable)
     required init?(coder: NSCoder) { fatalError("init(coder:) has not been implemented") }
 
+    override func viewDidLayout() {
+        super.viewDidLayout()
+        fitColumnsToWidth()
+    }
+
+    /// The table never scrolls sideways: the Command column takes whatever width the fixed shortcut
+    /// columns leave, so the reset buttons at the trailing edge always stay in view. The scroller's
+    /// width, which depends on the user's scroll bar setting, is already left out of the clip view.
+    private func fitColumnsToWidth() {
+        guard let clipView = tableView.enclosingScrollView?.contentView,
+              let commandColumn = tableView.tableColumns.first(where: { $0.identifier == Column.command }),
+              tableView.numberOfColumns > 0 else { return }
+        let leadingInset = tableView.rect(ofColumn: 0).minX
+        let usedWidth = tableView.rect(ofColumn: tableView.numberOfColumns - 1).maxX + leadingInset
+        let overflow = usedWidth - clipView.bounds.width
+        guard abs(overflow) >= 1 else { return }
+        commandColumn.width = max(commandColumn.minWidth, commandColumn.width - overflow)
+    }
+
+    @objc private func clipViewFrameDidChange() {
+        fitColumnsToWidth()
+    }
+
     override func loadView() {
         let view = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 480))
         self.view = view
@@ -126,6 +149,15 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
         let scrollView = NSScrollView()
         scrollView.documentView = tableView
         scrollView.hasVerticalScroller = true
+        scrollView.hasHorizontalScroller = false
+        // A scroller that shows or hides as the list grows or shrinks changes the room for the columns.
+        scrollView.contentView.postsFrameChangedNotifications = true
+        NotificationCenter.default.addObserver(
+            self,
+            selector: #selector(clipViewFrameDidChange),
+            name: NSView.frameDidChangeNotification,
+            object: scrollView.contentView
+        )
         scrollView.borderType = .bezelBorder
         scrollView.autohidesScrollers = true
 

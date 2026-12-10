@@ -2,6 +2,17 @@ import XCTest
 @testable import Tagivy
 
 final class GridReflowTests: XCTestCase {
+    func testAspectRatioGridRowsAreAsTallAsTheirTallestPicture() {
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, 16.0 / 9]), 90)
+        // A wider picture in the row doesn't shrink it below the tallest one.
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, 2.39, 4.0 / 3]), 120)
+        // A portrait, square, or unknown shape keeps the row square.
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, 9.0 / 16]), 160)
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, 1]), 160)
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, nil]), 160)
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: []), 160)
+    }
+
     func testColumnCountFitsItemsWithSpacingBetweenThem() {
         XCTAssertEqual(GridReflow.columnCount(availableWidth: 1000, itemWidth: 180, interitemSpacing: 16), 5)
         XCTAssertEqual(GridReflow.columnCount(availableWidth: 4 * 180 + 3 * 16, itemWidth: 180, interitemSpacing: 16), 4)
@@ -205,6 +216,29 @@ final class GridReflowTests: XCTestCase {
     }
 
     @MainActor
+    func testHidingFileNamesLeavesNoRoomBelowThePicturesAndIsRemembered() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 12)
+        func itemSize(_ collection: NSCollectionView) throws -> NSSize {
+            try XCTUnwrap(collection.collectionViewLayout as? NSCollectionViewFlowLayout).itemSize
+        }
+        XCTAssertTrue(grid.showsFileNames)
+        let withNames = try itemSize(collection)
+
+        grid.toggleFileNames()
+        XCTAssertFalse(grid.showsFileNames)
+        let withoutNames = try itemSize(collection)
+        XCTAssertEqual(withoutNames.width, withNames.width)
+        XCTAssertLessThan(withoutNames.height, withNames.height)
+
+        let (reopened, reopenedCollection) = makeGrid(defaults: defaults, count: 12)
+        XCTAssertFalse(reopened.showsFileNames)
+        XCTAssertEqual(try itemSize(reopenedCollection), withoutNames)
+    }
+
+    @MainActor
     func testZoomAtTheTopKeepsTheTop() throws {
         let suiteName = "GridReflowTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
@@ -385,7 +419,9 @@ final class GridColumnZoomTests: XCTestCase {
 
         window.setContentSize(NSSize(width: 1300, height: 800))
         XCTAssertEqual(grid.displayedColumnCount, 3)
-        XCTAssertEqual(try itemWidth(grid), GridColumns.itemWidth(columns: 3, availableWidth: 1260, interitemSpacing: 16))
+        XCTAssertEqual(try itemWidth(grid), GridColumns.itemWidth(
+            columns: 3, availableWidth: 1260, interitemSpacing: Double(VideoGridViewController.interitemSpacing)
+        ))
 
         // Too narrow for 3 thumbnails of the minimum width: fewer columns, and 3 again when it widens.
         window.setContentSize(NSSize(width: 400, height: 800))
@@ -409,16 +445,16 @@ final class GridColumnZoomTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let grid = makeGrid(defaults: defaults, width: 1000).0
-        XCTAssertEqual(grid.displayedColumnCount, 4)
+        XCTAssertEqual(grid.displayedColumnCount, 5)
         XCTAssertFalse(grid.canResetZoom)
 
         grid.zoomOut()
-        XCTAssertEqual(grid.displayedColumnCount, 5)
+        XCTAssertEqual(grid.displayedColumnCount, 6)
         XCTAssertFalse(grid.canZoomOut)
         XCTAssertTrue(grid.canResetZoom)
 
         grid.resetZoom()
-        XCTAssertEqual(grid.displayedColumnCount, 4)
+        XCTAssertEqual(grid.displayedColumnCount, 5)
     }
 
     private func itemWidth(_ grid: VideoGridViewController) throws -> Double {

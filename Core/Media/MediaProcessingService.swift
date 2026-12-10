@@ -83,6 +83,13 @@ enum SkimmingFrames {
         return min(count - 1, max(0, Int((x / width * CGFloat(count)).rounded(.down))))
     }
 
+    /// The ready frame nearest to `index`, preferring the earlier one at equal distance, or nil when
+    /// none is ready. Frames that are slow to make, such as from MXF through a media extension, would
+    /// otherwise leave gaps where the thumbnail flashes back while the pointer moves.
+    static func nearestReady(to index: Int, ready: [Bool]) -> Int? {
+        ready.indices.filter { ready[$0] }.min { abs($0 - index) < abs($1 - index) }
+    }
+
     /// Where the frames are taken: the middle of each of `count` equal parts of the video, or nil
     /// for a video without a usable duration.
     static func times(duration: Double?) -> [CMTime]? {

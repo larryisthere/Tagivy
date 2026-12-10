@@ -224,3 +224,14 @@ enum GridColumns {
         Double(maximum + 1 - clamped(columns, maximum: maximum))
     }
 }
+
+/// In Aspect Ratio Grid each row is as tall as its tallest picture, so a row of landscape videos
+/// takes no more height than they need; a portrait or unknown shape keeps the row square.
+enum GridRowLayout {
+    static func slotHeight(slotWidth: Double, aspects: [Double?]) -> Double {
+        aspects.map { aspect -> Double in
+            guard let aspect, aspect > 1 else { return slotWidth }
+            return (slotWidth / aspect).rounded(.up)
+        }.max() ?? slotWidth
+    }
+}

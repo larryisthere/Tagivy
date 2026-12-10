@@ -106,6 +106,9 @@ struct VideoRevealRequest: Equatable, Sendable {
 @MainActor
 final class VideoGridViewController: NSViewController, NSCollectionViewDataSource, NSCollectionViewDelegate {
     static let contentLeadingInset: CGFloat = 20
+    /// Each item already keeps room around its picture for the selection ring, so the grid adds
+    /// nothing between items.
+    static let interitemSpacing: CGFloat = 0
 
     enum EmptyContent: Equatable {
         case importVideos, noMatches, hidden
@@ -128,12 +131,15 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private static let gridItemWidthDefaultsKey = "VideoGridItemWidth"
     private static let gridColumnCountDefaultsKey = "VideoGridColumnCount"
     private static let aspectRatioGridDefaultsKey = "VideoGridShowsAspectRatio"
+    private static let fileNamesDefaultsKey = "VideoGridShowsFileNames"
     static let defaultGridItemWidth = 180.0
     static let minimumGridItemWidth = 150.0
     static let maximumGridItemWidth = 280.0
     /// The cell's height beyond its width: the square picture is inset from the cell's sides and
     /// top, and the filename and duration sit below it.
-    private static let gridItemChromeHeight = 48.0
+    fileprivate static func gridItemChromeHeight(showsFileNames: Bool) -> Double {
+        showsFileNames ? 28 : 0
+    }
     private let defaults: UserDefaults
 
     private struct GroupSection {
@@ -181,7 +187,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private var grouping = VideoGroupingPreference.standard
     private var collapsedGroupIDs = Set<String>()
     private var selectedVideoIDs = Set<String>()
-    private var selectionAnchorVideoID: String?
+    private var selectionAnchorVideoID: String? {
+        didSet { selectionLeadVideoID = nil }
+    }
+    /// Where the next Shift-Page step starts.
+    private var selectionLeadVideoID: String?
     private var selectionGestureMode: SelectionGestureMode = .replacing
     /// A plain click on one of several selected videos narrows the selection to it right away, but a drag
     /// that starts from that click still carries all of them, as in Finder.
@@ -202,6 +212,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     var onZoomChanged: (() -> Void)?
     /// As in Photos' Aspect Ratio Grid: every video shown whole in its square, instead of filling it.
     private(set) lazy var showsAspectRatioGrid = defaults.bool(forKey: Self.aspectRatioGridDefaultsKey)
+    /// View → Show File Names: without them, only the pictures show and more rows fit.
+    private(set) lazy var showsFileNames = defaults.object(forKey: Self.fileNamesDefaultsKey) as? Bool ?? true
     /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
     var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)?
     /// The frames shown while skimming, made the first time the pointer rests on a thumbnail.
@@ -269,8 +281,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
         let layout = NSCollectionViewFlowLayout()
         layout.itemSize = gridItemSize(for: Self.persistedGridItemWidth(defaults: defaults))
-        layout.minimumInteritemSpacing = 16
-        layout.minimumLineSpacing = 20
+        layout.minimumInteritemSpacing = Self.interitemSpacing
+        layout.minimumLineSpacing = 4
         layout.sectionInset = NSEdgeInsets(top: 20, left: Self.contentLeadingInset, bottom: 20, right: 20)
         collectionView.collectionViewLayout = layout
         collectionView.postsFrameChangedNotifications = true
@@ -315,6 +327,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         collectionView.onSelectAll = { [weak self] in
             self?.selectAllVisibleVideos()
+        }
+        collectionView.onExtendSelection = { [weak self] key in
+            self?.extendSelection(key)
         }
         collectionView.onPointerMoved = { [weak self] in self?.refreshHover() }
         collectionView.onPinchStep = { [weak self] zoomsIn in
@@ -1084,6 +1099,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                         cell.sharpThumbnail = sharpThumbnail
                         cell.skimmingFrames = skimmingFrames
                         cell.setShowsWholeFrame(showsAspectRatioGrid, animated: false)
+                        cell.setShowsFileNames(showsFileNames)
                         cell.configure(with: video, thumbnailURL: thumbnailURL(video), refreshThumbnail: refreshThumbnail)
                     }
                     break
@@ -1192,6 +1208,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         item.sharpThumbnail = sharpThumbnail
         item.skimmingFrames = skimmingFrames
         item.setShowsWholeFrame(showsAspectRatioGrid, animated: false)
+        item.setShowsFileNames(showsFileNames)
         item.configure(with: video, thumbnailURL: thumbnailURL(video))
         return item
     }
@@ -1229,6 +1246,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         didSelectItemsAt indexPaths: Set<IndexPath>
     ) {
         guard isSynchronizingSelection == false else { return }
+        noteKeyboardSelectionChange(selected: indexPaths)
         let visibleIDs = Set(collectionView.selectionIndexPaths.compactMap { video(at: $0)?.id })
         if selectionGestureMode == .replacing {
             selectedVideoIDs = visibleIDs
@@ -1243,8 +1261,21 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         didDeselectItemsAt indexPaths: Set<IndexPath>
     ) {
         guard isSynchronizingSelection == false else { return }
+        noteKeyboardSelectionChange(selected: [])
         selectedVideoIDs.subtract(indexPaths.compactMap { video(at: $0)?.id })
         notifySelectionChanged()
+    }
+
+    /// Arrow keys move the selection inside the collection view: a plain arrow starts a new range from
+    /// the video it lands on, and Shift-arrow moves the range's far end away from any lead set earlier.
+    private func noteKeyboardSelectionChange(selected indexPaths: Set<IndexPath>) {
+        guard let event = NSApp.currentEvent, event.type == .keyDown else { return }
+        if event.modifierFlags.contains(.shift) == false,
+           indexPaths.count == 1, let indexPath = indexPaths.first, let video = video(at: indexPath) {
+            selectionAnchorVideoID = video.id
+        } else {
+            selectionLeadVideoID = nil
+        }
     }
 
     func collectionView(_ collectionView: NSCollectionView, pasteboardWriterForItemAt indexPath: IndexPath) -> NSPasteboardWriting? {
@@ -1630,6 +1661,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             .flatMap(indexPath(forVideoID:))
             .flatMap { visibleIndexPaths.firstIndex(of: $0) } ?? targetPosition
         selectionAnchorVideoID = video(at: visibleIndexPaths[anchorPosition])?.id
+        selectionLeadVideoID = selectedVideo.id
 
         let lowerBound = min(anchorPosition, targetPosition)
         let upperBound = max(anchorPosition, targetPosition)
@@ -1642,6 +1674,50 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         syncCollectionSelectionFromIDs()
         notifySelectionChanged()
         return true
+    }
+
+    /// Shift with Home, End, Page Up or Page Down: selects from the anchor to the first or last video,
+    /// or moves the far end of the range by a page, as Shift-click would.
+    private func extendSelection(_ key: VideoGridScrollKey) {
+        let visibleIndexPaths = visibleItemIndexPaths()
+        guard visibleIndexPaths.isEmpty == false else { return }
+        let position: (String?) -> Int? = { [weak self] id in
+            guard let self, let id, self.selectedVideoIDs.contains(id) else { return nil }
+            return self.indexPath(forVideoID: id).flatMap { visibleIndexPaths.firstIndex(of: $0) }
+        }
+        let anchorPosition = position(selectionAnchorVideoID)
+            ?? visibleIndexPaths.firstIndex { collectionView.selectionIndexPaths.contains($0) }
+        // Shift-arrow keys grow the range inside the collection view, so without a lead of our own the
+        // far end of the selected run that holds the anchor is where the range last grew to.
+        let leadPosition = position(selectionLeadVideoID) ?? anchorPosition.map { anchor -> Int in
+            let isSelected = { (index: Int) in
+                self.collectionView.selectionIndexPaths.contains(visibleIndexPaths[index])
+            }
+            var after = anchor
+            while after + 1 < visibleIndexPaths.count, isSelected(after + 1) { after += 1 }
+            var before = anchor
+            while before > 0, isSelected(before - 1) { before -= 1 }
+            return after - anchor >= anchor - before ? after : before
+        }
+        let frames = visibleIndexPaths.map {
+            collectionView.layoutAttributesForItem(at: $0)?.frame ?? .zero
+        }
+        let scrollView = collectionView.enclosingScrollView
+        let pageHeight = max((scrollView?.contentView.bounds.height ?? 0) - (scrollView?.verticalPageScroll ?? 0), 1)
+        guard let targetPosition = key.selectionTarget(
+            from: leadPosition ?? 0,
+            frames: frames,
+            pageHeight: pageHeight
+        ) else { return }
+        let anchor = anchorPosition ?? targetPosition
+        selectionAnchorVideoID = video(at: visibleIndexPaths[anchor])?.id
+        selectionLeadVideoID = video(at: visibleIndexPaths[targetPosition])?.id
+        let range = visibleIndexPaths[min(anchor, targetPosition)...max(anchor, targetPosition)]
+        selectedVideoIDs = Set(range.compactMap { video(at: $0)?.id })
+        syncCollectionSelectionFromIDs()
+        notifySelectionChanged()
+        // In a vertical grid, the horizontal edges are the top and bottom.
+        collectionView.scrollToItems(at: [visibleIndexPaths[targetPosition]], scrollPosition: .nearestHorizontalEdge)
     }
 
     private func makeContextMenuItem(title: String, action: Selector, isEnabled: Bool) -> NSMenuItem {
@@ -1717,6 +1793,38 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         for case let item as VideoCollectionViewItem in collectionView.visibleItems() {
             item.setShowsWholeFrame(showsAspectRatioGrid, animated: animates)
         }
+        relayoutKeepingVisibleVideo { _ in }
+    }
+
+    func toggleFileNames() {
+        showsFileNames.toggle()
+        defaults.set(showsFileNames, forKey: Self.fileNamesDefaultsKey)
+        for case let item as VideoCollectionViewItem in collectionView.visibleItems() {
+            item.setShowsFileNames(showsFileNames)
+        }
+        relayoutKeepingVisibleVideo { layout in
+            layout.itemSize = gridItemSize(for: layout.itemSize.width)
+        }
+    }
+
+    /// Item heights changed by a View option keep the video in view where it was, as zooming does.
+    private func relayoutKeepingVisibleVideo(_ change: (NSCollectionViewFlowLayout) -> Void) {
+        guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
+        let oldVisible = collectionView.visibleRect
+        let anchor = zoomAnchor(in: oldVisible)
+        change(layout)
+        layout.invalidateLayout()
+        layout.prepare()
+        scrollView.layoutSubtreeIfNeeded()
+        collectionView.layoutSubtreeIfNeeded()
+        if let anchor, let end = layout.layoutAttributesForItem(at: anchor.indexPath)?.frame {
+            let maxY = max(0, layout.collectionViewContentSize.height - oldVisible.height)
+            let targetY = min(max(0, end.midY - anchor.distanceFromTop), maxY)
+            if abs(targetY - oldVisible.minY) >= 0.5 {
+                collectionView.scroll(NSPoint(x: oldVisible.minX, y: targetY))
+            }
+        }
+        refreshHover()
     }
 
     var canZoomIn: Bool { availableGridWidth > 0 && displayedColumnCount > 1 }
@@ -1980,7 +2088,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private func gridItemSize(for width: Double) -> NSSize {
         NSSize(
             width: width,
-            height: ceil(width + Self.gridItemChromeHeight)
+            height: ceil(width + Self.gridItemChromeHeight(showsFileNames: showsFileNames))
         )
     }
 
@@ -2523,6 +2631,7 @@ private final class VideoCollectionView: NSCollectionView {
     var onRemoveSelection: (() -> Void)?
     var onOpenSelection: (() -> Void)?
     var onSelectAll: (() -> Void)?
+    var onExtendSelection: ((VideoGridScrollKey) -> Void)?
     var onShortcutKey: ((NSEvent) -> Bool)?
     var onPointerMoved: (() -> Void)?
     private var pointerTrackingArea: NSTrackingArea?
@@ -2643,6 +2752,10 @@ private final class VideoCollectionView: NSCollectionView {
             scroll(by: scrollKey)
             return
         }
+        if let extensionKey = VideoGridScrollKey.selectionExtension(event), let onExtendSelection {
+            onExtendSelection(extensionKey)
+            return
+        }
         let disallowedModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
         if event.charactersIgnoringModifiers == " ",
            event.modifierFlags.intersection(disallowedModifiers).isEmpty {
@@ -2655,11 +2768,16 @@ private final class VideoCollectionView: NSCollectionView {
 
 @MainActor
 private final class VideoCollectionViewItem: NSCollectionViewItem {
-    private static let inset: CGFloat = 8
-    private static let filenameGap: CGFloat = 14
-    private static let detailGap: CGFloat = 4
+    fileprivate static let inset: CGFloat = 6
+    /// The grid sets each item's height, so the picture takes what the name below it leaves.
+    private static func slotBottomMargin(showsFileNames: Bool) -> CGFloat {
+        CGFloat(VideoGridViewController.gridItemChromeHeight(showsFileNames: showsFileNames)) + inset
+    }
+    private var showsFileNames = true
+    private var slotBottomConstraint: NSLayoutConstraint?
+    private static let filenameGap: CGFloat = 10
     /// The selection ring sits this far outside the picture: a small gap, then the ring itself.
-    private static let ringOutset: CGFloat = 5
+    private static let ringOutset: CGFloat = 4
     private static let ringWidth: CGFloat = 3
     private static let filenamePillPadding = NSSize(width: 5, height: 1)
 
@@ -2669,7 +2787,6 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     )
     private let filenamePillView = SelectionHighlightView(style: .fill)
     private let filenameLabel = NSTextField(labelWithString: "")
-    private let detailLabel = NSTextField(labelWithString: "")
     /// The square every picture is placed in, so labels line up across a row whatever the picture's shape.
     private let pictureSlot = NSLayoutGuide()
     private var pictureConstraints: [NSLayoutConstraint] = []
@@ -2715,21 +2832,20 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     /// Where the picture and labels sit in a cell of `size`, as the constraints lay them out.
     private func contentFrames(forCellSize size: NSSize) -> [(NSView, NSRect)] {
         let width = size.width - 2 * Self.inset
-        let slot = NSRect(x: Self.inset, y: Self.inset, width: width, height: width)
+        let slot = NSRect(
+            x: Self.inset, y: Self.inset, width: width,
+            height: size.height - Self.slotBottomMargin(showsFileNames: showsFileNames) - Self.inset
+        )
         let thumbnail = Self.pictureFrame(in: slot, aspect: shownAspect)
         let ring = thumbnail.insetBy(dx: -Self.ringOutset, dy: -Self.ringOutset)
         let filename = NSRect(
             x: Self.inset, y: slot.maxY + Self.filenameGap,
             width: width, height: filenameLabel.frame.height
         )
-        let detail = NSRect(
-            x: Self.inset, y: filename.maxY + Self.detailGap,
-            width: width, height: detailLabel.frame.height
-        )
         let pill = filename.insetBy(dx: 0, dy: -Self.filenamePillPadding.height)
         return [
             (thumbnailView, thumbnail), (selectionRingView, ring),
-            (filenamePillView, pill), (filenameLabel, filename), (detailLabel, detail),
+            (filenamePillView, pill), (filenameLabel, filename),
         ]
     }
 
@@ -2785,6 +2901,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
             guard let contentLayer = content.layer else { continue }
             if content === thumbnailView || content === selectionRingView {
                 GridReflow.zoom(contentLayer, from: drawn, to: content.frame)
+                if content === thumbnailView { thumbnailView.fadeInInfoAfterZoom() }
             } else {
                 GridReflow.glide(
                     contentLayer,
@@ -2798,7 +2915,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     private func cancelZoom() {
         for layer in [
             view.layer, thumbnailView.layer, selectionRingView.layer,
-            filenamePillView.layer, filenameLabel.layer, detailLabel.layer,
+            filenamePillView.layer, filenameLabel.layer,
         ] {
             layer?.removeAnimation(forKey: GridReflow.glideAnimationKey)
         }
@@ -2861,9 +2978,11 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         startSkimmingIfNeeded()
         let offset = pointer.x - picture.minX
         let index = SkimmingFrames.index(forX: offset, width: picture.width)
+        let shown = SkimmingFrames.nearestReady(to: index, ready: skimFrames.map { $0 != nil })
         thumbnailView.showSkimmingFrame(
-            skimFrames.indices.contains(index) ? skimFrames[index] : nil,
-            progress: offset / picture.width
+            shown.flatMap { skimFrames[$0] },
+            progress: offset / picture.width,
+            frameIndex: shown ?? index
         )
     }
 
@@ -2940,31 +3059,27 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
 
         filenameLabel.translatesAutoresizingMaskIntoConstraints = false
         filenameLabel.lineBreakMode = .byTruncatingMiddle
+        // As in Finder, the full name shows over the label only when it is cut short; a tooltip
+        // over the whole item covered the thumbnail while skimming and repeated the label.
+        filenameLabel.allowsExpansionToolTips = true
         filenameLabel.alignment = .center
         filenameLabel.font = .systemFont(ofSize: 12, weight: .medium)
 
-        detailLabel.translatesAutoresizingMaskIntoConstraints = false
-        detailLabel.textColor = .secondaryLabelColor
-        detailLabel.alignment = .center
-        detailLabel.font = .systemFont(ofSize: 11)
 
         // Own layers, so a zoom can move the text without stretching it with the cell.
         filenameLabel.wantsLayer = true
-        detailLabel.wantsLayer = true
 
         container.addLayoutGuide(pictureSlot)
         container.addSubview(thumbnailView)
         container.addSubview(selectionRingView)
         container.addSubview(filenamePillView)
         container.addSubview(filenameLabel)
-        container.addSubview(detailLabel)
         let ring = Self.ringOutset
         let pill = Self.filenamePillPadding
         NSLayoutConstraint.activate([
             pictureSlot.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.inset),
             pictureSlot.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
             pictureSlot.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
-            pictureSlot.heightAnchor.constraint(equalTo: pictureSlot.widthAnchor),
             selectionRingView.leadingAnchor.constraint(equalTo: thumbnailView.leadingAnchor, constant: -ring),
             selectionRingView.trailingAnchor.constraint(equalTo: thumbnailView.trailingAnchor, constant: ring),
             selectionRingView.topAnchor.constraint(equalTo: thumbnailView.topAnchor, constant: -ring),
@@ -2978,11 +3093,13 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
             filenamePillView.trailingAnchor.constraint(equalTo: filenameLabel.trailingAnchor, constant: pill.width),
             filenamePillView.topAnchor.constraint(equalTo: filenameLabel.topAnchor, constant: -pill.height),
             filenamePillView.bottomAnchor.constraint(equalTo: filenameLabel.bottomAnchor, constant: pill.height),
-            detailLabel.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
-            detailLabel.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
-            detailLabel.topAnchor.constraint(equalTo: filenameLabel.bottomAnchor, constant: Self.detailGap),
-            detailLabel.bottomAnchor.constraint(lessThanOrEqualTo: container.bottomAnchor, constant: -Self.inset),
         ])
+        let slotBottom = pictureSlot.bottomAnchor.constraint(
+            equalTo: container.bottomAnchor,
+            constant: -Self.slotBottomMargin(showsFileNames: showsFileNames)
+        )
+        slotBottom.isActive = true
+        slotBottomConstraint = slotBottom
         updatePictureConstraints()
         view = container
         updateSelectionAppearance()
@@ -3048,9 +3165,15 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         thumbnailView.orientation = VideoOrientation(width: video.width, height: video.height)
         refreshPictureAspect()
         filenameLabel.stringValue = video.filename
-        let duration = video.duration.map { formattedDuration($0) } ?? video.fileExtension.uppercased()
-        detailLabel.stringValue = duration
-        view.toolTip = video.filename
+        thumbnailView.setDuration(video.duration, fallback: video.fileExtension.uppercased())
+    }
+
+    func setShowsFileNames(_ showsFileNames: Bool) {
+        loadViewIfNeeded()
+        guard self.showsFileNames != showsFileNames else { return }
+        self.showsFileNames = showsFileNames
+        slotBottomConstraint?.constant = -Self.slotBottomMargin(showsFileNames: showsFileNames)
+        updateSelectionAppearance()
     }
 
     override func viewDidLayout() {
@@ -3112,18 +3235,14 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         }
     }
 
-    private func formattedDuration(_ duration: Double) -> String {
-        let seconds = max(0, Int(duration.rounded()))
-        return String(format: "%d:%02d", seconds / 60, seconds % 60)
-    }
-
     private func updateSelectionAppearance() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
         let looksSelected = looksSelected
         selectionRingView.isHidden = looksSelected == false && isHovered == false
         selectionRingView.isEmphasized = looksSelected
-        filenamePillView.isHidden = looksSelected == false
+        filenameLabel.isHidden = showsFileNames == false
+        filenamePillView.isHidden = looksSelected == false || showsFileNames == false
         filenameLabel.textColor = looksSelected ? .alternateSelectedControlTextColor : .labelColor
         CATransaction.commit()
     }
@@ -3135,8 +3254,16 @@ private final class VideoThumbnailView: NSView {
     private let offlineOverlayView = NSView()
     private let offlineBadgeView = NSView()
     private let statusIcon = NSImageView()
-    private let portraitBadgeView = NSView()
     private let skimmingView = SkimmingFrameView()
+    private let infoShade = NSView()
+    private let portraitIcon = NSImageView()
+    private let timeLabel = NSTextField(labelWithString: "")
+    private let timeGroup = NSStackView()
+    private var duration: Double?
+    private var durationFallback = ""
+    private var isSkimming = false {
+        didSet { if isSkimming != oldValue { dimInfo(isSkimming) } }
+    }
 
     private(set) var image: CGImage?
     static let cornerRadius: CGFloat = 6
@@ -3146,6 +3273,53 @@ private final class VideoThumbnailView: NSView {
     /// Set from the video's dimensions, which may be known before its image arrives.
     var orientation: VideoOrientation? {
         didSet { updatePortraitBadge() }
+    }
+
+    /// A zoom scales the picture's layer, text included, so the text sits out the zoom and fades back.
+    func fadeInInfoAfterZoom() {
+        for layer in [infoShade.layer, timeGroup.layer] {
+            guard let layer else { continue }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.beginTime = CACurrentMediaTime() + GridReflow.zoomDuration
+            fade.duration = 0.15
+            fade.fillMode = .backwards
+            layer.add(fade, forKey: "infoAfterZoom")
+        }
+    }
+
+    func setDuration(_ duration: Double?, fallback: String) {
+        self.duration = duration
+        durationFallback = fallback
+        updateInfo()
+    }
+
+    private func updateInfo(skimmingFrame: Int? = nil) {
+        let time: String
+        if let skimmingFrame, let duration, let times = SkimmingFrames.times(duration: duration),
+           times.indices.contains(skimmingFrame) {
+            time = Self.formattedTime(times[skimmingFrame].seconds)
+        } else {
+            time = duration.map(Self.formattedTime) ?? durationFallback
+        }
+        if timeLabel.stringValue != time { timeLabel.stringValue = time }
+    }
+
+    /// While skimming, the time steps back so the frame reads cleanly.
+    private func dimInfo(_ dims: Bool) {
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.allowsImplicitAnimation = true
+            for view in [infoShade, timeGroup] {
+                view.animator().alphaValue = dims ? 0.35 : 1
+            }
+        }
+    }
+
+    private static func formattedTime(_ duration: Double) -> String {
+        let seconds = max(0, Int(duration.rounded()))
+        return String(format: "%d:%02d", seconds / 60, seconds % 60)
     }
 
     /// Pixels on the frame's long edge, in points, that fill the square without softening.
@@ -3166,17 +3340,21 @@ private final class VideoThumbnailView: NSView {
 
     /// Shows a skimming frame over the thumbnail, with how far into the video it is, or the thumbnail
     /// again for nil.
-    func showSkimmingFrame(_ frame: CGImage?, progress: CGFloat) {
+    func showSkimmingFrame(_ frame: CGImage?, progress: CGFloat, frameIndex: Int = 0) {
         guard let frame else {
             skimmingView.hide()
+            isSkimming = false
+            updateInfo()
             return
         }
         skimmingView.show(frame, progress: progress, scale: window?.backingScaleFactor ?? 2)
+        isSkimming = true
+        updateInfo(skimmingFrame: frameIndex)
     }
 
     /// A cropped square hides which way the video runs; the whole frame already shows it.
     private func updatePortraitBadge() {
-        portraitBadgeView.isHidden = showsWholeFrame || orientation != .portrait
+        portraitIcon.isHidden = showsWholeFrame || orientation != .portrait
     }
 
     /// The film symbol marks a video that has no preview. While one may still arrive the
@@ -3258,21 +3436,40 @@ private final class VideoThumbnailView: NSView {
         addSubview(offlineBadgeView)
 
         let portraitLabel = String(localized: "filter.orientation.portrait", defaultValue: "Portrait")
-        let portraitIcon = NSImageView(image: NSImage(
-            systemSymbolName: "rectangle.portrait",
-            accessibilityDescription: portraitLabel
-        ) ?? NSImage())
-        portraitIcon.translatesAutoresizingMaskIntoConstraints = false
-        portraitIcon.symbolConfiguration = .init(pointSize: 10, weight: .semibold)
+        portraitIcon.image = NSImage(systemSymbolName: "rectangle.portrait", accessibilityDescription: portraitLabel)
+        portraitIcon.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
         portraitIcon.contentTintColor = .white
         portraitIcon.toolTip = portraitLabel
-        portraitBadgeView.translatesAutoresizingMaskIntoConstraints = false
-        portraitBadgeView.wantsLayer = true
-        portraitBadgeView.layer?.cornerRadius = 4
-        portraitBadgeView.layer?.backgroundColor = NSColor.black.withAlphaComponent(0.55).cgColor
-        portraitBadgeView.isHidden = true
-        portraitBadgeView.addSubview(portraitIcon)
-        addSubview(portraitBadgeView)
+        portraitIcon.isHidden = true
+
+        let textShadow = NSShadow()
+        textShadow.shadowColor = NSColor.black.withAlphaComponent(0.6)
+        textShadow.shadowBlurRadius = 2
+        textShadow.shadowOffset = NSSize(width: 0, height: -0.5)
+        timeLabel.translatesAutoresizingMaskIntoConstraints = false
+        timeLabel.textColor = .white
+        timeLabel.shadow = textShadow
+        timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
+        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
+
+        timeGroup.addArrangedSubview(portraitIcon)
+        timeGroup.addArrangedSubview(timeLabel)
+        timeGroup.translatesAutoresizingMaskIntoConstraints = false
+        timeGroup.orientation = .horizontal
+        timeGroup.spacing = 3
+        timeGroup.alignment = .centerY
+        timeGroup.detachesHiddenViews = true
+        timeGroup.wantsLayer = true
+
+        infoShade.translatesAutoresizingMaskIntoConstraints = false
+        let shade = CAGradientLayer()
+        shade.colors = [NSColor.black.withAlphaComponent(0).cgColor, NSColor.black.withAlphaComponent(0.35).cgColor]
+        shade.startPoint = CGPoint(x: 0.5, y: 1)
+        shade.endPoint = CGPoint(x: 0.5, y: 0)
+        infoShade.layer = shade
+        infoShade.wantsLayer = true
+        addSubview(infoShade)
+        addSubview(timeGroup)
 
         NSLayoutConstraint.activate([
             placeholderView.centerXAnchor.constraint(equalTo: centerXAnchor),
@@ -3291,12 +3488,12 @@ private final class VideoThumbnailView: NSView {
             statusIcon.centerYAnchor.constraint(equalTo: offlineBadgeView.centerYAnchor),
             statusIcon.widthAnchor.constraint(equalToConstant: 16),
             statusIcon.heightAnchor.constraint(equalToConstant: 15),
-            portraitBadgeView.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
-            portraitBadgeView.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -6),
-            portraitBadgeView.widthAnchor.constraint(equalToConstant: 18),
-            portraitBadgeView.heightAnchor.constraint(equalToConstant: 18),
-            portraitIcon.centerXAnchor.constraint(equalTo: portraitBadgeView.centerXAnchor),
-            portraitIcon.centerYAnchor.constraint(equalTo: portraitBadgeView.centerYAnchor),
+            infoShade.leadingAnchor.constraint(equalTo: leadingAnchor),
+            infoShade.trailingAnchor.constraint(equalTo: trailingAnchor),
+            infoShade.bottomAnchor.constraint(equalTo: bottomAnchor),
+            infoShade.heightAnchor.constraint(equalToConstant: 26),
+            timeGroup.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -6),
+            timeGroup.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -5),
         ])
     }
 
@@ -3772,6 +3969,27 @@ struct VideoGroupBucket {
 }
 
 extension VideoGridViewController: NSCollectionViewDelegateFlowLayout {
+    func collectionView(
+        _ collectionView: NSCollectionView,
+        layout collectionViewLayout: NSCollectionViewLayout,
+        sizeForItemAt indexPath: IndexPath
+    ) -> NSSize {
+        guard let layout = collectionViewLayout as? NSCollectionViewFlowLayout else { return .zero }
+        let size = layout.itemSize
+        guard showsAspectRatioGrid, sections.indices.contains(indexPath.section) else { return size }
+        let videos = sections[indexPath.section].videos
+        guard videos.indices.contains(indexPath.item) else { return size }
+        let columns = max(1, columnCount(in: layout, itemWidth: size.width))
+        let rowStart = indexPath.item / columns * columns
+        let row = videos[rowStart..<min(rowStart + columns, videos.count)]
+        let slotWidth = size.width - 2 * VideoCollectionViewItem.inset
+        let slotHeight = GridRowLayout.slotHeight(slotWidth: Double(slotWidth), aspects: row.map { video in
+            guard let width = video.width, let height = video.height, width > 0, height > 0 else { return nil }
+            return Double(width) / Double(height)
+        })
+        return NSSize(width: size.width, height: size.height - slotWidth + CGFloat(slotHeight))
+    }
+
     /// A collapsed group is its header alone, so collapsed groups sit one under another.
     func collectionView(
         _ collectionView: NSCollectionView,

@@ -190,8 +190,27 @@ final class MainMenuTests: XCTestCase {
         for (code, key) in keys {
             XCTAssertEqual(VideoGridScrollKey(try keyEvent(code, modifiers: [.function])), key)
             XCTAssertNil(VideoGridScrollKey(try keyEvent(code, modifiers: [.function, .shift])))
+            XCTAssertEqual(VideoGridScrollKey.selectionExtension(try keyEvent(code, modifiers: [.function, .shift])), key)
+            XCTAssertNil(VideoGridScrollKey.selectionExtension(try keyEvent(code, modifiers: [.function])))
+            XCTAssertNil(VideoGridScrollKey.selectionExtension(try keyEvent(code, modifiers: [.function, .shift, .command])))
         }
         XCTAssertNil(VideoGridScrollKey(try keyEvent(VideoGridOpenKey.downArrowKeyCode)))
+    }
+
+    func testShiftPageKeysExtendTheSelectionByAPageInTheSameColumn() {
+        // Three columns, four rows of 100pt cells, top-down as in a flipped grid.
+        let frames = (0..<12).map { NSRect(x: CGFloat($0 % 3) * 100, y: CGFloat($0 / 3) * 100, width: 100, height: 100) }
+        XCTAssertEqual(VideoGridScrollKey.top.selectionTarget(from: 7, frames: frames, pageHeight: 250), 0)
+        XCTAssertEqual(VideoGridScrollKey.bottom.selectionTarget(from: 1, frames: frames, pageHeight: 250), 11)
+        // From the middle of the second row, a 250pt page lands two rows down in the same column.
+        XCTAssertEqual(VideoGridScrollKey.pageDown.selectionTarget(from: 4, frames: frames, pageHeight: 250), 10)
+        XCTAssertEqual(VideoGridScrollKey.pageUp.selectionTarget(from: 10, frames: frames, pageHeight: 250), 4)
+        // A page past either end stops at the last or first row.
+        XCTAssertEqual(VideoGridScrollKey.pageDown.selectionTarget(from: 8, frames: frames, pageHeight: 250), 11)
+        XCTAssertEqual(VideoGridScrollKey.pageUp.selectionTarget(from: 2, frames: frames, pageHeight: 250), 2)
+        // A page shorter than a row still moves one row.
+        XCTAssertEqual(VideoGridScrollKey.pageDown.selectionTarget(from: 4, frames: frames, pageHeight: 40), 7)
+        XCTAssertEqual(VideoGridScrollKey.pageUp.selectionTarget(from: 4, frames: frames, pageHeight: 40), 1)
     }
 
     func testGridPageScrollingStaysInsideTheContent() {
