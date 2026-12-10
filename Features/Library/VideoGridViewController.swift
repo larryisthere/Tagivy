@@ -137,7 +137,6 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     static let maximumGridItemWidth = 280.0
     /// The cell's height beyond its width: the square picture is inset from the cell's sides and
     /// top, and the filename and duration sit below it.
-    /// Below each picture: its name, unless names show on the thumbnails.
     fileprivate static func gridItemChromeHeight(namesOnThumbnails: Bool) -> Double {
         namesOnThumbnails ? 0 : 28
     }
@@ -1795,7 +1794,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         for case let item as VideoCollectionViewItem in collectionView.visibleItems() {
             item.setShowsWholeFrame(showsAspectRatioGrid, animated: animates)
         }
-        collectionView.collectionViewLayout?.invalidateLayout()
+        relayoutKeepingVisibleVideo {}
     }
 
     func toggleNamesOnThumbnails() {
@@ -1804,8 +1803,29 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         for case let item as VideoCollectionViewItem in collectionView.visibleItems() {
             item.setShowsNamesOnThumbnails(showsNamesOnThumbnails)
         }
+        relayoutKeepingVisibleVideo { layout in
+            layout.itemSize = gridItemSize(for: layout.itemSize.width)
+        }
+    }
+
+    /// Item heights changed by a View option keep the video in view where it was, as zooming does.
+    private func relayoutKeepingVisibleVideo(_ change: (NSCollectionViewFlowLayout) -> Void) {
         guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
-        layout.itemSize = gridItemSize(for: layout.itemSize.width)
+        let oldVisible = collectionView.visibleRect
+        let anchor = zoomAnchor(in: oldVisible)
+        change(layout)
+        layout.invalidateLayout()
+        layout.prepare()
+        scrollView.layoutSubtreeIfNeeded()
+        collectionView.layoutSubtreeIfNeeded()
+        if let anchor, let end = layout.layoutAttributesForItem(at: anchor.indexPath)?.frame {
+            let maxY = max(0, layout.collectionViewContentSize.height - oldVisible.height)
+            let targetY = min(max(0, end.midY - anchor.distanceFromTop), maxY)
+            if abs(targetY - oldVisible.minY) >= 0.5 {
+                collectionView.scroll(NSPoint(x: oldVisible.minX, y: targetY))
+            }
+        }
+        refreshHover()
     }
 
     var canZoomIn: Bool { availableGridWidth > 0 && displayedColumnCount > 1 }
@@ -2883,6 +2903,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
             guard let contentLayer = content.layer else { continue }
             if content === thumbnailView || content === selectionRingView {
                 GridReflow.zoom(contentLayer, from: drawn, to: content.frame)
+                if content === thumbnailView { thumbnailView.fadeInInfoAfterZoom() }
             } else {
                 GridReflow.glide(
                     contentLayer,
@@ -2962,7 +2983,8 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         let shown = SkimmingFrames.nearestReady(to: index, ready: skimFrames.map { $0 != nil })
         thumbnailView.showSkimmingFrame(
             shown.flatMap { skimFrames[$0] },
-            progress: offset / picture.width
+            progress: offset / picture.width,
+            frameIndex: shown ?? index
         )
     }
 
@@ -3236,12 +3258,11 @@ private final class VideoThumbnailView: NSView {
     private let offlineBadgeView = NSView()
     private let statusIcon = NSImageView()
     private let skimmingView = SkimmingFrameView()
-    /// Along the bottom of the picture: a faint shade, the name on the left, and on the right a
-    /// portrait mark and the duration, or while skimming, the time shown.
     private let infoShade = NSView()
     private let nameLabel = NSTextField(labelWithString: "")
     private let portraitIcon = NSImageView()
     private let timeLabel = NSTextField(labelWithString: "")
+    private let timeGroup = NSStackView()
     private var duration: Double?
     private var durationFallback = ""
     private var isSkimming = false
@@ -3262,6 +3283,20 @@ private final class VideoThumbnailView: NSView {
         didSet { updateInfo() }
     }
 
+    /// A zoom scales the picture's layer, text included, so the text sits out the zoom and fades back.
+    func fadeInInfoAfterZoom() {
+        for layer in [infoShade.layer, nameLabel.layer, timeGroup.layer] {
+            guard let layer else { continue }
+            let fade = CABasicAnimation(keyPath: "opacity")
+            fade.fromValue = 0
+            fade.toValue = 1
+            fade.beginTime = CACurrentMediaTime() + GridReflow.zoomDuration
+            fade.duration = 0.15
+            fade.fillMode = .backwards
+            layer.add(fade, forKey: "infoAfterZoom")
+        }
+    }
+
     func setInfo(name: String, duration: Double?, fallback: String) {
         nameLabel.stringValue = name
         self.duration = duration
@@ -3269,11 +3304,12 @@ private final class VideoThumbnailView: NSView {
         updateInfo()
     }
 
-    private func updateInfo(skimmingProgress: CGFloat? = nil) {
+    private func updateInfo(skimmingFrame: Int? = nil) {
         updateNameVisibility()
         let time: String
-        if let skimmingProgress, let duration {
-            time = Self.formattedTime(duration * Double(min(max(skimmingProgress, 0), 1)))
+        if let skimmingFrame, let duration, let times = SkimmingFrames.times(duration: duration),
+           times.indices.contains(skimmingFrame) {
+            time = Self.formattedTime(times[skimmingFrame].seconds)
         } else {
             time = duration.map(Self.formattedTime) ?? durationFallback
         }
@@ -3281,8 +3317,12 @@ private final class VideoThumbnailView: NSView {
     }
 
     private func updateNameVisibility() {
-        let hidesName = showsName == false || isSkimming || bounds.width < Self.minimumWidthForName
+        let isTooNarrow = bounds.width < Self.minimumWidthForName
+        let hidesName = showsName == false || isSkimming || isTooNarrow
         if nameLabel.isHidden != hidesName { nameLabel.isHidden = hidesName }
+        // Too narrow for its name, the picture names the video when pointed at instead.
+        let toolTip = showsName && isTooNarrow ? nameLabel.stringValue : nil
+        if self.toolTip != toolTip { self.toolTip = toolTip }
     }
 
     private static func formattedTime(_ duration: Double) -> String {
@@ -3313,7 +3353,7 @@ private final class VideoThumbnailView: NSView {
 
     /// Shows a skimming frame over the thumbnail, with how far into the video it is, or the thumbnail
     /// again for nil.
-    func showSkimmingFrame(_ frame: CGImage?, progress: CGFloat) {
+    func showSkimmingFrame(_ frame: CGImage?, progress: CGFloat, frameIndex: Int = 0) {
         guard let frame else {
             skimmingView.hide()
             isSkimming = false
@@ -3322,7 +3362,7 @@ private final class VideoThumbnailView: NSView {
         }
         skimmingView.show(frame, progress: progress, scale: window?.backingScaleFactor ?? 2)
         isSkimming = true
-        updateInfo(skimmingProgress: progress)
+        updateInfo(skimmingFrame: frameIndex)
     }
 
     /// A cropped square hides which way the video runs; the whole frame already shows it.
@@ -3420,6 +3460,7 @@ private final class VideoThumbnailView: NSView {
         textShadow.shadowBlurRadius = 2
         textShadow.shadowOffset = NSSize(width: 0, height: -0.5)
         for label in [nameLabel, timeLabel] {
+            label.wantsLayer = true
             label.translatesAutoresizingMaskIntoConstraints = false
             label.textColor = .white
             label.shadow = textShadow
@@ -3428,17 +3469,20 @@ private final class VideoThumbnailView: NSView {
         // Camera file names differ near their end, so the middle gives way.
         nameLabel.font = .systemFont(ofSize: 11, weight: .medium)
         nameLabel.lineBreakMode = .byTruncatingMiddle
+        nameLabel.allowsExpansionToolTips = true
         nameLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
         nameLabel.isHidden = true
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
-        let timeGroup = NSStackView(views: [portraitIcon, timeLabel])
+        timeGroup.addArrangedSubview(portraitIcon)
+        timeGroup.addArrangedSubview(timeLabel)
         timeGroup.translatesAutoresizingMaskIntoConstraints = false
         timeGroup.orientation = .horizontal
         timeGroup.spacing = 3
         timeGroup.alignment = .centerY
         timeGroup.detachesHiddenViews = true
+        timeGroup.wantsLayer = true
 
         infoShade.translatesAutoresizingMaskIntoConstraints = false
         let shade = CAGradientLayer()
