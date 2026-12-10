@@ -2,6 +2,17 @@ import XCTest
 @testable import Tagivy
 
 final class GridReflowTests: XCTestCase {
+    func testAspectRatioGridRowsAreAsTallAsTheirTallestPicture() {
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, 16.0 / 9]), 90)
+        // A wider picture in the row doesn't shrink it below the tallest one.
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, 2.39, 4.0 / 3]), 120)
+        // A portrait, square, or unknown shape keeps the row square.
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, 9.0 / 16]), 160)
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, 1]), 160)
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: [16.0 / 9, nil]), 160)
+        XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: []), 160)
+    }
+
     func testColumnCountFitsItemsWithSpacingBetweenThem() {
         XCTAssertEqual(GridReflow.columnCount(availableWidth: 1000, itemWidth: 180, interitemSpacing: 16), 5)
         XCTAssertEqual(GridReflow.columnCount(availableWidth: 4 * 180 + 3 * 16, itemWidth: 180, interitemSpacing: 16), 4)

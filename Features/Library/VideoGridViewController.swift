@@ -136,7 +136,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     static let maximumGridItemWidth = 280.0
     /// The cell's height beyond its width: the square picture is inset from the cell's sides and
     /// top, and the filename and duration sit below it.
-    private static let gridItemChromeHeight = 48.0
+    fileprivate static let gridItemChromeHeight = 48.0
     private let defaults: UserDefaults
 
     private struct GroupSection {
@@ -1786,6 +1786,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         for case let item as VideoCollectionViewItem in collectionView.visibleItems() {
             item.setShowsWholeFrame(showsAspectRatioGrid, animated: animates)
         }
+        collectionView.collectionViewLayout?.invalidateLayout()
     }
 
     var canZoomIn: Bool { availableGridWidth > 0 && displayedColumnCount > 1 }
@@ -2729,7 +2730,10 @@ private final class VideoCollectionView: NSCollectionView {
 
 @MainActor
 private final class VideoCollectionViewItem: NSCollectionViewItem {
-    private static let inset: CGFloat = 8
+    fileprivate static let inset: CGFloat = 8
+    /// Below the picture: the labels, then the item's own margin. The grid sets each item's height,
+    /// square in most rows and shorter in a row of landscape videos in Aspect Ratio Grid.
+    private static let slotBottomMargin = CGFloat(VideoGridViewController.gridItemChromeHeight) + inset
     private static let filenameGap: CGFloat = 14
     private static let detailGap: CGFloat = 4
     /// The selection ring sits this far outside the picture: a small gap, then the ring itself.
@@ -2789,7 +2793,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
     /// Where the picture and labels sit in a cell of `size`, as the constraints lay them out.
     private func contentFrames(forCellSize size: NSSize) -> [(NSView, NSRect)] {
         let width = size.width - 2 * Self.inset
-        let slot = NSRect(x: Self.inset, y: Self.inset, width: width, height: width)
+        let slot = NSRect(x: Self.inset, y: Self.inset, width: width, height: size.height - Self.slotBottomMargin - Self.inset)
         let thumbnail = Self.pictureFrame(in: slot, aspect: shownAspect)
         let ring = thumbnail.insetBy(dx: -Self.ringOutset, dy: -Self.ringOutset)
         let filename = NSRect(
@@ -3042,7 +3046,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
             pictureSlot.topAnchor.constraint(equalTo: container.topAnchor, constant: Self.inset),
             pictureSlot.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: Self.inset),
             pictureSlot.trailingAnchor.constraint(equalTo: container.trailingAnchor, constant: -Self.inset),
-            pictureSlot.heightAnchor.constraint(equalTo: pictureSlot.widthAnchor),
+            pictureSlot.bottomAnchor.constraint(equalTo: container.bottomAnchor, constant: -Self.slotBottomMargin),
             selectionRingView.leadingAnchor.constraint(equalTo: thumbnailView.leadingAnchor, constant: -ring),
             selectionRingView.trailingAnchor.constraint(equalTo: thumbnailView.trailingAnchor, constant: ring),
             selectionRingView.topAnchor.constraint(equalTo: thumbnailView.topAnchor, constant: -ring),
@@ -3849,6 +3853,27 @@ struct VideoGroupBucket {
 }
 
 extension VideoGridViewController: NSCollectionViewDelegateFlowLayout {
+    func collectionView(
+        _ collectionView: NSCollectionView,
+        layout collectionViewLayout: NSCollectionViewLayout,
+        sizeForItemAt indexPath: IndexPath
+    ) -> NSSize {
+        guard let layout = collectionViewLayout as? NSCollectionViewFlowLayout else { return .zero }
+        let size = layout.itemSize
+        guard showsAspectRatioGrid, sections.indices.contains(indexPath.section) else { return size }
+        let videos = sections[indexPath.section].videos
+        guard videos.indices.contains(indexPath.item) else { return size }
+        let columns = max(1, columnCount(in: layout, itemWidth: size.width))
+        let rowStart = indexPath.item / columns * columns
+        let row = videos[rowStart..<min(rowStart + columns, videos.count)]
+        let slotWidth = size.width - 2 * VideoCollectionViewItem.inset
+        let slotHeight = GridRowLayout.slotHeight(slotWidth: Double(slotWidth), aspects: row.map { video in
+            guard let width = video.width, let height = video.height, width > 0, height > 0 else { return nil }
+            return Double(width) / Double(height)
+        })
+        return NSSize(width: size.width, height: size.height - slotWidth + CGFloat(slotHeight))
+    }
+
     /// A collapsed group is its header alone, so collapsed groups sit one under another.
     func collectionView(
         _ collectionView: NSCollectionView,
