@@ -106,6 +106,9 @@ struct VideoRevealRequest: Equatable, Sendable {
 @MainActor
 final class VideoGridViewController: NSViewController, NSCollectionViewDataSource, NSCollectionViewDelegate {
     static let contentLeadingInset: CGFloat = 20
+    /// Each item already keeps room around its picture for the selection ring, so the grid adds
+    /// little more between items.
+    static let interitemSpacing: CGFloat = 4
 
     enum EmptyContent: Equatable {
         case importVideos, noMatches, hidden
@@ -273,9 +276,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
         let layout = NSCollectionViewFlowLayout()
         layout.itemSize = gridItemSize(for: Self.persistedGridItemWidth(defaults: defaults))
-        // Each item already keeps room around its picture for the selection ring, so the grid adds
-        // little more between items.
-        layout.minimumInteritemSpacing = 4
+        layout.minimumInteritemSpacing = Self.interitemSpacing
         layout.minimumLineSpacing = 8
         layout.sectionInset = NSEdgeInsets(top: 20, left: Self.contentLeadingInset, bottom: 20, right: 20)
         collectionView.collectionViewLayout = layout

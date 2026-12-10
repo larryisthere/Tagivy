@@ -385,7 +385,9 @@ final class GridColumnZoomTests: XCTestCase {
 
         window.setContentSize(NSSize(width: 1300, height: 800))
         XCTAssertEqual(grid.displayedColumnCount, 3)
-        XCTAssertEqual(try itemWidth(grid), GridColumns.itemWidth(columns: 3, availableWidth: 1260, interitemSpacing: 16))
+        XCTAssertEqual(try itemWidth(grid), GridColumns.itemWidth(
+            columns: 3, availableWidth: 1260, interitemSpacing: Double(VideoGridViewController.interitemSpacing)
+        ))
 
         // Too narrow for 3 thumbnails of the minimum width: fewer columns, and 3 again when it widens.
         window.setContentSize(NSSize(width: 400, height: 800))
@@ -409,16 +411,16 @@ final class GridColumnZoomTests: XCTestCase {
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
         defer { defaults.removePersistentDomain(forName: suiteName) }
         let grid = makeGrid(defaults: defaults, width: 1000).0
-        XCTAssertEqual(grid.displayedColumnCount, 4)
+        XCTAssertEqual(grid.displayedColumnCount, 5)
         XCTAssertFalse(grid.canResetZoom)
 
         grid.zoomOut()
-        XCTAssertEqual(grid.displayedColumnCount, 5)
+        XCTAssertEqual(grid.displayedColumnCount, 6)
         XCTAssertFalse(grid.canZoomOut)
         XCTAssertTrue(grid.canResetZoom)
 
         grid.resetZoom()
-        XCTAssertEqual(grid.displayedColumnCount, 4)
+        XCTAssertEqual(grid.displayedColumnCount, 5)
     }
 
     private func itemWidth(_ grid: VideoGridViewController) throws -> Double {
