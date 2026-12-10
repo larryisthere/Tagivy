@@ -107,8 +107,8 @@ struct VideoRevealRequest: Equatable, Sendable {
 final class VideoGridViewController: NSViewController, NSCollectionViewDataSource, NSCollectionViewDelegate {
     static let contentLeadingInset: CGFloat = 20
     /// Each item already keeps room around its picture for the selection ring, so the grid adds
-    /// little more between items.
-    static let interitemSpacing: CGFloat = 4
+    /// nothing between items.
+    static let interitemSpacing: CGFloat = 0
 
     enum EmptyContent: Equatable {
         case importVideos, noMatches, hidden
@@ -136,7 +136,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     static let maximumGridItemWidth = 280.0
     /// The cell's height beyond its width: the square picture is inset from the cell's sides and
     /// top, and the filename and duration sit below it.
-    fileprivate static let gridItemChromeHeight = 48.0
+    fileprivate static let gridItemChromeHeight = 44.0
     private let defaults: UserDefaults
 
     private struct GroupSection {
@@ -277,7 +277,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let layout = NSCollectionViewFlowLayout()
         layout.itemSize = gridItemSize(for: Self.persistedGridItemWidth(defaults: defaults))
         layout.minimumInteritemSpacing = Self.interitemSpacing
-        layout.minimumLineSpacing = 8
+        layout.minimumLineSpacing = 4
         layout.sectionInset = NSEdgeInsets(top: 20, left: Self.contentLeadingInset, bottom: 20, right: 20)
         collectionView.collectionViewLayout = layout
         collectionView.postsFrameChangedNotifications = true
@@ -2730,14 +2730,14 @@ private final class VideoCollectionView: NSCollectionView {
 
 @MainActor
 private final class VideoCollectionViewItem: NSCollectionViewItem {
-    fileprivate static let inset: CGFloat = 8
+    fileprivate static let inset: CGFloat = 6
     /// Below the picture: the labels, then the item's own margin. The grid sets each item's height,
     /// square in most rows and shorter in a row of landscape videos in Aspect Ratio Grid.
     private static let slotBottomMargin = CGFloat(VideoGridViewController.gridItemChromeHeight) + inset
-    private static let filenameGap: CGFloat = 14
+    private static let filenameGap: CGFloat = 10
     private static let detailGap: CGFloat = 4
     /// The selection ring sits this far outside the picture: a small gap, then the ring itself.
-    private static let ringOutset: CGFloat = 5
+    private static let ringOutset: CGFloat = 4
     private static let ringWidth: CGFloat = 3
     private static let filenamePillPadding = NSSize(width: 5, height: 1)
 

@@ -38,7 +38,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Zooming the thumbnails animates as in Photos: thumbnails grow or shrink in place, and the selected video, or the one nearest the middle, stays where it is on screen.
 - Thumbnails sit directly on the window, as in Photos, without a gray card behind each one. A selected video has a ring in the accent color around its thumbnail and a highlighted name; the video under the pointer has a light gray ring. In Aspect Ratio Grid, each video is centered in its square and the ring follows its shape.
 - Removed videos shrink away as soon as you confirm, and the videos around them close the gap. Removing videos and undoing a removal no longer take seconds in large libraries.
-- Thumbnails in the video grid sit closer together, so more videos fit in the window.
+- Thumbnails in the video grid sit closer together, with a tighter selection ring and name, so more videos fit in the window.
 - In Aspect Ratio Grid, each row is as tall as its tallest video, so rows of landscape videos no longer leave empty space above and below each picture and more of them fit in the window. A row with a portrait video stays square.
 - Aspect Ratio Grid has a button in the toolbar, next to the thumbnail size controls, and a shortcut: Option-Command-0.
 - Pointing at a video in the grid no longer shows its name in a tooltip over the thumbnail, which covered it while skimming. A name that's cut short under its thumbnail shows in full when you point at the name.
