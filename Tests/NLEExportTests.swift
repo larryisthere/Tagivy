@@ -134,6 +134,21 @@ final class NLEExportTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(plan.clip(id: "sunset")).keywords, ["海边"])
     }
 
+    // A manual collection is a set someone put together; it arrives as one bin in its own order.
+    func testManualCollectionBecomesOneBinInItsOrder() throws {
+        let plan = makePlan(name: "第 3 集", grouping: .inOrder, relations: [
+            ("waves", "people"), ("plain", nil), ("sunset", "coast"),
+        ])
+
+        XCTAssertEqual(plan.name, "第 3 集")
+        XCTAssertEqual(plan.root.name, "第 3 集")
+        XCTAssertEqual(plan.root.bins, [])
+        XCTAssertEqual(plan.root.clipIDs, ["waves", "plain", "sunset"])
+        XCTAssertEqual(plan.clips.map(\.id), ["waves", "plain", "sunset"])
+        XCTAssertEqual(plan.tagBins, [], "No keyword collections either")
+        XCTAssertEqual(try XCTUnwrap(plan.clip(id: "sunset")).tagNames, ["海边"])
+    }
+
     func testSeveralTagsBecomeSiblingBinsAndNestedChoicesAreNotRepeated() throws {
         let plan = makePlan(rootTagIDs: ["people", "travel", "coast"], relations: [
             ("sunset", "coast"), ("family", "people"),

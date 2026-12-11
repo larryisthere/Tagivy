@@ -2002,6 +2002,199 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(locations.filter(\.isPrimary).map(\.relativePath), ["Backup/Clip.mp4"])
     }
 
+    // MARK: Manual collections
+
+    private func makeManualCollection(_ name: String, id: String = UUID().uuidString) -> CollectionRecord {
+        CollectionRecord(
+            id: id,
+            libraryID: LibraryRecord.primaryID,
+            name: name,
+            kind: .manual,
+            rule: .standard,
+            sortOrder: 0,
+            createdAt: Date(timeIntervalSince1970: 1),
+            updatedAt: Date(timeIntervalSince1970: 1)
+        )
+    }
+
+    private func videoIDs(inCollection collectionID: String, sort: LibraryVideoSort = .standard, in store: DatabaseStore) async throws -> [String] {
+        try await store.fetchVideos(
+            libraryID: LibraryRecord.primaryID,
+            query: LibraryQueryRequest(
+                baseFilter: .collection(collectionID),
+                temporaryFilenameSearch: "",
+                rule: LibraryQueryRule(sort: sort)
+            )
+        ).map(\.id)
+    }
+
+    func testManualCollectionKeepsTheOrderVideosWereAddedInUntilAnotherSortIsChosen() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(["A/c.mp4", "A/a.mp4", "A/b.mp4", "A/d.mp4"], into: store)
+        let collection = makeManualCollection("Selects")
+        try await store.saveCollection(collection, memberships: [])
+
+        let first = try await store.addVideos([ids[2], ids[0]], toCollection: collection.id)
+        let second = try await store.addVideos([ids[0], ids[1], ids[1]], toCollection: collection.id)
+
+        XCTAssertEqual(first, [ids[2], ids[0]])
+        XCTAssertEqual(second, [ids[1]], "Videos already in it, and repeats, are left out")
+        let ordered = try await videoIDs(inCollection: collection.id, in: store)
+        XCTAssertEqual(ordered, [ids[2], ids[0], ids[1]])
+        let byName = try await videoIDs(
+            inCollection: collection.id,
+            sort: LibraryVideoSort(key: .filename, direction: .descending),
+            in: store
+        )
+        XCTAssertEqual(byName, [ids[0], ids[2], ids[1]])
+        let stored = try await store.fetchCollections(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(stored.map(\.kind), [.manual])
+    }
+
+    func testTakingVideosOutOfACollectionCanPutThemBackInTheirPlaces() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(["A/1.mp4", "A/2.mp4", "A/3.mp4"], into: store)
+        let collection = makeManualCollection("Selects")
+        try await store.saveCollection(collection, memberships: [])
+        _ = try await store.addVideos(ids, toCollection: collection.id)
+
+        let removed = try await store.removeVideos([ids[1]], fromCollection: collection.id)
+        let remaining = try await videoIDs(inCollection: collection.id, in: store)
+        try await store.restoreCollectionMemberships(removed)
+        let restored = try await videoIDs(inCollection: collection.id, in: store)
+        let library = try await store.fetchVideos(libraryID: LibraryRecord.primaryID)
+
+        XCTAssertEqual(remaining, [ids[0], ids[2]])
+        XCTAssertEqual(restored, ids)
+        XCTAssertEqual(library.count, 3, "Taking a video out of a collection keeps it in the library")
+    }
+
+    func testCollectionsShareOneSetOfNames() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let smart = CollectionRecord(
+            id: "smart",
+            libraryID: LibraryRecord.primaryID,
+            name: "Selects",
+            rule: .standard,
+            sortOrder: 0,
+            createdAt: Date(),
+            updatedAt: Date()
+        )
+        try await store.saveCollection(smart)
+
+        do {
+            try await store.saveCollection(makeManualCollection("selects"), memberships: [])
+            XCTFail("A manual collection took a smart collection's name")
+        } catch {}
+        XCTAssertEqual(CollectionNaming.uniqueName("Selects", existing: ["Selects", "Selects 2"]), "Selects 3")
+        XCTAssertEqual(CollectionNaming.uniqueName("Untitled Collection", existing: ["Selects"]), "Untitled Collection")
+    }
+
+    func testRemovedVideoComesBackToItsPlaceInEachCollection() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(["A/1.mp4", "A/2.mp4", "A/3.mp4"], into: store)
+        let collection = makeManualCollection("Selects")
+        try await store.saveCollection(collection, memberships: [])
+        _ = try await store.addVideos(ids, toCollection: collection.id)
+
+        let snapshot = try await store.removeVideos(ids: [ids[1]])
+        let whileRemoved = try await videoIDs(inCollection: collection.id, in: store)
+        _ = try await store.restoreVideos(snapshot)
+        let afterUndo = try await videoIDs(inCollection: collection.id, in: store)
+
+        XCTAssertEqual(whileRemoved, [ids[0], ids[2]])
+        XCTAssertEqual(afterUndo, ids)
+    }
+
+    func testMergedVideoTakesTheEarliestPlaceInACollectionAndUndoPutsEachBack() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(["A/Clip.mp4", "B/Other.mp4", "C/Clip.mp4"], into: store)
+        try setFingerprint("AA", of: ids[0], at: fixture.databaseURL)
+        try setFingerprint("AA", of: ids[2], at: fixture.databaseURL)
+        // The record with a tag stays; the other copy sits earlier in the collection.
+        let tagID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Kept", parentID: nil)
+        try await store.setTagAssignment(tagID: tagID, videoIDs: [ids[2]], enabled: true)
+        let selects = makeManualCollection("Selects")
+        let other = makeManualCollection("Other")
+        try await store.saveCollection(selects, memberships: [])
+        try await store.saveCollection(other, memberships: [])
+        _ = try await store.addVideos([ids[0], ids[1], ids[2]], toCollection: selects.id)
+        _ = try await store.addVideos([ids[0]], toCollection: other.id)
+
+        let snapshots = try await store.mergeDuplicateVideos(groups: [[ids[0], ids[2]]])
+        let mergedSelects = try await videoIDs(inCollection: selects.id, in: store)
+        let mergedOther = try await videoIDs(inCollection: other.id, in: store)
+        _ = try await store.undoDuplicateMerges(snapshots)
+        let restoredSelects = try await videoIDs(inCollection: selects.id, in: store)
+        let restoredOther = try await videoIDs(inCollection: other.id, in: store)
+
+        XCTAssertEqual(mergedSelects, [ids[2], ids[1]])
+        XCTAssertEqual(mergedOther, [ids[2]])
+        XCTAssertEqual(restoredSelects, ids)
+        XCTAssertEqual(restoredOther, [ids[0]])
+    }
+
+    @MainActor
+    func testCollectionChangesEachUndoThemselves() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(["A/1.mp4", "A/2.mp4", "A/3.mp4"], into: store)
+        let coordinator = LibraryAccessCoordinator(database: store)
+        func settle(_ condition: () async throws -> Bool) async throws {
+            var attempts = 0
+            while try await condition() == false, attempts < 500 {
+                attempts += 1
+                try await Task.sleep(nanoseconds: 10_000_000)
+            }
+            let satisfied = try await condition()
+            XCTAssertTrue(satisfied)
+        }
+        func members(_ id: String) async throws -> [String] {
+            try await videoIDs(inCollection: id, in: store)
+        }
+
+        var created: CollectionRecord?
+        coordinator.createManualCollection(name: "Selects", videoIDs: [ids[1], ids[0]]) { created = $0 }
+        try await settle { created != nil && coordinator.canUndoLastMutation }
+        let collection = try XCTUnwrap(created)
+        XCTAssertEqual(collection.kind, .manual)
+        XCTAssertEqual(collection.videoCount, 2)
+        let initial = try await members(collection.id)
+        XCTAssertEqual(initial, [ids[1], ids[0]])
+
+        var added = false
+        coordinator.addVideos([ids[2]], toCollection: collection.id) { added = $0 }
+        try await settle { added }
+        coordinator.undoLastMutation()
+        try await settle { try await members(collection.id) == [ids[1], ids[0]] }
+
+        var removed = false
+        coordinator.removeVideos([ids[1]], fromCollection: collection.id) { removed = $0 }
+        try await settle { removed }
+        coordinator.undoLastMutation()
+        try await settle { try await members(collection.id) == [ids[1], ids[0]] }
+
+        var deleted = false
+        coordinator.deleteCollection(id: collection.id) { deleted = $0 }
+        try await settle { deleted }
+        coordinator.undoLastMutation()
+        try await settle { try await members(collection.id) == [ids[1], ids[0]] }
+        let names = try await store.fetchCollections(libraryID: LibraryRecord.primaryID).map(\.name)
+        XCTAssertEqual(names, ["Selects"])
+    }
+
     private func makeLibraryRecord(name: String = "Videos") -> LibraryRecord {
         LibraryRecord(
             id: LibraryRecord.primaryID,

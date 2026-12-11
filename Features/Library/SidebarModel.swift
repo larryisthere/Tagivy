@@ -38,6 +38,8 @@ enum LibraryFilter: Equatable, Sendable {
     case duplicates
     case tag(String)
     case tags([String])
+    /// The videos someone put in a collection, by its ID.
+    case collection(String)
 
     static let recentlyAddedInterval: TimeInterval = 30 * 24 * 60 * 60
 }
@@ -100,7 +102,7 @@ final class SidebarFilterNode {
         case .recent: ShortcutHints.text(for: #selector(MainMenuActions.showRecentVideos), default: "⌘2")
         case .untagged: ShortcutHints.text(for: #selector(MainMenuActions.showUntaggedVideos), default: "⌘3")
         case .unavailable: ShortcutHints.text(for: #selector(MainMenuActions.showUnavailableVideos), default: "⌘4")
-        case .duplicates, .tag, .tags: nil
+        case .duplicates, .tag, .tags, .collection: nil
         }
     }
 

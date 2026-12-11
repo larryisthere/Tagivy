@@ -350,6 +350,22 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         shortcutStore.onChange.append { [weak self] in
             self?.shortcutsDidChange()
         }
+        MainMenu.manualCollections = { [weak self] in
+            self?.libraryViewController.manualCollections ?? []
+        }
+        libraryViewController.onCreateManualCollection = { [weak self] name, videoIDs, completion in
+            guard let coordinator = self?.libraryAccessCoordinator else {
+                completion(nil)
+                return
+            }
+            coordinator.createManualCollection(name: name, videoIDs: videoIDs, completion: completion)
+        }
+        libraryViewController.onAddVideosToCollection = { [weak self] collection, videoIDs in
+            self?.addVideos(videoIDs, to: collection)
+        }
+        libraryViewController.onRemoveVideosFromCollection = { [weak self] collection, videoIDs in
+            self?.libraryAccessCoordinator?.removeVideos(videoIDs, fromCollection: collection.id)
+        }
         libraryViewController.onGridShortcutKey = { [weak self] event, videoIDs in
             self?.performGridShortcut(event, videoIDs: videoIDs) ?? false
         }
@@ -1088,6 +1104,31 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.beginCreatingRootTag()
     }
 
+    @objc func newCollection() {
+        guard libraryCommandsAvailable, databaseStore != nil else { return }
+        libraryViewController.createCollection()
+    }
+
+    @objc func addSelectedVideosToCollection(_ sender: NSMenuItem) {
+        guard libraryCommandsAvailable, let collectionID = sender.representedObject as? String else { return }
+        libraryViewController.addSelectedVideos(toCollectionID: collectionID)
+    }
+
+    @objc func removeSelectedVideosFromCollection() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.removeSelectedVideosFromCollection()
+    }
+
+    private func addVideos(_ videoIDs: [String], to collection: CollectionRecord) {
+        libraryAccessCoordinator?.addVideos(videoIDs, toCollection: collection.id) { [weak self] succeeded in
+            guard let self, succeeded, lockCoordinator.state == .unlocked,
+                  let window = windowController.window else { return }
+            _ = TransientNotice.show(in: window, title: videoIDs.count == 1
+                ? String(localized: "collection.added.single", defaultValue: "Added to “\(collection.name)”")
+                : String(localized: "collection.added.multiple", defaultValue: "Added \(videoIDs.count) videos to “\(collection.name)”"))
+        }
+    }
+
     @objc func focusFilenameSearch() {
         guard lockCoordinator.state == .unlocked else { return }
         libraryViewController.focusFilenameSearch()
@@ -1238,6 +1279,15 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                 || (libraryCommandsAvailable && libraryViewController.canQuickLookSelectedVideos)
         case #selector(addTagsToSelectedVideos):
             return libraryCommandsAvailable && libraryViewController.canFocusTagInputForSelection
+        case #selector(newCollection):
+            menuItem.title = menuItem.keyEquivalent.isEmpty
+                ? String(localized: "collection.new", defaultValue: "New Collection")
+                : libraryViewController.newCollectionTitle
+            return libraryCommandsAvailable && databaseStore != nil && libraryViewController.canCreateCollection
+        case #selector(addSelectedVideosToCollection(_:)):
+            return libraryCommandsAvailable && libraryViewController.hasSelectedVideos
+        case #selector(removeSelectedVideosFromCollection):
+            return libraryCommandsAvailable && libraryViewController.canRemoveSelectedVideosFromCollection
         case #selector(removeSelectedVideos):
             if let title = libraryViewController.removeSelectedVideosTitle {
                 menuItem.title = title

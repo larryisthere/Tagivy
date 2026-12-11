@@ -60,6 +60,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
     var resolveVideosInScopes: @MainActor ([VideoScope]) async -> ResolvedVideos = { _ in .empty }
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
+    /// Videos dropped on a manual collection.
+    var onAddVideosToCollection: (CollectionRecord, [String]) -> Void = { _, _ in }
     /// Select All while the sidebar has focus selects the videos in the grid, as in Finder and Photos.
     var canSelectAllVideos: () -> Bool = { false }
     var onSelectAllVideos: () -> Void = {}
@@ -307,6 +309,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func selectFilter(_ filter: LibraryFilter) {
         loadViewIfNeeded()
+        if case let .collection(collectionID) = filter {
+            selectCollection(id: collectionID)
+            return
+        }
         guard let row = (0..<outlineView.numberOfRows).first(where: { row in
             (outlineView.item(atRow: row) as? SidebarFilterNode)?.filter == filter
         }) else { return }
@@ -545,7 +551,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 cell.textField?.stringValue = name
             }
             cell.imageView?.image = sidebarSymbol(
-                named: "line.3.horizontal.decrease.circle",
+                named: collection.collection.kind == .manual ? "rectangle.stack" : "line.3.horizontal.decrease.circle",
                 description: name
             )
             if inlineRenameTarget != .collection(collection.collection.id) {
@@ -708,7 +714,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
         if info.draggingPasteboard.availableType(from: [Self.videoPasteboardType]) != nil,
-           item is TagNode,
+           item is TagNode || (item as? CollectionNode)?.collection.kind == .manual,
            index == NSOutlineViewDropOnItemIndex {
             return .copy
         }
@@ -729,6 +735,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
            index == NSOutlineViewDropOnItemIndex,
            let rawVideoIDs = info.draggingPasteboard.string(forType: Self.videoPasteboardType) {
             onAssignVideos(target.tag, rawVideoIDs.split(separator: "\n").map(String.init))
+            return true
+        }
+        if let target = (item as? CollectionNode)?.collection,
+           target.kind == .manual,
+           index == NSOutlineViewDropOnItemIndex,
+           let rawVideoIDs = info.draggingPasteboard.string(forType: Self.videoPasteboardType) {
+            onAddVideosToCollection(target, rawVideoIDs.split(separator: "\n").map(String.init))
             return true
         }
         guard let rawTagIDs = info.draggingPasteboard.string(forType: Self.tagPasteboardType) else { return false }
@@ -986,10 +999,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         if collections.isEmpty == false {
             groups.append(SidebarGroupNode(
                 kind: .collections,
-                title: String(
-                    localized: "smartCollection.group",
-                    defaultValue: "Smart Collections"
-                ),
+                title: String(localized: "collection.group", defaultValue: "Collections"),
                 children: collections.map(CollectionNode.init)
             ))
         }
@@ -1243,6 +1253,12 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         onCreateTag(cleanName, nil)
     }
 
+    /// Puts a collection's name in an editing field, as right after creating it.
+    func beginRenamingCollection(id: String) {
+        guard let collection = collections.first(where: { $0.id == id }) else { return }
+        beginRenamingCollection(collection)
+    }
+
     private func beginRenamingCollection(_ collection: CollectionRecord) {
         beginInlineRename(.collection(collection.id), currentName: collection.name)
     }
@@ -1311,7 +1327,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             guard hasDuplicateName == false else {
                 keepInlineRenameActive(message: String(
                     localized: "smartCollection.name.duplicate",
-                    defaultValue: "A smart collection with this name already exists."
+                    defaultValue: "A collection with this name already exists."
                 ))
                 return
             }

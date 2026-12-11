@@ -116,10 +116,18 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     }
 
     enum EmptyContent: Equatable {
-        case importVideos, noMatches, hidden
+        case importVideos, noMatches, emptyCollection, hidden
 
-        static func resolve(libraryAvailable: Bool, hasConstraints: Bool, libraryCount: Int) -> Self {
+        /// - Parameter showsWholeManualCollection: a manual collection is shown with no search or filter
+        ///   narrowing it, so an empty grid means nothing was put in it yet.
+        static func resolve(
+            libraryAvailable: Bool,
+            hasConstraints: Bool,
+            libraryCount: Int,
+            showsWholeManualCollection: Bool = false
+        ) -> Self {
             guard libraryAvailable else { return .hidden }
+            if showsWholeManualCollection { return .emptyCollection }
             return !hasConstraints && libraryCount == 0 ? .importVideos : .noMatches
         }
     }
@@ -232,6 +240,13 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         didSet { if skimsVideos != oldValue { refreshHover() } }
     }
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
+    /// The manual collections the shortcut menu offers to add the selection to.
+    var manualCollections: () -> [CollectionRecord] = { [] }
+    /// The manual collection being shown, whose videos Delete takes out of it.
+    var currentManualCollection: () -> CollectionRecord? = { nil }
+    /// Adds the selection to a manual collection by ID, or to a new one for nil.
+    var onAddSelectionToCollection: (String?) -> Void = { _ in }
+    var onRemoveSelectionFromCollection: () -> Void = {}
     /// A key press in the grid and the selected videos' ids; returns whether a shortcut used it.
     var onShortcutKey: ((NSEvent, () -> [String]) -> Bool)?
     /// Remove's current shortcut, shown on the Remove items of the grid's shortcut menus.
@@ -330,6 +345,13 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         collectionView.onRemoveSelection = { [weak self] in
             self?.requestRemoveSelectedVideos()
+        }
+        // In a manual collection, Delete takes the selection out of it, as in a Photos album;
+        // Command-Delete still removes videos from the library.
+        collectionView.onDeleteKey = { [weak self] in
+            guard let self, currentManualCollection() != nil, selectedVideoIDs.isEmpty == false else { return false }
+            onRemoveSelectionFromCollection()
+            return true
         }
         collectionView.onOpenSelection = { [weak self] in
             self?.openSelectedVideos()
@@ -1428,6 +1450,12 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             emptyTitleLabel.stringValue = String(localized: "library.noMatches", defaultValue: "No Matching Videos")
             emptyDetailLabel.stringValue = String(localized: "library.noMatches.detail",
                                                   defaultValue: "Try a different search or change the filters.")
+        case .emptyCollection:
+            emptyTitleLabel.stringValue = String(localized: "collection.empty", defaultValue: "No Videos in This Collection")
+            emptyDetailLabel.stringValue = String(
+                localized: "collection.empty.detail",
+                defaultValue: "Drag videos onto the collection in the sidebar, or choose Video > Add to Collection."
+            )
         }
     }
 
@@ -1572,6 +1600,14 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             isEnabled: selected.isEmpty == false
         ))
         menu.addItem(.separator())
+        menu.addItem(addToCollectionMenuItem())
+        if currentManualCollection() != nil {
+            menu.addItem(makeContextMenuItem(
+                title: String(localized: "collection.removeVideos", defaultValue: "Remove from Collection"),
+                action: #selector(removeFromCollectionFromContextMenu(_:)),
+                isEnabled: selected.isEmpty == false
+            ))
+        }
         menu.addItem(EditorExportMenu.item(
             scope: nil,
             isEnabled: true,
@@ -1590,6 +1626,45 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         removeItem.isEnabled = selectedCount > 0
         menu.addItem(removeItem)
         return menu
+    }
+
+    /// Add to Collection: each manual collection other than the one shown, then New Collection.
+    private func addToCollectionMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(
+            title: String(localized: "collection.addVideos", defaultValue: "Add to Collection"),
+            action: nil,
+            keyEquivalent: ""
+        )
+        let submenu = NSMenu(title: item.title)
+        submenu.autoenablesItems = false
+        let shownID = currentManualCollection()?.id
+        let targets = manualCollections().filter { $0.id != shownID }
+        for collection in targets {
+            let collectionItem = makeContextMenuItem(
+                title: collection.name,
+                action: #selector(addToCollectionFromContextMenu(_:)),
+                isEnabled: true
+            )
+            collectionItem.representedObject = collection.id
+            collectionItem.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
+            submenu.addItem(collectionItem)
+        }
+        if targets.isEmpty == false { submenu.addItem(.separator()) }
+        submenu.addItem(makeContextMenuItem(
+            title: String(localized: "collection.new", defaultValue: "New Collection"),
+            action: #selector(addToCollectionFromContextMenu(_:)),
+            isEnabled: true
+        ))
+        item.submenu = submenu
+        return item
+    }
+
+    @objc private func addToCollectionFromContextMenu(_ sender: NSMenuItem) {
+        onAddSelectionToCollection(sender.representedObject as? String)
+    }
+
+    @objc private func removeFromCollectionFromContextMenu(_ sender: NSMenuItem) {
+        onRemoveSelectionFromCollection()
     }
 
     @objc private func exportToEditorFromContextMenu(_ sender: NSMenuItem) {
@@ -2730,6 +2805,8 @@ private final class VideoCollectionView: NSCollectionView {
     var onPreviewSelection: (() -> Void)?
     var onSelectionGesture: ((IndexPath?, NSEvent.ModifierFlags) -> Bool)?
     var onRemoveSelection: (() -> Void)?
+    /// Delete or Forward Delete without modifiers; returns whether it was used.
+    var onDeleteKey: (() -> Bool)?
     var onOpenSelection: (() -> Void)?
     var onSelectAll: (() -> Void)?
     var onExtendSelection: ((VideoGridScrollKey) -> Void)?
@@ -2843,6 +2920,9 @@ private final class VideoCollectionView: NSCollectionView {
         let modifiers = event.modifierFlags.intersection(relevantModifiers)
         if event.keyCode == 51, modifiers == [.command] {
             onRemoveSelection?()
+            return
+        }
+        if event.keyCode == 51 || event.keyCode == 117, modifiers.isEmpty, onDeleteKey?() == true {
             return
         }
         if VideoGridOpenKey.matches(event) {

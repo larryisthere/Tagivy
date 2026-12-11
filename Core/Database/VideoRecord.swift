@@ -324,10 +324,19 @@ struct RemovedVideoTagRelation: Equatable, Sendable {
     let createdAt: Date
 }
 
+/// A video's place in a manual collection.
+struct CollectionMembership: Equatable, Sendable {
+    let collectionID: String
+    let videoID: String
+    let position: Double
+    let addedAt: Date
+}
+
 struct VideoRemovalSnapshot: Equatable, Sendable {
     let videos: [RemovedVideoRecord]
     let locations: [RemovedVideoLocation]
     let tagRelations: [RemovedVideoTagRelation]
+    let collectionMemberships: [CollectionMembership]
 }
 
 /// One file of a video, as Details lists it.

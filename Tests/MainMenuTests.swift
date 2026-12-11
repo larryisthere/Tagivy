@@ -31,6 +31,7 @@ final class MainMenuTests: XCTestCase {
             (#selector(MainMenuActions.importVideos), Shortcut("i", [.command, .shift])),
             (#selector(MainMenuActions.scanForNewVideos), Shortcut("r", [.command])),
             (#selector(MainMenuActions.createRootTag), Shortcut("n", [.command, .shift])),
+            (#selector(MainMenuActions.newCollection), Shortcut("n", [.command])),
             (#selector(MainMenuActions.saveAsSmartCollection), Shortcut("s", [.command])),
             (#selector(NSWindow.performClose(_:)), Shortcut("w", [.command])),
 

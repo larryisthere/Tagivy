@@ -271,6 +271,10 @@ final class RecoveryReadBudgetTests: XCTestCase {
         XCTAssertEqual(Empty.resolve(libraryAvailable: true, hasConstraints: true, libraryCount: 0), .noMatches)
         XCTAssertEqual(Empty.resolve(libraryAvailable: true, hasConstraints: true, libraryCount: 1), .noMatches)
         XCTAssertEqual(Empty.resolve(libraryAvailable: false, hasConstraints: false, libraryCount: 0), .hidden)
+        XCTAssertEqual(
+            Empty.resolve(libraryAvailable: true, hasConstraints: true, libraryCount: 5, showsWholeManualCollection: true),
+            .emptyCollection
+        )
     }
 
     func testStandardEditShortcutsReachTheFocusedView() {

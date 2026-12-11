@@ -244,7 +244,7 @@ extension LibraryFilter {
     var presetSort: LibraryVideoSort? {
         switch self {
         case .recent: .recentlyAdded
-        case .all, .untagged, .unavailable, .duplicates, .tag, .tags: nil
+        case .all, .untagged, .unavailable, .duplicates, .tag, .tags, .collection: nil
         }
     }
 }
@@ -366,17 +366,39 @@ struct LibraryQueryRequest: Equatable, Sendable {
     let baseFilter: LibraryFilter
     let temporaryFilenameSearch: String
     let rule: LibraryQueryRule
+    /// Also lists videos the library no longer finds, which otherwise only Unavailable and Duplicates show.
+    var includesMissingVideos = false
+}
+
+enum CollectionKind: String, Codable, Sendable {
+    /// Videos someone put in it, in the order they put them.
+    case manual
+    /// Videos that match its saved rule.
+    case smart
 }
 
 struct CollectionRecord: Codable, Equatable, Identifiable, Sendable {
     let id: String
     let libraryID: String
     var name: String
+    var kind: CollectionKind = .smart
+    /// Only a smart collection's rule picks its videos.
     var rule: LibraryQueryRule
     let sortOrder: Int
     let createdAt: Date
     var updatedAt: Date
     var videoCount: Int? = nil
+}
+
+enum CollectionNaming {
+    /// The name itself when no collection has it, otherwise the name followed by the first free number.
+    static func uniqueName(_ name: String, existing: [String]) -> String {
+        let taken = Set(existing.map(normalizedCollectionName))
+        guard taken.contains(normalizedCollectionName(name)) else { return name }
+        var number = 2
+        while taken.contains(normalizedCollectionName("\(name) \(number)")) { number += 1 }
+        return "\(name) \(number)"
+    }
 }
 
 func normalizedCollectionName(_ name: String) -> String {

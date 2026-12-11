@@ -270,7 +270,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         sidebarViewController.setNavigationHandlers(
             filter: { [weak self] filter in self?.requestNavigation(to: .filter(filter)) },
             collection: { [weak self] collection in
-                self?.requestNavigation(to: .collection(collection))
+                self?.requestNavigation(to: collection.kind == .manual
+                    ? .filter(.collection(collection.id))
+                    : .collection(collection))
             },
             renameCollection: { [weak self] collection, name in
                 self?.renameCollection(collection, to: name)
@@ -292,6 +294,22 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         scanResultsViewController.onSelectionChanged = { [weak self] candidates in
             self?.inspectorViewController.setScannedCandidates(candidates)
+        }
+        sidebarViewController.onAddVideosToCollection = { [weak self] collection, videoIDs in
+            self?.onAddVideosToCollection(collection, videoIDs)
+        }
+        videoGridViewController.manualCollections = { [weak self] in self?.manualCollections ?? [] }
+        videoGridViewController.currentManualCollection = { [weak self] in self?.currentManualCollection }
+        videoGridViewController.onAddSelectionToCollection = { [weak self] collectionID in
+            guard let self else { return }
+            if let collectionID {
+                addSelectedVideos(toCollectionID: collectionID)
+            } else {
+                createCollection()
+            }
+        }
+        videoGridViewController.onRemoveSelectionFromCollection = { [weak self] in
+            self?.removeSelectedVideosFromCollection()
         }
         configureRuleBarCallbacks()
     }
@@ -792,8 +810,19 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 needsQuery = true
             }
         }
+        if case let .collection(collectionID) = currentBaseFilter, selectedCollection == nil {
+            if let shown = collections.first(where: { $0.id == collectionID }) {
+                if shown.name != contextTitle { setContextTitle(shown.name, tagID: nil) }
+            } else {
+                // Deleted, or its creation undone: show All Videos, as for a smart collection.
+                currentBaseFilter = .all
+                updateContext(for: .all)
+                updateInspectorBrowsingContext()
+                needsQuery = true
+            }
+        }
         sidebarViewController.setCollections(collections)
-        if selectedCollection == nil, needsQuery { sidebarViewController.selectFilter(.all) }
+        if selectedCollection == nil, needsQuery { sidebarViewController.selectFilter(currentBaseFilter) }
         refreshRuleBar()
         if needsQuery { applyCurrentQuery() }
     }
@@ -845,13 +874,14 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     private func updateGridEmptyContent() {
         let rule = currentRule.normalized()
-        let hasConstraints = currentBaseFilter != .all || selectedCollection != nil
-            || !temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let narrowsResults = !temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !rule.conditions.isEmpty || !rule.requiredConditions.isEmpty
             || !rule.requiredTagIDs.isEmpty || !rule.filenameContains.isEmpty
+        let hasConstraints = currentBaseFilter != .all || selectedCollection != nil || narrowsResults
         videoGridViewController.setEmptyContent(
             .resolve(libraryAvailable: isLibraryAvailable, hasConstraints: hasConstraints,
-                     libraryCount: libraryVideoCount)
+                     libraryCount: libraryVideoCount,
+                     showsWholeManualCollection: currentManualCollection != nil && narrowsResults == false)
         )
     }
 
@@ -875,8 +905,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     private var canSaveCurrentContext: Bool {
-        selectedCollection != nil
-            || (currentBaseFilter != .unavailable && currentBaseFilter != .duplicates)
+        if selectedCollection != nil { return true }
+        switch currentBaseFilter {
+        case .unavailable, .duplicates, .collection: return false
+        case .all, .untagged, .recent, .tag, .tags: return true
+        }
     }
 
     private var currentScopeTitle: String? {
@@ -895,6 +928,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             String(localized: "library.unavailable", defaultValue: "Unavailable Videos")
         case .duplicates:
             String(localized: "library.duplicates", defaultValue: "Duplicate Videos")
+        case let .collection(collectionID):
+            collections.first(where: { $0.id == collectionID })?.name
         }
     }
 
@@ -1080,6 +1115,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             )
         case .duplicates:
             title = String(localized: "library.duplicates", defaultValue: "Duplicate Videos")
+        case let .collection(id):
+            title = collections.first(where: { $0.id == id })?.name
+                ?? String(localized: .libraryAllVideos)
         case let .tag(id):
             title = tags.first(where: { $0.id == id })?.name
                 ?? String(localized: "filter.deletedTag", defaultValue: "Deleted Tag")
@@ -1152,7 +1190,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 rule.requiredConditions.append(.untagged)
             case .recent:
                 rule.requiredConditions.append(.addedWithinDays(30))
-            case .all, .unavailable, .duplicates:
+            case .all, .unavailable, .duplicates, .collection:
                 break
             }
         }
@@ -1202,7 +1240,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                     ? String(localized: "smartCollection.name.empty", defaultValue: "Enter a name.")
                     : String(
                         localized: "smartCollection.name.duplicate",
-                        defaultValue: "A smart collection with this name already exists."
+                        defaultValue: "A collection with this name already exists."
                     )
                 DispatchQueue.main.async { [weak self] in
                     self?.presentSaveSmartCollection(
@@ -1301,6 +1339,68 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     var canBeginCreatingRootTag: Bool {
         sidebarViewController.canBeginCreatingRootTag
+    }
+
+    // MARK: Manual collections
+
+    /// A new manual collection, its name then edited in the sidebar.
+    var onCreateManualCollection: (String, [String], @escaping (CollectionRecord?) -> Void) -> Void = { _, _, completion in
+        completion(nil)
+    }
+    var onAddVideosToCollection: (CollectionRecord, [String]) -> Void = { _, _ in }
+    var onRemoveVideosFromCollection: (CollectionRecord, [String]) -> Void = { _, _ in }
+
+    /// Manual collections in sidebar order, which videos can be added to.
+    var manualCollections: [CollectionRecord] {
+        collections.filter { $0.kind == .manual }
+    }
+
+    /// The manual collection the grid shows, if any.
+    var currentManualCollection: CollectionRecord? {
+        guard selectedCollection == nil, isShowingScanResults == false,
+              case let .collection(collectionID) = currentBaseFilter else { return nil }
+        return collections.first { $0.id == collectionID }
+    }
+
+    var canCreateCollection: Bool {
+        isLibraryAvailable && sidebarViewController.canBeginCreatingRootTag
+    }
+
+    /// New Collection, or New Collection with Selection while videos are selected.
+    var newCollectionTitle: String {
+        hasSelectedVideos
+            ? String(localized: "collection.newWithSelection", defaultValue: "New Collection with Selection")
+            : String(localized: "collection.new", defaultValue: "New Collection")
+    }
+
+    /// Creates a manual collection holding the selected videos, in grid order, and lets its name be typed.
+    func createCollection() {
+        guard canCreateCollection else { return }
+        let videoIDs = hasSelectedVideos ? videoGridViewController.selectedVideos().map(\.id) : []
+        let name = CollectionNaming.uniqueName(
+            String(localized: "collection.defaultName", defaultValue: "Untitled Collection"),
+            existing: collections.map(\.name)
+        )
+        onCreateManualCollection(name, videoIDs) { [weak self] collection in
+            guard let self, let collection else { return }
+            if sidebarSplitViewItem?.isCollapsed == true { toggleSidebar() }
+            sidebarViewController.beginRenamingCollection(id: collection.id)
+        }
+    }
+
+    func addSelectedVideos(toCollectionID collectionID: String) {
+        guard hasSelectedVideos,
+              let collection = manualCollections.first(where: { $0.id == collectionID }) else { return }
+        onAddVideosToCollection(collection, videoGridViewController.selectedVideos().map(\.id))
+    }
+
+    var canRemoveSelectedVideosFromCollection: Bool {
+        currentManualCollection != nil && hasSelectedVideos
+    }
+
+    func removeSelectedVideosFromCollection() {
+        guard let collection = currentManualCollection, hasSelectedVideos else { return }
+        onRemoveVideosFromCollection(collection, videoGridViewController.selectedVideos().map(\.id))
     }
 
     func beginCreatingRootTag() {
