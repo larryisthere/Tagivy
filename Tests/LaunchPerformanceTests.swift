@@ -64,13 +64,14 @@ final class LaunchPerformanceTests: XCTestCase {
 
         // Main-actor work that keeps running after restore (media queue, relocation watching).
         var probes: [Duration] = []
-        for _ in 0..<40 {
+        for _ in 0..<120 {
             let before = clock.now
             await Task.yield()
             try await Task.sleep(for: .milliseconds(25))
             probes.append(clock.now - before - .milliseconds(25))
         }
         report("post-restore-main-actor-max-lag", probes.max() ?? .zero)
+        report("post-restore-main-actor-total-lag (3 s)", probes.reduce(.zero, +))
 
         // Individual store reads used at launch.
         for (name, read) in [
