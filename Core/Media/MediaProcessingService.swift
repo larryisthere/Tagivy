@@ -181,7 +181,6 @@ actor MediaProcessingService {
             .appendingPathComponent("Thumbnails", isDirectory: true)
         self.maximumCacheBytes = maximumCacheBytes
         try fileManager.createDirectory(at: thumbnailDirectory, withIntermediateDirectories: true)
-        try Self.prune(directory: thumbnailDirectory, maximumBytes: maximumCacheBytes, fileManager: fileManager)
     }
 
     func hasLocalMedia(at url: URL) -> Bool {
@@ -189,9 +188,25 @@ actor MediaProcessingService {
     }
 
     func needsProcessing(_ video: VideoRecord) -> Bool {
+        Self.needsProcessing(video) { FileManager.default.fileExists(atPath: thumbnailURL(for: $0).path) }
+    }
+
+    /// The videos of a whole library that need processing, reading the thumbnail cache once
+    /// rather than checking a file for each video.
+    func videosNeedingProcessing(_ videos: [VideoRecord]) -> [VideoRecord] {
+        guard let listing = try? FileManager.default.contentsOfDirectory(atPath: thumbnailDirectory.path) else {
+            return videos.filter { needsProcessing($0) }
+        }
+        let cachedFiles = Set(listing)
+        return videos.filter { video in
+            Self.needsProcessing(video) { cachedFiles.contains(thumbnailURL(for: $0).lastPathComponent) }
+        }
+    }
+
+    private static func needsProcessing(_ video: VideoRecord, thumbnailExists: (String) -> Bool) -> Bool {
         if video.contentFingerprint == nil || video.metadataStatus == .pending || video.thumbnailStatus == .pending { return true }
         guard video.thumbnailStatus == .completed, let id = video.thumbnailID else { return false }
-        return !FileManager.default.fileExists(atPath: thumbnailURL(for: id).path)
+        return !thumbnailExists(id)
     }
 
     func process(video: VideoRecord, fileURL: URL) async -> MediaProcessingResult {
@@ -745,8 +760,11 @@ actor MediaProcessingService {
         }
     }
 
+    /// Removes cached files of thumbnails not in `identifiers`. Files written from `writtenBefore`
+    /// on are kept: they can belong to a video whose processing has not been saved yet.
     func removeUnreferencedThumbnails(
         retaining identifiers: Set<String>,
+        writtenBefore cutoff: Date? = nil,
         fileManager: FileManager = .default
     ) throws {
         let urls = try fileManager.contentsOfDirectory(
@@ -756,6 +774,10 @@ actor MediaProcessingService {
         )
         for url in urls where url.pathExtension.lowercased() == "jpg" {
             guard identifiers.contains(SkimmingFrames.thumbnailID(ofCacheFile: url)) == false else { continue }
+            if let cutoff {
+                guard let written = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate, written < cutoff else { continue }
+            }
             try fileManager.removeItem(at: url)
         }
     }
@@ -807,6 +829,25 @@ enum VideoCloudReadiness {
 
     static func isPlaceholder(status: URLUbiquitousItemDownloadingStatus?, dataless: Bool) -> Bool {
         dataless || status == .notDownloaded
+    }
+}
+
+/// Checks many files for cloud placeholders, asking for download status only in folders that sync.
+/// The status lookup costs about a tenth of a millisecond per file. A sync service owns whole
+/// folders, so once a video present on disk has no download status, its sibling videos have none.
+final class CloudPlaceholderProbe {
+    private var syncsByFolder: [String: Bool] = [:]
+
+    func isPlaceholder(at url: URL) -> Bool {
+        var metadata = stat()
+        let exists = lstat(url.path, &metadata) == 0
+        if exists, (metadata.st_flags & UInt32(SF_DATALESS)) != 0 { return true }
+        let folder = url.deletingLastPathComponent().path
+        if exists, syncsByFolder[folder] == false { return false }
+        let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
+            .ubiquitousItemDownloadingStatus
+        if exists, syncsByFolder[folder] == nil { syncsByFolder[folder] = status != nil }
+        return VideoCloudReadiness.isPlaceholder(status: status, dataless: false)
     }
 }
 
