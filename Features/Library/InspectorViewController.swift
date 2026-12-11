@@ -1332,6 +1332,7 @@ final class InspectorViewController: NSViewController {
     /// goes back to the search field, as Down from the search field comes into the list.
     private func moveTagFocusVertically(from capsule: TagCapsuleButton, direction: Int) {
         guard let index = tagCapsuleFocusOrder.firstIndex(where: { $0 === capsule }) else { return }
+        view.layoutSubtreeIfNeeded()
         // Window coordinates grow upward; flip them so lines further down have larger y.
         let frames = tagCapsuleFocusOrder.map { button -> CGRect in
             let frame = button.convert(button.bounds, to: nil)

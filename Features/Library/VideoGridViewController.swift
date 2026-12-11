@@ -1567,8 +1567,13 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             relinkItem.representedObject = video.id
             relinkItem.isEnabled = relinkingVideoID != video.id
             menu.addItem(relinkItem)
-            menu.addItem(.separator())
         }
+        menu.addItem(makeContextMenuItem(
+            title: String(localized: .videoActionCopyFilename),
+            action: #selector(copyFilenameFromContextMenu(_:)),
+            isEnabled: true
+        ))
+        menu.addItem(.separator())
 
         let removeItem = NSMenuItem(
             title: Self.removeTitle(count: selected.count, unavailable: true),

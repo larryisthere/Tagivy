@@ -36,8 +36,9 @@ struct VideoDiscoveryResult: Equatable, Sendable {
 }
 
 struct VideoFileDiscovery: VideoFileDiscovering {
-    /// MXF and AVCHD (MTS, M2TS) are listed even when macOS can't read them yet: such videos are
-    /// still indexed and tagged, and get their thumbnails once an installed extension can read them.
+    /// MXF is listed even when no installed extension can read it yet: such videos are still
+    /// indexed and tagged, and get their thumbnails once an extension can read them. AVCHD (MTS,
+    /// M2TS) videos macOS can't read are indexed and tagged with a placeholder thumbnail.
     static let supportedExtensions: Set<String> = [
         "avi", "m2ts", "m4v", "mkv", "mov", "mp4", "mts", "mxf", "webm",
     ]
@@ -126,7 +127,7 @@ struct VideoFileDiscovery: VideoFileDiscovering {
         guard let enumerator = FileManager.default.enumerator(
             at: rootURL,
             includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles, .skipsPackageDescendants],
+            options: [.skipsHiddenFiles],
             errorHandler: { _, _ in
                 enumerationStatus.recordFailure()
                 return true

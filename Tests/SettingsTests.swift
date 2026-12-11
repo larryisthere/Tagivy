@@ -82,7 +82,7 @@ final class SettingsTests: XCTestCase {
         let key = "NSWindow Frame \(MainWindowController.frameAutosaveName)"
         let previous = UserDefaults.standard.object(forKey: key)
         defer { UserDefaults.standard.set(previous, forKey: key) }
-        let screenFrame = try XCTUnwrap(NSScreen.main?.visibleFrame)
+        let screenFrame = try XCTUnwrap(NSScreen.main?.visibleFrame, "Needs a display, as the app does")
         let leftAt = NSRect(x: screenFrame.minX + 40, y: screenFrame.minY + 30, width: 960, height: 600)
 
         let first = MainWindowController()
