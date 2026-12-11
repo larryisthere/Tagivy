@@ -4228,7 +4228,7 @@ actor DatabaseStore {
                 try execute("""
                 DROP INDEX IF EXISTS collections_sort_idx;
                 ALTER TABLE collections RENAME TO smart_collections;
-                CREATE INDEX smart_collections_sort_idx ON smart_collections(library_id, sort_order);
+                CREATE INDEX IF NOT EXISTS smart_collections_sort_idx ON smart_collections(library_id, sort_order);
                 """)
             }
             return

@@ -2028,7 +2028,7 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(collections.map(\.kind), [.smart])
     }
 
-    func testTheReleasedAppStillReadsAndAddsSmartCollectionsInAnUpgradedLibrary() async throws {
+    func testSmartCollectionsTheReleasedAppAddsToAnUpgradedLibraryReadAsSmart() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }
         let store = try DatabaseStore(databaseURL: fixture.databaseURL)
