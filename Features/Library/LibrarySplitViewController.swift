@@ -875,7 +875,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     private var canSaveCurrentContext: Bool {
-        selectedSmartCollection != nil || currentBaseFilter != .unavailable
+        selectedSmartCollection != nil
+            || (currentBaseFilter != .unavailable && currentBaseFilter != .duplicates)
     }
 
     private var currentScopeTitle: String? {
@@ -1013,7 +1014,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         selectedSmartCollection == nil && currentBaseFilter == .duplicates
     }
 
-    /// Merges one group of duplicates, given its videos.
     var onMergeDuplicates: (([String]) -> Void)? {
         get { videoGridViewController.onMergeDuplicates }
         set { videoGridViewController.onMergeDuplicates = newValue }

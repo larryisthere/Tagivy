@@ -2786,6 +2786,25 @@ actor DatabaseStore {
         return DuplicateVideoSummary(groups: groups, uncheckedCount: Int(sqlite3_column_int(unchecked, 0)))
     }
 
+    func fetchDuplicateVideoCount(libraryID: String) throws -> Int {
+        try prepareIfNeeded()
+        let statement = try prepare(
+            """
+            SELECT COUNT(*) FROM videos
+            WHERE library_id = ? AND content_fingerprint IN (
+                SELECT content_fingerprint FROM videos AS others
+                WHERE others.library_id = ? AND others.content_fingerprint IS NOT NULL
+                GROUP BY content_fingerprint HAVING COUNT(*) > 1
+            )
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(libraryID, to: 1, in: statement)
+        bindText(libraryID, to: 2, in: statement)
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw DatabaseError.statementFailed }
+        return Int(sqlite3_column_int(statement, 0))
+    }
+
     /// Makes each group of duplicates one video: the record with the most tags (then the earliest
     /// added) stays, takes every tag of the others, and gains their files as copies; the other
     /// records go. A group whose records don't all have the same fingerprint is left alone. Files
@@ -2919,30 +2938,6 @@ actor DatabaseStore {
             bindText(kept.id, to: 2, in: statement)
             guard sqlite3_step(statement) == SQLITE_DONE else { throw DatabaseError.statementFailed }
         }
-    }
-
-    /// A primary copy confirmed gone gives way to a copy that is there.
-    private func usePresentCopyIfPrimaryIsGone(videoID: String) throws {
-        let lookup = try prepare(
-            """
-            SELECT source_id, relative_path FROM video_locations
-            WHERE video_id = ? AND is_available = 1 AND requires_recovery_verification = 0
-              AND EXISTS (
-                  SELECT 1 FROM video_locations AS primary_copy
-                  WHERE primary_copy.video_id = video_locations.video_id AND primary_copy.is_primary = 1
-                    AND primary_copy.is_available = 0 AND primary_copy.requires_recovery_verification = 0
-              )
-            ORDER BY last_verified_at DESC
-            LIMIT 1
-            """
-        )
-        defer { sqlite3_finalize(lookup) }
-        bindText(videoID, to: 1, in: lookup)
-        guard sqlite3_step(lookup) == SQLITE_ROW,
-              let sourceID = text(at: 0, in: lookup),
-              let relativePath = text(at: 1, in: lookup) else { return }
-        try markPrimaryLocation(videoID: videoID, sourceID: sourceID, relativePath: relativePath)
-        try adoptPrimaryLocationFileFacts(videoID: videoID)
     }
 
     /// Splits merged groups back into the records they were, latest merge first, in one transaction.

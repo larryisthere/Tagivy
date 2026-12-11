@@ -1602,6 +1602,8 @@ final class DatabaseStoreTests: XCTestCase {
 
         XCTAssertEqual(summary.groups, [[ids[1], ids[0]]], "The one with more tags comes first")
         XCTAssertEqual(summary.uncheckedCount, 1)
+        let count = try await store.fetchDuplicateVideoCount(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(count, 2)
         XCTAssertEqual(Set(shown.map(\.id)), [ids[0], ids[1]])
     }
 

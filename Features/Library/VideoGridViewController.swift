@@ -193,7 +193,6 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     /// Duplicates show one group per content, whatever grouping is chosen.
     private var groupsDuplicates = false
     private var isGrouped: Bool { groupsDuplicates || grouping.key != .none }
-    /// Merges one group of duplicates, given its videos.
     var onMergeDuplicates: (([String]) -> Void)?
     private var collapsedGroupIDs = Set<String>()
     private var selectedVideoIDs = Set<String>()
@@ -492,8 +491,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     func setGrouping(_ preference: VideoGroupingPreference) {
         loadViewIfNeeded()
         guard grouping != preference else { return }
-        let wasGrouped = grouping.key != .none
-        if #available(macOS 26.0, *), wasGrouped, preference.key == .none {
+        let wasGrouped = isGrouped
+        if #available(macOS 26.0, *), wasGrouped, groupsDuplicates == false, preference.key == .none {
             renewScrollViewAfterPinnedHeaders()
         }
         grouping = preference
@@ -514,6 +513,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     func setGroupsDuplicates(_ groupsDuplicates: Bool) {
         loadViewIfNeeded()
         guard self.groupsDuplicates != groupsDuplicates else { return }
+        if #available(macOS 26.0, *), groupsDuplicates == false, grouping.key == .none {
+            renewScrollViewAfterPinnedHeaders()
+        }
         self.groupsDuplicates = groupsDuplicates
         collapsedGroupIDs.removeAll()
         rebuildSections()

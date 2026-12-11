@@ -3884,7 +3884,7 @@ final class LibraryAccessCoordinator {
             recent: databaseCounts.recent,
             unavailable: unavailableVideoIDs.count,
             duplicates: looksForDuplicates
-                ? try await database.fetchDuplicateVideos(libraryID: LibraryRecord.primaryID).videoCount
+                ? try await database.fetchDuplicateVideoCount(libraryID: LibraryRecord.primaryID)
                 : 0
         ))
     }
