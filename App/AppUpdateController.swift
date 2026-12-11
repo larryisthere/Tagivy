@@ -22,7 +22,6 @@ final class AppUpdateController: NSObject, ObservableObject {
     private var updateFoundReply: ((SPUUserUpdateChoice) -> Void)?
     private var offeredChannel: String?
     private var readyToInstallReply: ((SPUUserUpdateChoice) -> Void)?
-    private var installOnQuitNow: (() -> Void)?
     private var acknowledgement: (() -> Void)?
     private var acknowledgementTask: Task<Void, Never>?
 
@@ -97,11 +96,7 @@ final class AppUpdateController: NSObject, ObservableObject {
     /// The sidebar button: download if needed, then install and relaunch without another prompt.
     func installUpdate() {
         guard flow.userChoseToInstall() else { return }
-        if let installOnQuitNow {
-            self.installOnQuitNow = nil
-            flow.installing()
-            installOnQuitNow()
-        } else if let reply = updateFoundReply {
+        if let reply = updateFoundReply {
             updateFoundReply = nil
             reply(.install)
         } else if let reply = readyToInstallReply {
@@ -143,11 +138,11 @@ final class AppUpdateController: NSObject, ObservableObject {
     /// A beta offered but not yet installing is dropped when the user stops receiving betas.
     /// One Sparkle already scheduled to install on quit cannot be withdrawn; the setting's help says so.
     private func withdrawOfferedBeta() {
-        guard offeredChannel == Self.betaChannel, installOnQuitNow == nil,
+        guard offeredChannel == Self.betaChannel,
               let reply = updateFoundReply ?? readyToInstallReply else { return }
         resetReplies()
         reply(.dismiss)
-        flow.dismissed(canStillRelaunch: false)
+        flow.dismissed()
     }
 
     private func publish() {
@@ -183,38 +178,12 @@ extension AppUpdateController: SPUUpdaterDelegate {
         preferences.receivesBetaUpdates ? [Self.betaChannel] : []
     }
 
-    func updater(
-        _ updater: SPUUpdater,
-        willInstallUpdateOnQuit item: SUAppcastItem,
-        immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
-    ) -> Bool {
-        installOnQuitNow = immediateInstallHandler
-        offeredChannel = item.channel
-        flow.readyToInstallOnQuit(version: item.displayVersionString)
-        return true
-    }
-
-    // Sparkle checks and downloads in the background without calling the user driver,
-    // so these delegate calls are the only way to show that work in the menu and the sidebar.
-
+    // Sparkle checks in the background without calling the user driver until it finds an update.
     func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
         if updateCheck == .updatesInBackground { flow.backgroundCheckStarted() }
     }
 
-    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
-        flow.backgroundUpdateFound(version: item.displayVersionString)
-    }
-
-    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
-        flow.backgroundDownloadStarted(version: item.displayVersionString)
-    }
-
-    func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
-        flow.backgroundExtractionStarted()
-    }
-
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-        installOnQuitNow = nil
         resetReplies()
         let failed = error.map { ($0 as NSError).code != Int(SUError.noUpdateError.rawValue) } ?? false
         flow.cycleFinished(withError: failed)
@@ -309,6 +278,6 @@ extension AppUpdateController: SPUUserDriver {
 
     func dismissUpdateInstallation() {
         resetReplies()
-        flow.dismissed(canStillRelaunch: installOnQuitNow != nil)
+        flow.dismissed()
     }
 }

@@ -31,21 +31,10 @@ final class AppUpdateFlowTests: XCTestCase {
         XCTAssertEqual(flow.status, .failed)
     }
 
-    func testSilentDownloadOffersRelaunchThatSurvivesSessionEnd() {
-        var flow = AppUpdateFlow()
-        flow.readyToInstallOnQuit(version: "1.0.19")
-        XCTAssertEqual(flow.status, .readyToRelaunch(version: "1.0.19"))
-
-        flow.dismissed(canStillRelaunch: true)
-        XCTAssertEqual(flow.status, .readyToRelaunch(version: "1.0.19"))
-
-        XCTAssertTrue(flow.userChoseToInstall())
-    }
-
     func testRelaunchIsNotOfferedOnceSparkleCanNoLongerPerformIt() {
         var flow = AppUpdateFlow()
         flow.updateFound(version: "1.0.19", stage: .downloaded)
-        flow.dismissed(canStillRelaunch: false)
+        flow.dismissed()
         XCTAssertEqual(flow.status, .idle)
     }
 
@@ -130,21 +119,6 @@ final class AppUpdateFlowTests: XCTestCase {
         XCTAssertEqual(flow.status, .idle)
     }
 
-    func testSilentBackgroundDownloadIsShownUntilReadyToRelaunch() {
-        var flow = AppUpdateFlow()
-        flow.backgroundCheckStarted()
-        flow.backgroundUpdateFound(version: "1.0.19 Beta 8")
-        flow.backgroundDownloadStarted(version: "1.0.19 Beta 8")
-        XCTAssertEqual(flow.status, .downloading(version: "1.0.19 Beta 8", fraction: nil))
-        XCTAssertTrue(flow.status.showsInSidebar)
-
-        flow.backgroundExtractionStarted()
-        XCTAssertEqual(flow.status, .preparing(version: "1.0.19 Beta 8"))
-
-        flow.readyToInstallOnQuit(version: "1.0.19 Beta 8")
-        XCTAssertEqual(flow.status, .readyToRelaunch(version: "1.0.19 Beta 8"))
-    }
-
     func testBackgroundDownloadShowsProgressThenWaitsForRelaunch() {
         var flow = AppUpdateFlow()
         flow.backgroundCheckStarted()
@@ -172,7 +146,7 @@ final class AppUpdateFlowTests: XCTestCase {
 
     func testRelaunchGoesAwayWhenItsCycleEnds() {
         var flow = AppUpdateFlow()
-        flow.readyToInstallOnQuit(version: "1.0.19")
+        flow.updateFound(version: "1.0.19", stage: .downloaded)
         flow.cycleFinished(withError: true)
         XCTAssertEqual(flow.status, .idle)
     }
@@ -182,7 +156,7 @@ final class AppUpdateFlowTests: XCTestCase {
         flow.userCheckStarted()
         flow.noUpdateFound()
         flow.acknowledged()
-        flow.dismissed(canStillRelaunch: false)
+        flow.dismissed()
         flow.cycleFinished(withError: false)
         XCTAssertEqual(flow.status, .idle)
     }
@@ -190,14 +164,16 @@ final class AppUpdateFlowTests: XCTestCase {
     func testFailedBackgroundDownloadGoesAwayQuietly() {
         var flow = AppUpdateFlow()
         flow.backgroundCheckStarted()
-        flow.backgroundDownloadStarted(version: "1.0.19")
-        flow.cycleFinished(withError: true)
+        flow.backgroundInstallAccepted(version: "1.0.19", stage: .notDownloaded)
+        flow.downloadStarted()
+        flow.failed()
         XCTAssertEqual(flow.status, .idle)
     }
 
     func testFailedInstallAfterRelaunchClickIsReported() {
         var flow = AppUpdateFlow()
-        flow.readyToInstallOnQuit(version: "1.0.19")
+        flow.backgroundInstallAccepted(version: "1.0.19", stage: .downloaded)
+        XCTAssertFalse(flow.readyToInstall())
         XCTAssertTrue(flow.userChoseToInstall())
         flow.installing()
         flow.cycleFinished(withError: true)
@@ -207,7 +183,7 @@ final class AppUpdateFlowTests: XCTestCase {
     func testBackgroundCallbacksLeaveUserSessionsAlone() {
         var flow = AppUpdateFlow()
         flow.userCheckStarted()
-        flow.backgroundDownloadStarted(version: "1.0.19")
+        flow.backgroundCheckStarted()
         XCTAssertEqual(flow.status, .checking)
 
         flow.updateFound(version: "1.0.19", stage: .notDownloaded)

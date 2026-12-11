@@ -63,7 +63,7 @@ struct AppUpdateFlow: Equatable, Sendable {
     private(set) var status: AppUpdateStatus = .idle
     private(set) var isUserInitiatedCheck = false
     private(set) var userChoseInstall = false
-    /// Sparkle checks, downloads and extracts in the background without telling its user driver.
+    /// Sparkle checks in the background without telling its user driver until it finds an update.
     private(set) var isBackgroundSession = false
     private var version: String?
     private var expectedBytes: UInt64 = 0
@@ -86,24 +86,6 @@ struct AppUpdateFlow: Equatable, Sendable {
         default:
             break
         }
-    }
-
-    /// A background check found an update Sparkle is about to download silently.
-    mutating func backgroundUpdateFound(version: String) {
-        guard isBackgroundSession else { return }
-        self.version = version
-    }
-
-    /// Sparkle downloads silently without reporting progress, so the download has no fraction.
-    mutating func backgroundDownloadStarted(version: String) {
-        guard isBackgroundSession else { return }
-        self.version = version
-        status = .downloading(version: version, fraction: nil)
-    }
-
-    mutating func backgroundExtractionStarted() {
-        guard isBackgroundSession, case .downloading = status else { return }
-        status = .preparing(version: version ?? "")
     }
 
     /// Sparkle finished an update cycle. Busy states that nothing else ended go away, and so does a
@@ -145,13 +127,6 @@ struct AppUpdateFlow: Equatable, Sendable {
         case .downloaded, .installing:
             status = .readyToRelaunch(version: version)
         }
-    }
-
-    /// A background download finished; Sparkle will install on quit unless the user relaunches now.
-    mutating func readyToInstallOnQuit(version: String) {
-        self.version = version
-        isBackgroundSession = false
-        status = .readyToRelaunch(version: version)
     }
 
     /// Background checks never show "up to date" or errors; only a check the user asked for does.
@@ -213,17 +188,12 @@ struct AppUpdateFlow: Equatable, Sendable {
         status = .installing
     }
 
-    /// Sparkle closed the update session. A relaunch stays offered only while Sparkle can still perform it.
-    mutating func dismissed(canStillRelaunch: Bool) {
+    /// Sparkle closed the update session; only an acknowledgement still on screen stays.
+    mutating func dismissed() {
         isUserInitiatedCheck = false
         isBackgroundSession = false
         userChoseInstall = false
-        switch status {
-        case .readyToRelaunch where canStillRelaunch, .upToDate, .failed:
-            break
-        default:
-            status = .idle
-        }
+        if !status.dismissesAutomatically { status = .idle }
     }
 
     mutating func acknowledged() {
