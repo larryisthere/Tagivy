@@ -1836,7 +1836,12 @@ final class DatabaseStoreTests: XCTestCase {
             ALTER TABLE video_locations DROP COLUMN file_size;
             ALTER TABLE video_locations DROP COLUMN modification_date;
             ALTER TABLE video_locations DROP COLUMN is_primary;
-            DELETE FROM schema_migrations WHERE version = 15;
+            DROP TABLE collection_videos;
+            DROP INDEX collections_sort_idx;
+            ALTER TABLE collections DROP COLUMN kind;
+            ALTER TABLE collections RENAME TO smart_collections;
+            CREATE INDEX smart_collections_sort_idx ON smart_collections(library_id, sort_order);
+            DELETE FROM schema_migrations WHERE version >= 15;
             """)
 
         let migrated = try DatabaseStore(databaseURL: fixture.databaseURL)
@@ -2003,6 +2008,31 @@ final class DatabaseStoreTests: XCTestCase {
     }
 
     // MARK: Manual collections
+
+    func testSavedSmartCollectionsStaySmartAfterUpgradingToCollections() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        var smart = makeManualCollection("Interviews", id: "smart")
+        smart.kind = .smart
+        try await store.saveCollection(smart, memberships: [])
+        // Back to a version 15 library: smart collections in their own table.
+        try executeSQL(at: fixture.databaseURL, sql: """
+            DROP TABLE collection_videos;
+            DROP INDEX collections_sort_idx;
+            ALTER TABLE collections DROP COLUMN kind;
+            ALTER TABLE collections RENAME TO smart_collections;
+            CREATE INDEX smart_collections_sort_idx ON smart_collections(library_id, sort_order);
+            DELETE FROM schema_migrations WHERE version = 16;
+            """)
+
+        let migrated = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let collections = try await migrated.fetchCollections(libraryID: LibraryRecord.primaryID)
+
+        XCTAssertEqual(collections.map(\.name), ["Interviews"])
+        XCTAssertEqual(collections.map(\.kind), [.smart])
+    }
 
     private func makeManualCollection(_ name: String, id: String = UUID().uuidString) -> CollectionRecord {
         CollectionRecord(
