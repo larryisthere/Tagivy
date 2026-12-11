@@ -61,12 +61,28 @@ final class AppUpdateController: NSObject, ObservableObject {
     }
 
     var canCheckForUpdates: Bool {
-        guard let updater else { return false }
-        switch status {
-        case .idle, .upToDate, .failed, .available:
-            return updater.canCheckForUpdates
-        default:
-            return false
+        guard let updater, status.menuCommand == .checkForUpdates else { return false }
+        return updater.canCheckForUpdates
+    }
+
+    /// The update item in the app menu and in Settings: what it does, or what the updater is busy with.
+    var menuTitle: String {
+        switch status.menuCommand {
+        case .checkForUpdates: String(localized: .menuCheckForUpdates)
+        case .checking: String(localized: .menuCheckingForUpdates)
+        case .downloading: String(localized: .menuDownloadingUpdate)
+        case .preparing: String(localized: .menuPreparingUpdate)
+        case .relaunchToInstall: String(localized: .menuRelaunchToInstallUpdate)
+        case .installing: String(localized: .menuInstallingUpdate)
+        }
+    }
+
+    /// Whether the update item can be chosen now.
+    var canPerformMenuCommand: Bool {
+        switch status.menuCommand {
+        case .checkForUpdates: canCheckForUpdates
+        case .relaunchToInstall: true
+        default: false
         }
     }
 
@@ -174,6 +190,29 @@ extension AppUpdateController: SPUUpdaterDelegate {
         offeredChannel = item.channel
         flow.readyToInstallOnQuit(version: item.displayVersionString)
         return true
+    }
+
+    // Sparkle checks and downloads in the background without calling the user driver,
+    // so these delegate calls are the only way to show that work in the menu and the sidebar.
+
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        if updateCheck == .updatesInBackground { flow.backgroundCheckStarted() }
+    }
+
+    func updater(_ updater: SPUUpdater, didFindValidUpdate item: SUAppcastItem) {
+        flow.backgroundUpdateFound(version: item.displayVersionString)
+    }
+
+    func updater(_ updater: SPUUpdater, willDownloadUpdate item: SUAppcastItem, with request: NSMutableURLRequest) {
+        flow.backgroundDownloadStarted(version: item.displayVersionString)
+    }
+
+    func updater(_ updater: SPUUpdater, willExtractUpdate item: SUAppcastItem) {
+        flow.backgroundExtractionStarted()
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        if updateCheck == .updatesInBackground { flow.backgroundCycleFinished() }
     }
 }
 

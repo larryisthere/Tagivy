@@ -476,10 +476,14 @@ struct UpdatesSettingsView: View {
 
             Section {
                 LabeledContent {
-                    Button(String(localized: .menuCheckForUpdates)) {
-                        updates.checkForUpdates()
+                    Button(updates.menuTitle) {
+                        if updates.status.menuCommand == .relaunchToInstall {
+                            updates.installUpdate()
+                        } else {
+                            updates.checkForUpdates()
+                        }
                     }
-                    .disabled(!updates.canCheckForUpdates)
+                    .disabled(!updates.canPerformMenuCommand)
                 } label: {
                     Text(AppConfiguration.displayName)
                     Text(AppConfiguration.versionDescription)

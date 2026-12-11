@@ -1,9 +1,11 @@
 import Foundation
 
-/// What the sidebar shows about updates. `idle` shows nothing.
+/// What the sidebar and the app menu show about updates. `idle` shows nothing.
 enum AppUpdateStatus: Equatable, Sendable {
     case idle
     case checking
+    /// A check Sparkle runs by itself (at launch and on its schedule). Only the app menu shows it.
+    case checkingInBackground
     case upToDate
     case available(version: String)
     case downloading(version: String, fraction: Double?)
@@ -20,15 +22,38 @@ enum AppUpdateStatus: Equatable, Sendable {
         }
     }
 
-    /// The app menu's update item: it checks for updates until an update is ready, then installs it.
+    var showsInSidebar: Bool {
+        switch self {
+        case .idle, .checkingInBackground: false
+        default: true
+        }
+    }
+
+    /// The app menu's update item names what the updater is doing, so it is never just a dimmed "Check for Updates…".
     var menuCommand: AppUpdateMenuCommand {
-        if case .readyToRelaunch = self { .relaunchToInstall } else { .checkForUpdates }
+        switch self {
+        case .idle, .upToDate, .failed, .available: .checkForUpdates
+        case .checking, .checkingInBackground: .checking
+        case .downloading: .downloading
+        case .preparing: .preparing
+        case .readyToRelaunch: .relaunchToInstall
+        case .installing: .installing
+        }
     }
 }
 
 enum AppUpdateMenuCommand: Equatable, Sendable {
     case checkForUpdates
+    case checking
+    case downloading
+    case preparing
     case relaunchToInstall
+    case installing
+
+    /// Only checking and relaunching are actions; the rest report progress.
+    var isAction: Bool {
+        self == .checkForUpdates || self == .relaunchToInstall
+    }
 }
 
 /// Where an update Sparkle presents already is.
@@ -43,15 +68,59 @@ struct AppUpdateFlow: Equatable, Sendable {
     private(set) var status: AppUpdateStatus = .idle
     private(set) var isUserInitiatedCheck = false
     private(set) var userChoseInstall = false
+    /// Sparkle checks, downloads and extracts in the background without telling its user driver.
+    private(set) var isBackgroundSession = false
     private var version: String?
     private var expectedBytes: UInt64 = 0
     private var receivedBytes: UInt64 = 0
 
     /// The user asked to check (menu, settings or the sidebar).
     mutating func userCheckStarted() {
+        isBackgroundSession = false
         isUserInitiatedCheck = true
         userChoseInstall = false
         status = .checking
+    }
+
+    /// Sparkle starts a check by itself. Anything already on screen stays.
+    mutating func backgroundCheckStarted() {
+        switch status {
+        case .idle, .upToDate, .failed:
+            isBackgroundSession = true
+            status = .checkingInBackground
+        default:
+            break
+        }
+    }
+
+    /// A background check found an update Sparkle is about to download silently.
+    mutating func backgroundUpdateFound(version: String) {
+        guard isBackgroundSession else { return }
+        self.version = version
+    }
+
+    /// Sparkle downloads silently without reporting progress, so the download has no fraction.
+    mutating func backgroundDownloadStarted(version: String) {
+        guard isBackgroundSession else { return }
+        self.version = version
+        status = .downloading(version: version, fraction: nil)
+    }
+
+    mutating func backgroundExtractionStarted() {
+        guard isBackgroundSession, case .downloading = status else { return }
+        status = .preparing(version: version ?? "")
+    }
+
+    /// Sparkle finished a background cycle. A check or download that ended without an update to offer goes away.
+    mutating func backgroundCycleFinished() {
+        guard isBackgroundSession else { return }
+        isBackgroundSession = false
+        switch status {
+        case .checkingInBackground, .downloading, .preparing:
+            status = .idle
+        default:
+            break
+        }
     }
 
     /// Sparkle presents an update. Background and user checks behave the same:
@@ -59,6 +128,7 @@ struct AppUpdateFlow: Equatable, Sendable {
     mutating func updateFound(version: String, stage: AppUpdateStage) {
         self.version = version
         isUserInitiatedCheck = false
+        isBackgroundSession = false
         switch stage {
         case .notDownloaded:
             status = .available(version: version)
@@ -70,6 +140,7 @@ struct AppUpdateFlow: Equatable, Sendable {
     /// A background download finished; Sparkle will install on quit unless the user relaunches now.
     mutating func readyToInstallOnQuit(version: String) {
         self.version = version
+        isBackgroundSession = false
         status = .readyToRelaunch(version: version)
     }
 
@@ -77,6 +148,7 @@ struct AppUpdateFlow: Equatable, Sendable {
     mutating func noUpdateFound() {
         status = isUserInitiatedCheck ? .upToDate : .idle
         isUserInitiatedCheck = false
+        isBackgroundSession = false
     }
 
     mutating func failed() {
@@ -84,6 +156,7 @@ struct AppUpdateFlow: Equatable, Sendable {
         status = isUserInitiatedCheck || userChoseInstall ? .failed : .idle
         isUserInitiatedCheck = false
         userChoseInstall = false
+        isBackgroundSession = false
     }
 
     /// The user clicked the sidebar button. Returns whether the click should start installing.
@@ -133,6 +206,7 @@ struct AppUpdateFlow: Equatable, Sendable {
     /// Sparkle closed the update session. A relaunch stays offered only while Sparkle can still perform it.
     mutating func dismissed(canStillRelaunch: Bool) {
         isUserInitiatedCheck = false
+        isBackgroundSession = false
         userChoseInstall = false
         switch status {
         case .readyToRelaunch where canStillRelaunch, .upToDate, .failed:
