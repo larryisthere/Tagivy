@@ -105,6 +105,28 @@ final class LaunchPerformanceTests: XCTestCase {
         try await mediaService.pruneCache()
         report("cache prune", clock.now - start)
 
+        // File-system primitives the location pass uses for each clip.
+        let files = try await store.fetchVideoLocations().map { library.mediaRoot.appendingPathComponent($0.relativePath) }
+        func timeEach(_ name: String, _ body: (URL) -> Void) {
+            let before = clock.now
+            for file in files { body(file) }
+            report("each \(name)", clock.now - before)
+        }
+        timeEach("trashDirectory") { _ = try? FileManager.default.url(
+            for: .trashDirectory, in: .userDomainMask, appropriateFor: $0, create: false) }
+        timeEach("fileExists") { _ = FileManager.default.fileExists(atPath: $0.path) }
+        timeEach("isPlaceholder") { _ = VideoCloudReadiness.isPlaceholder(at: $0) }
+        timeEach("ubiquitousStatus") { _ = try? $0.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]) }
+        timeEach("standardizedFileURL") { _ = $0.standardizedFileURL }
+        timeEach("appendingPathComponent") { _ = library.mediaRoot.appendingPathComponent($0.lastPathComponent) }
+        timeEach("appendingPathComponent isDirectory") {
+            _ = library.mediaRoot.appendingPathComponent($0.lastPathComponent, isDirectory: false)
+        }
+        timeEach("fallbackPathKey") { _ = fallbackPathKey(for: $0) }
+        timeEach("homeDirectory") { _ in _ = FileManager.default.homeDirectoryForCurrentUser }
+        timeEach("pathComponents") { _ = $0.pathComponents }
+        timeEach("mountedVolumes") { _ in }
+
         // First window contents.
         let tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
         let videos = try await store.fetchVideos(libraryID: LibraryRecord.primaryID)
@@ -133,8 +155,6 @@ final class LaunchPerformanceTests: XCTestCase {
         coordinator.onVideosChanged = nil
         coordinator = nil
         try await Task.sleep(for: .seconds(1))
-        print("LAUNCH-BENCH removing library")
-        library.remove()
         print("LAUNCH-BENCH done")
     }
 
