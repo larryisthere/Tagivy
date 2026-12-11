@@ -11,7 +11,10 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     static let searchItemIdentifier = NSToolbarItem.Identifier("LibrarySearch")
     static let scanItemIdentifier = NSToolbarItem.Identifier("ScanForNewVideos")
     static let zoomItemIdentifier = NSToolbarItem.Identifier("LibraryZoom")
-    static let firstToOverflowPriority = NSToolbarItem.VisibilityPriority.low
+    static let zoomOverflowPriority = NSToolbarItem.VisibilityPriority.low
+    // Among equal priorities the toolbar removes trailing items first, so one step lower makes the
+    // Aspect Ratio Grid button leave together with the zoom group to its right instead of after it.
+    static let aspectRatioGridOverflowPriority = NSToolbarItem.VisibilityPriority(rawValue: NSToolbarItem.VisibilityPriority.low.rawValue - 1)
     static let aspectRatioGridItemIdentifier = NSToolbarItem.Identifier("LibraryAspectRatioGrid")
     private static let zoomOutItemIdentifier = NSToolbarItem.Identifier("LibraryZoomOut")
     private static let zoomSliderItemIdentifier = NSToolbarItem.Identifier("LibraryZoomSlider")
@@ -1478,7 +1481,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         group.toolTip = String(localized: .toolbarThumbnailSizeAdjust)
         group.controlRepresentation = .expanded
         // The first controls to move into the overflow menu when the window narrows.
-        group.visibilityPriority = Self.firstToOverflowPriority
+        group.visibilityPriority = Self.zoomOverflowPriority
         // On macOS 26 a group draws the hover highlight of its inner buttons across the whole
         // button frame, but insets it at both ends of the capsule. Only − and + sit at the ends,
         // so their highlights match; Aspect Ratio Grid stands alone next to the group.
@@ -1503,8 +1506,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         item.label = label
         item.paletteLabel = label
         item.view = button
-        // Leaves a narrowing window together with the size controls.
-        item.visibilityPriority = Self.firstToOverflowPriority
+        item.visibilityPriority = Self.aspectRatioGridOverflowPriority
         // In the overflow menu the item shows whether the mode is on, as the View menu does.
         let menuItem = NSMenuItem(title: label, action: #selector(toggleAspectRatioGridFromToolbar(_:)), keyEquivalent: "")
         menuItem.target = self

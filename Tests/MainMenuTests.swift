@@ -134,9 +134,7 @@ final class MainMenuTests: XCTestCase {
         let aspectRatioGrid = try XCTUnwrap(items.first { $0.itemIdentifier == LibrarySplitViewController.aspectRatioGridItemIdentifier })
         XCTAssertEqual(ids.firstIndex(of: aspectRatioGrid.itemIdentifier).map { $0 + 1 }, ids.firstIndex(of: zoom.itemIdentifier))
         let firstToOverflow = [aspectRatioGrid, zoom]
-        for item in firstToOverflow {
-            XCTAssertEqual(item.visibilityPriority, LibrarySplitViewController.firstToOverflowPriority, item.itemIdentifier.rawValue)
-        }
+        XCTAssertLessThan(aspectRatioGrid.visibilityPriority.rawValue, zoom.visibilityPriority.rawValue)
         for item in items where firstToOverflow.contains(where: { $0 === item }) == false && spacers.contains(item.itemIdentifier) == false {
             XCTAssertGreaterThan(item.visibilityPriority.rawValue, zoom.visibilityPriority.rawValue, item.itemIdentifier.rawValue)
         }
