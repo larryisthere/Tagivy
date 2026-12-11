@@ -1,226 +1,118 @@
-import AppKit
 import SQLite3
 import XCTest
 @testable import Tagivy
 
-/// Launch with a library the size testers report (about 8,000 clips with thumbnails and skimming
-/// frames cached), built from synthetic files only.
+/// Launch with a large library: the grid shows the library as last seen before any of its files
+/// are checked, and the checks it then runs stay cheap per file.
 @MainActor
 final class LaunchPerformanceTests: XCTestCase {
-    static let videoCount = 8_000
-    static let tagCount = 300
-
-    func testBenchmarkLaunchWithLargeLibrary() async throws {
-        let library = try await SyntheticLibrary(videoCount: Self.videoCount, tagCount: Self.tagCount)
-        let clock = ContinuousClock()
-        func report(_ name: String, _ duration: Duration) {
-            let ms = Double(duration.components.seconds) * 1_000
-                + Double(duration.components.attoseconds) / 1e15
-            print("LAUNCH-BENCH \(name): \(String(format: "%.1f", ms)) ms")
-        }
-
-        var start = clock.now
-        let mediaService = try MediaProcessingService(cacheDirectory: library.cacheRoot)
-        report("media-service-init", clock.now - start)
-
-        start = clock.now
+    func testLibraryShowsBeforeItsFilesAreChecked() async throws {
+        let library = try await SyntheticLibrary(videoCount: 200, tagCount: 20)
+        defer { library.remove() }
         let store = try DatabaseStore(databaseURL: library.databaseURL)
-        _ = try await store.schemaVersion()
-        report("database-open", clock.now - start)
+        let mediaService = try MediaProcessingService(cacheDirectory: library.cacheRoot)
+        let coordinator = LibraryAccessCoordinator(database: store, mediaService: mediaService)
+        var events: [String] = []
+        coordinator.onRestorePhaseChanged = { events.append($0) }
+        coordinator.onVideosChanged = { videos, _ in events.append("videos \(videos.count)") }
 
-        var coordinator: LibraryAccessCoordinator! = LibraryAccessCoordinator(database: store, mediaService: mediaService)
-        var phaseStart = clock.now
-        var lastPhase = "start"
-        coordinator.restoreTrace = { phase in
-            report("phase \(lastPhase)", clock.now - phaseStart)
-            lastPhase = phase
-            phaseStart = clock.now
-        }
-        var publications: [(at: ContinuousClock.Instant, count: Int)] = []
-        coordinator.onVideosChanged = { videos, _ in publications.append((clock.now, videos.count)) }
-        var countsAt: ContinuousClock.Instant?
-        coordinator.onSidebarFilterCountsChanged = { _ in countsAt = countsAt ?? clock.now }
-        var tagsAt: ContinuousClock.Instant?
-        coordinator.onTagsChanged = { _ in tagsAt = tagsAt ?? clock.now }
-        var finished = false
-        let previousTrace = coordinator.restoreTrace
-        coordinator.restoreTrace = { phase in
-            previousTrace?(phase)
-            if phase == "done" { finished = true }
-        }
-
-        let restoreStart = clock.now
         coordinator.restoreLibrary()
-        while finished == false, clock.now - restoreStart < .seconds(120) {
-            try await Task.sleep(for: .milliseconds(5))
-        }
-        XCTAssertTrue(finished)
-        report("restore-total", clock.now - restoreStart)
-        if let tagsAt { report("restore-to-tags", tagsAt - restoreStart) }
-        for (index, publication) in publications.enumerated() {
-            report("restore-to-videos #\(index + 1) (\(publication.count) videos)", publication.at - restoreStart)
-        }
-        if let countsAt { report("restore-to-sidebar-counts", countsAt - restoreStart) }
-
-        // Main-actor work that keeps running after restore (media queue, relocation watching).
-        var probes: [Duration] = []
-        for _ in 0..<120 {
-            let before = clock.now
-            await Task.yield()
-            try await Task.sleep(for: .milliseconds(25))
-            probes.append(clock.now - before - .milliseconds(25))
-        }
-        report("post-restore-main-actor-max-lag", probes.max() ?? .zero)
-        report("post-restore-main-actor-total-lag (3 s)", probes.reduce(.zero, +))
-
-        // Individual store reads used at launch.
-        for (name, read) in [
-            ("db fetchTags", { _ = try await store.fetchTags(libraryID: LibraryRecord.primaryID) }),
-            ("db fetchVideos(query)", {
-                _ = try await store.fetchVideos(
-                    libraryID: LibraryRecord.primaryID,
-                    query: LibraryQueryRequest(baseFilter: .all, temporaryFilenameSearch: "", rule: .standard)
-                )
-            }),
-            ("db fetchVideos(all)", { _ = try await store.fetchVideos(libraryID: LibraryRecord.primaryID) }),
-            ("db fetchVideoLocations", { _ = try await store.fetchVideoLocations() }),
-            ("db fetchSidebarFilterCounts", {
-                _ = try await store.fetchSidebarFilterCounts(libraryID: LibraryRecord.primaryID)
-            }),
-            ("db fetchReferencedThumbnailIDs", { _ = try await store.fetchReferencedThumbnailIDs() }),
-        ] as [(String, () async throws -> Void)] {
-            let before = clock.now
-            try await read()
-            report(name, clock.now - before)
-        }
-        start = clock.now
-        let referenced = try await store.fetchReferencedThumbnailIDs()
-        try await mediaService.removeUnreferencedThumbnails(retaining: referenced)
-        report("cache removeUnreferencedThumbnails", clock.now - start)
-        start = clock.now
-        try await mediaService.pruneCache()
-        report("cache prune", clock.now - start)
-
-        // File-system primitives the location pass uses for each clip.
-        let files = try await store.fetchVideoLocations().map { library.mediaRoot.appendingPathComponent($0.relativePath) }
-        func timeEach(_ name: String, _ body: (URL) -> Void) {
-            let before = clock.now
-            for file in files { body(file) }
-            report("each \(name)", clock.now - before)
-        }
-        timeEach("trashDirectory") { _ = try? FileManager.default.url(
-            for: .trashDirectory, in: .userDomainMask, appropriateFor: $0, create: false) }
-        timeEach("fileExists") { _ = FileManager.default.fileExists(atPath: $0.path) }
-        timeEach("isPlaceholder") { _ = VideoCloudReadiness.isPlaceholder(at: $0) }
-        timeEach("ubiquitousStatus") { _ = try? $0.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]) }
-        timeEach("standardizedFileURL") { _ = $0.standardizedFileURL }
-        timeEach("appendingPathComponent") { _ = library.mediaRoot.appendingPathComponent($0.lastPathComponent) }
-        timeEach("appendingPathComponent isDirectory") {
-            _ = library.mediaRoot.appendingPathComponent($0.lastPathComponent, isDirectory: false)
-        }
-        timeEach("fallbackPathKey") { _ = fallbackPathKey(for: $0) }
-        timeEach("homeDirectory") { _ in _ = FileManager.default.homeDirectoryForCurrentUser }
-        timeEach("pathComponents") { _ = $0.pathComponents }
-        print("LAUNCH-BENCH isUbiquitousItem: \(String(describing: try? files[0].resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem))")
-        let probe = CloudPlaceholderProbe()
-        timeEach("CloudPlaceholderProbe") { _ = probe.isPlaceholder(at: $0) }
-        let trash = TrashDirectories()
-        timeEach("isURLInTrash shared") { _ = LibraryAccessCoordinator.isURLInTrash($0, trash: trash) }
-        timeEach("appending 2 components") {
-            _ = library.mediaRoot.appendingPathComponent("Shoot 001", isDirectory: true)
-                .appendingPathComponent($0.lastPathComponent)
+        for _ in 0..<2_000 where events.last != "done" {
+            try await Task.sleep(for: .milliseconds(10))
         }
 
-        // First window contents.
-        let tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
-        let videos = try await store.fetchVideos(libraryID: LibraryRecord.primaryID)
-        let split = Self.makeLibraryViewController()
-        let window = NSWindow(
-            contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900),
-            styleMask: [.titled, .resizable], backing: .buffered, defer: false
-        )
-        window.isReleasedWhenClosed = false
-        window.contentViewController = split
-        window.setContentSize(NSSize(width: 1400, height: 900))
-        window.layoutIfNeeded()
-        start = clock.now
-        split.setTags(tags)
-        window.layoutIfNeeded()
-        report("ui setTags", clock.now - start)
-        start = clock.now
-        split.setTags(tags)
-        window.layoutIfNeeded()
-        report("ui setTags again", clock.now - start)
-        func descendants(_ controller: NSViewController) -> [NSViewController] {
-            [controller] + controller.children.flatMap(descendants)
-        }
-        for child in descendants(split) {
-            if let sidebar = child as? SidebarViewController {
-                start = clock.now
-                sidebar.setTags(tags)
-                window.layoutIfNeeded()
-                report("ui sidebar.setTags", clock.now - start)
-            }
-            if let inspector = child as? InspectorViewController {
-                start = clock.now
-                inspector.setTags(tags)
-                window.layoutIfNeeded()
-                report("ui inspector.setTags", clock.now - start)
-            }
-        }
-        start = clock.now
-        split.setVideos(videos, queryGeneration: 0)
-        window.layoutIfNeeded()
-        window.displayIfNeeded()
-        report("ui setVideos", clock.now - start)
-        print("LAUNCH-BENCH closing window")
-        window.contentViewController = nil
-        window.close()
-        print("LAUNCH-BENCH releasing coordinator")
-        coordinator.restoreTrace = nil
-        coordinator.onVideosChanged = nil
-        coordinator = nil
-        try await Task.sleep(for: .seconds(1))
-        print("LAUNCH-BENCH done")
+        XCTAssertEqual(events.last, "done")
+        let firstVideos = try XCTUnwrap(events.firstIndex(of: "videos 200"))
+        let fileCheck = try XCTUnwrap(events.firstIndex(of: "locations"))
+        XCTAssertLessThan(firstVideos, fileCheck, "\(events)")
+        XCTAssertLessThan(try XCTUnwrap(events.firstIndex(of: "thumbnail-cache")), try XCTUnwrap(events.firstIndex(of: "media-queue")))
+        XCTAssertLessThan(fileCheck, try XCTUnwrap(events.firstIndex(of: "thumbnail-cache")))
     }
 
-    private static func makeLibraryViewController() -> LibrarySplitViewController {
-        LibrarySplitViewController(
-            onCancelImport: {},
-            onImportDroppedItems: { _ in },
-            onScanForNewVideos: {},
-            onChooseAdditionalScanFolders: {},
-            onImportScannedVideos: { _ in },
-            onClearScanResults: {},
-            onRemoveVideos: { _, completion in completion(false) },
-            onRelinkVideo: { _ in },
-            onRetryRelinkVideo: { _ in },
-            onUndoLastMutation: {},
-            onEndVideoRemovalUndo: {},
-            onOpenVideo: { _ in },
-            onRevealVideos: { _ in },
-            onCopyPaths: { _ in },
-            onPreviewVideos: { _ in },
-            thumbnailURL: { _ in nil },
-            resolveVideos: { _ in .empty },
-            resolveVideosInScopes: { _ in .empty },
-            filePath: { _ in nil },
-            offlineSourceName: { _ in nil },
-            onQueryChanged: { _, _, _ in },
-            onCreateSmartCollection: { _, _, completion in completion(nil) },
-            onUpdateSmartCollection: { _, _, _, completion in completion(nil) },
-            onDeleteSmartCollection: { _, completion in completion(false) },
-            onCreateTag: { _, _ in },
-            onRenameTag: { _, _ in },
-            onDeleteTags: { _ in },
-            onMoveTags: { _, _, _ in },
-            onSetTagColor: { _, _ in },
-            onMergeTags: { _, _ in },
-            onAssignVideos: { _, _ in },
-            onAssignTagID: { _, _ in },
-            onApplyTagDraft: { _, _, _, completion in completion(false) },
-            loadTagStates: { _, completion in completion([:]) }
+    func testFoldersWhoseAccessOrDriveIsMissingArePresumedUnavailableWithoutReadingFiles() {
+        func location(_ video: String, _ source: String, path: String?) -> VideoLocationRecord {
+            VideoLocationRecord(videoID: video, sourceID: source, relativePath: "\(video).mov", lastKnownPath: path)
+        }
+        let missingDrive = URL(fileURLWithPath: "/Volumes/Tagivy Missing \(UUID().uuidString)", isDirectory: true)
+        let presumed = LibraryAccessCoordinator.presumeVideoAccess(
+            locations: [
+                location("here", "open", path: "/Users/editor/Footage/here.mov"),
+                location("unplugged", "drive", path: missingDrive.appendingPathComponent("unplugged.mov").path),
+                location("locked", "denied", path: "/Users/editor/Locked/locked.mov"),
+                location("both", "denied", path: "/Users/editor/Locked/both.mov"),
+                location("both", "open", path: "/Users/editor/Footage/both.mov"),
+            ],
+            sourceURLs: [
+                "open": URL(fileURLWithPath: "/Users/editor/Footage", isDirectory: true),
+                "denied": URL(fileURLWithPath: "/Users/editor/Locked", isDirectory: true),
+                "drive": missingDrive,
+            ],
+            activeSourceIDs: ["open"],
+            authorizedSourceIDs: ["open", "denied", "drive"],
+            sourceDisplayNames: ["open": "Footage", "denied": "Locked", "drive": "Drive"]
         )
+        XCTAssertEqual(presumed.offlineSourceNames, ["unplugged": "Drive"])
+        XCTAssertEqual(presumed.accessLostSourceNames, ["locked": "Locked"])
+    }
+
+    func testTrashIsRecognizedByPathOnEveryVolume() {
+        let trash = TrashDirectories()
+        let home = FileManager.default.homeDirectoryForCurrentUser
+        XCTAssertTrue(LibraryAccessCoordinator.isURLInTrash(home.appendingPathComponent(".Trash/clip.mov"), trash: trash))
+        XCTAssertTrue(LibraryAccessCoordinator.isURLInTrash(URL(fileURLWithPath: "/Volumes/Drive/.Trashes/501/clip.mov"), trash: trash))
+        XCTAssertTrue(LibraryAccessCoordinator.isURLInTrash(URL(fileURLWithPath: "/.Trashes/501/clip.mov"), trash: trash))
+        XCTAssertFalse(LibraryAccessCoordinator.isURLInTrash(URL(fileURLWithPath: "/Volumes/Drive/Footage/clip.mov"), trash: trash))
+        XCTAssertFalse(LibraryAccessCoordinator.isURLInTrash(home.appendingPathComponent("Movies/.Trash clip.mov"), trash: trash))
+        XCTAssertFalse(LibraryAccessCoordinator.isURLInTrash(home.appendingPathComponent("Movies/clip.mov"), trash: trash))
+    }
+
+    func testLocalFilesAreNotCloudPlaceholdersAndAreCheckedWithoutStatusLookups() throws {
+        let folder = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TagivyProbe-\(UUID().uuidString)", isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        defer { try? FileManager.default.removeItem(at: folder) }
+        let files = try (0..<3).map { index -> URL in
+            let file = folder.appendingPathComponent("clip-\(index).mov")
+            try Data([1]).write(to: file)
+            return file
+        }
+        let probe = CloudPlaceholderProbe()
+        for file in files {
+            XCTAssertEqual(probe.isPlaceholder(at: file), VideoCloudReadiness.isPlaceholder(at: file))
+            XCTAssertFalse(probe.isPlaceholder(at: file))
+        }
+    }
+
+    func testOnlyVideosThatNeedProcessingAreQueuedAtLaunch() async throws {
+        let cache = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TagivyQueue-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let service = try MediaProcessingService(cacheDirectory: cache)
+        try Data([0xFF]).write(to: service.thumbnailURL(for: "cached"))
+        func video(_ id: String, thumbnail: String?, status: VideoRecord.ProcessingStatus = .completed,
+                   fingerprint: Data? = Data([1])) -> VideoRecord {
+            VideoRecord(
+                id: id, libraryID: LibraryRecord.primaryID, relativePath: "\(id).mov", filename: "\(id).mov",
+                fileExtension: "mov", fileSize: 1, creationDate: nil, modificationDate: nil, duration: 1,
+                width: 1920, height: 1080, thumbnailID: thumbnail, metadataStatus: .completed,
+                thumbnailStatus: status, firstIndexedAt: Date(), availability: .available,
+                contentFingerprint: fingerprint
+            )
+        }
+        let videos = [
+            video("done", thumbnail: "cached"),
+            video("lost-thumbnail", thumbnail: "evicted"),
+            video("pending", thumbnail: nil, status: .pending),
+            video("unidentified", thumbnail: "cached", fingerprint: nil),
+            video("failed", thumbnail: nil, status: .failed),
+        ]
+
+        let queued = await service.videosNeedingProcessing(videos).map(\.id)
+        var expected: [String] = []
+        for video in videos where await service.needsProcessing(video) { expected.append(video.id) }
+
+        XCTAssertEqual(queued, ["lost-thumbnail", "pending", "unidentified"])
+        XCTAssertEqual(queued, expected)
     }
 }
 

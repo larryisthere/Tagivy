@@ -451,9 +451,9 @@ final class LibraryAccessCoordinator {
     var onError: ((String) -> Void)?
     /// Last startup-restore step reached; logged when restore fails so the failing statement can be identified.
     private var restorePhase = "idle" {
-        didSet { restoreTrace?(restorePhase) }
+        didSet { onRestorePhaseChanged?(restorePhase) }
     }
-    var restoreTrace: ((String) -> Void)?
+    var onRestorePhaseChanged: ((String) -> Void)?
     var onOperationError: ((String) -> Void)?
     var onOperationStatusChanged: ((LibraryOperationStatus?) -> Void)?
     var onRelinkingVideoChanged: ((String?) -> Void)?
