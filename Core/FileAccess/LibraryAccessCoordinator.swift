@@ -3176,10 +3176,10 @@ final class LibraryAccessCoordinator {
                   conflicts.contains(location.sourceID + "|" + path) else { return nil }
             return location.videoID
         })
-        let lastKnownResolution = Self.resolveLastKnownVideoPaths(
-            locations: allLocations,
-            sourceURLs: knownURLs
-        )
+        let lastKnownCandidates = allLocations
+        let lastKnownResolution = await Task.detached(priority: .utility) {
+            Self.resolveLastKnownVideoPaths(locations: lastKnownCandidates, sourceURLs: knownURLs)
+        }.value
         restorePhase = "locations.update-last-known-paths"
         try await database.updateVideoLocationLastKnownPaths(lastKnownResolution.updates)
         if let scope {
@@ -3219,6 +3219,7 @@ final class LibraryAccessCoordinator {
     ) -> (paths: [String: String], updates: [VideoLocationLastKnownPathUpdate]) {
         let trash = TrashDirectories()
         func isURLInTrash(_ url: URL) -> Bool { Self.isURLInTrash(url, trash: trash) }
+        func isFolderInTrash(_ url: URL) -> Bool { trash.folder(url, isInTrash: isURLInTrash) }
         var paths: [String: String] = [:]
         var updates: [VideoLocationLastKnownPathUpdate] = []
         for location in locations {
@@ -3229,9 +3230,8 @@ final class LibraryAccessCoordinator {
                 if paths[location.videoID] == nil { paths[location.videoID] = path }
                 continue
             }
-            if let sourceURL, isURLInTrash(sourceURL) == false {
-                let fileURL = Self.appending(components, to: sourceURL)
-                let path = fileURL.standardizedFileURL.path
+            if let sourceURL, isFolderInTrash(sourceURL) == false {
+                let path = Self.standardizedPath(components, under: sourceURL)
                 if paths[location.videoID] == nil { paths[location.videoID] = path }
                 if location.lastKnownPath != path {
                     updates.append(VideoLocationLastKnownPathUpdate(
@@ -3319,6 +3319,7 @@ final class LibraryAccessCoordinator {
     ) -> VideoAccessResolution {
         let trash = TrashDirectories()
         func isURLInTrash(_ url: URL) -> Bool { Self.isURLInTrash(url, trash: trash) }
+        func isFolderInTrash(_ url: URL) -> Bool { trash.folder(url, isInTrash: isURLInTrash) }
         let mounts = MountedVolumeNames()
         func isOnUnmountedExternalVolume(_ url: URL) -> Bool { Self.isOnUnmountedExternalVolume(url, mounts: mounts) }
         let mountedVolumeIdentifiers = mountedVolumeIdentifiers()
@@ -3340,10 +3341,11 @@ final class LibraryAccessCoordinator {
         var cloudURLs: [String: Set<URL>] = [:]
         for location in cloudCandidateLocations where !location.requiresRecoveryVerification
             && activeSourceIDs.contains(location.sourceID) {
+            let components = location.relativePath.split(separator: "/")
             guard let root = sourceURLs[location.sourceID],
                   let url = fileURL(sourceURL: root, relativePath: location.relativePath),
-                  !isURLInTrash(root), !isURLInTrash(url),
-                  !isOnUnmountedExternalVolume(url),
+                  !isFolderInTrash(root), !(mayEnterTrash(components) && isURLInTrash(url)),
+                  !isOnUnmountedExternalVolume(path: url.path, mounts: mounts),
                   isCloudPlaceholder(url) else { continue }
             cloudURLs[location.videoID, default: []].insert(url)
         }
@@ -3373,7 +3375,8 @@ final class LibraryAccessCoordinator {
                 ))
             }
 
-            let sourceIsInTrash = rootURL.map(isURLInTrash) ?? false
+            let sourceIsInTrash = rootURL.map(isFolderInTrash) ?? false
+            let pathMayEnterTrash = mayEnterTrash(components)
             let volumeIsOffline = isVolumeOffline(
                 location, rootURL: rootURL, mountedVolumeIdentifiers: mountedVolumeIdentifiers, mounts: mounts
             )
@@ -3381,7 +3384,7 @@ final class LibraryAccessCoordinator {
                activeSourceIDs.contains(location.sourceID),
                sourceIsInTrash == false,
                FileManager.default.fileExists(atPath: fileURL.path),
-               isURLInTrash(fileURL) == false {
+               (pathMayEnterTrash && isURLInTrash(fileURL)) == false {
                 if resolvedURLs[location.videoID] == nil {
                     resolvedURLs[location.videoID] = fileURL
                 }
@@ -3391,7 +3394,7 @@ final class LibraryAccessCoordinator {
             if volumeIsOffline == false,
                (sourceIsInTrash && authorizedSourceIDs.contains(location.sourceID))
                 || (activeSourceIDs.contains(location.sourceID)
-                    && fileURL.map(isURLInTrash) == true) {
+                    && fileURL.map { pathMayEnterTrash ? isURLInTrash($0) : sourceIsInTrash } == true) {
                 missingCandidates.append(location)
                 continue
             }
@@ -3473,31 +3476,39 @@ final class LibraryAccessCoordinator {
     nonisolated private static func isOnUnmountedExternalVolume(
         _ url: URL, mounts: MountedVolumeNames = MountedVolumeNames()
     ) -> Bool {
-        let components = url.standardizedFileURL.pathComponents
-        guard components.count >= 3,
-              components[0] == "/",
-              components[1] == "Volumes" else { return false }
-        return mounts.isMounted(components[2]) == false
+        isOnUnmountedExternalVolume(path: url.standardizedFileURL.path, mounts: mounts)
+    }
+
+    nonisolated private static func isOnUnmountedExternalVolume(path: String, mounts: MountedVolumeNames) -> Bool {
+        let components = path.split(separator: "/", maxSplits: 2)
+        guard path.hasPrefix("/"), components.count >= 2, components[0] == "Volumes" else { return false }
+        return mounts.isMounted(String(components[1])) == false
     }
 
     nonisolated private static func isURLInTrash(_ url: URL, trash: TrashDirectories = TrashDirectories()) -> Bool {
         let candidate = url.standardizedFileURL
-        if let trashURL = trash.directory(for: candidate), isURL(candidate, inside: trashURL) {
+        let path = candidate.path
+        if let trashPath = trash.directory(for: candidate)?.path, isPath(path, inside: trashPath) {
             return true
         }
+        if isPath(path, inside: trash.homeTrash.path) {
+            return true
+        }
+        let components = path.split(separator: "/", maxSplits: 3)
+        if components.first == ".Trashes" {
+            return true
+        }
+        return components.count >= 3 && components[0] == "Volumes" && components[2] == ".Trashes"
+    }
 
-        if isURL(candidate, inside: trash.homeTrash) {
-            return true
-        }
+    /// Whether a file reached from a folder through these path components can be in a Trash the
+    /// folder is not in: only through a folder named like one.
+    nonisolated private static func mayEnterTrash(_ components: [Substring]) -> Bool {
+        components.contains { $0 == ".Trash" || $0 == ".Trashes" }
+    }
 
-        let components = candidate.pathComponents
-        if components.count >= 2, components[0] == "/", components[1] == ".Trashes" {
-            return true
-        }
-        return components.count >= 4
-            && components[0] == "/"
-            && components[1] == "Volumes"
-            && components[3] == ".Trashes"
+    nonisolated private static func isPath(_ path: String, inside directory: String) -> Bool {
+        path == directory || path.hasPrefix(directory.hasSuffix("/") ? directory : directory + "/")
     }
 
     nonisolated private static func isURL(_ candidate: URL, inside directory: URL) -> Bool {
@@ -3563,6 +3574,16 @@ final class LibraryAccessCoordinator {
         let components = relativePath.split(separator: "/")
         guard components.contains("..") == false else { return nil }
         return appending(components, to: sourceURL.standardizedFileURL).standardizedFileURL
+    }
+
+    /// The standardized path of a file reached from a standardized folder.
+    nonisolated private static func standardizedPath(_ components: [Substring], under root: URL) -> String {
+        guard components.contains(".") == false else {
+            return appending(components, to: root).standardizedFileURL.path
+        }
+        let rootPath = root.path
+        guard components.isEmpty == false else { return rootPath }
+        return (rootPath.hasSuffix("/") ? rootPath : rootPath + "/") + components.joined(separator: "/")
     }
 
     /// Appends the components of a relative path. Only the last one is looked up on disk to tell a
@@ -4114,6 +4135,15 @@ final class MountedVolumeNames {
 
 final class TrashDirectories {
     private var directoryByParentPath: [String: URL?] = [:]
+    private var folderIsInTrash: [URL: Bool] = [:]
+
+    /// Whether a source folder is in the Trash, worked out once per folder.
+    func folder(_ url: URL, isInTrash check: (URL) -> Bool) -> Bool {
+        if let known = folderIsInTrash[url] { return known }
+        let inTrash = check(url)
+        folderIsInTrash[url] = inTrash
+        return inTrash
+    }
     private(set) lazy var homeTrash = FileManager.default.homeDirectoryForCurrentUser
         .appendingPathComponent(".Trash", isDirectory: true)
         .standardizedFileURL
