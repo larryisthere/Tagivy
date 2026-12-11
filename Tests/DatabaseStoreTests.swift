@@ -1657,7 +1657,8 @@ final class DatabaseStoreTests: XCTestCase {
             makeDiscoveredVideo(path: "Backup/Clip.mp4", size: 10, modificationDate: Date(timeIntervalSince1970: 20),
                                 volumeIdentifier: volume, fileResourceIdentifier: Data("second".utf8)),
         ])
-        let video = try XCTUnwrap(try await store.fetchVideo(id: videoID))
+        let fetched = try await store.fetchVideo(id: videoID)
+        let video = try XCTUnwrap(fetched)
         let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
 
         XCTAssertTrue(result.updatedVideoIDs.isEmpty)
@@ -1717,7 +1718,8 @@ final class DatabaseStoreTests: XCTestCase {
         let videoID = try await makeVideoWithTwoCopies(in: store, at: fixture.databaseURL)
 
         try await store.setPrimaryLocation(videoID: videoID, sourceID: "source-a", relativePath: "Backup/Clip.mp4")
-        let video = try XCTUnwrap(try await store.fetchVideo(id: videoID))
+        let fetched = try await store.fetchVideo(id: videoID)
+        let video = try XCTUnwrap(fetched)
         let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
 
         XCTAssertEqual(locations.filter(\.isPrimary).map(\.relativePath), ["Backup/Clip.mp4"])
@@ -1743,7 +1745,8 @@ final class DatabaseStoreTests: XCTestCase {
         let videoID = try await makeVideoWithTwoCopies(in: store, at: fixture.databaseURL)
 
         let removedPrimary = try await store.removeLocation(videoID: videoID, sourceID: "source-a", relativePath: "Clip.mp4")
-        let video = try XCTUnwrap(try await store.fetchVideo(id: videoID))
+        let fetched = try await store.fetchVideo(id: videoID)
+        let video = try XCTUnwrap(fetched)
         let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
 
         XCTAssertTrue(removedPrimary)
