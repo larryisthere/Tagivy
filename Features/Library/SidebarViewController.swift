@@ -1510,7 +1510,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         case .recent: .recent
         case .unavailable: .unavailable
         case .duplicates: .duplicates
-        case .tag, .tags: nil
+        case .tag, .tags, .collection: nil
         }
     }
     private func selectedTag() -> TagRecord? {
