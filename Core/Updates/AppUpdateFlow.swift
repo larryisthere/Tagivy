@@ -106,11 +106,12 @@ struct AppUpdateFlow: Equatable, Sendable {
         status = .preparing(version: version ?? "")
     }
 
-    /// Sparkle finished an update cycle. Busy states that nothing else ended go away; a successful
-    /// install quits the app first, so a cycle that ends while installing means the install failed.
+    /// Sparkle finished an update cycle. Busy states that nothing else ended go away, and so does a
+    /// relaunch, which only a live cycle can perform. A successful install quits the app first,
+    /// so a cycle that ends while installing means the install failed.
     mutating func cycleFinished(withError: Bool) {
         switch status {
-        case .checking, .checkingInBackground, .downloading, .preparing, .installing:
+        case .checking, .checkingInBackground, .downloading, .preparing, .installing, .readyToRelaunch:
             status = userChoseInstall && withError ? .failed : .idle
         default:
             break

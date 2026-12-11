@@ -142,8 +142,24 @@ final class AppUpdateFlowTests: XCTestCase {
         XCTAssertEqual(flow.status, .preparing(version: "1.0.19 Beta 8"))
 
         flow.readyToInstallOnQuit(version: "1.0.19 Beta 8")
-        flow.cycleFinished(withError: false)
         XCTAssertEqual(flow.status, .readyToRelaunch(version: "1.0.19 Beta 8"))
+    }
+
+    func testRelaunchGoesAwayWhenItsCycleEnds() {
+        var flow = AppUpdateFlow()
+        flow.readyToInstallOnQuit(version: "1.0.19")
+        flow.cycleFinished(withError: true)
+        XCTAssertEqual(flow.status, .idle)
+    }
+
+    func testCycleEndAfterAcknowledgedUserCheckChangesNothing() {
+        var flow = AppUpdateFlow()
+        flow.userCheckStarted()
+        flow.noUpdateFound()
+        flow.acknowledged()
+        flow.dismissed(canStillRelaunch: false)
+        flow.cycleFinished(withError: false)
+        XCTAssertEqual(flow.status, .idle)
     }
 
     func testFailedBackgroundDownloadGoesAwayQuietly() {

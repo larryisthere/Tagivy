@@ -212,7 +212,10 @@ extension AppUpdateController: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-        flow.cycleFinished(withError: error != nil)
+        installOnQuitNow = nil
+        resetReplies()
+        let failed = error.map { ($0 as NSError).code != Int(SUError.noUpdateError.rawValue) } ?? false
+        flow.cycleFinished(withError: failed)
     }
 }
 
