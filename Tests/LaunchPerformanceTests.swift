@@ -12,7 +12,6 @@ final class LaunchPerformanceTests: XCTestCase {
 
     func testBenchmarkLaunchWithLargeLibrary() async throws {
         let library = try await SyntheticLibrary(videoCount: Self.videoCount, tagCount: Self.tagCount)
-        defer { library.remove() }
         let clock = ContinuousClock()
         func report(_ name: String, _ duration: Duration) {
             let ms = Double(duration.components.seconds) * 1_000
@@ -29,7 +28,7 @@ final class LaunchPerformanceTests: XCTestCase {
         _ = try await store.schemaVersion()
         report("database-open", clock.now - start)
 
-        let coordinator = LibraryAccessCoordinator(database: store, mediaService: mediaService)
+        var coordinator: LibraryAccessCoordinator! = LibraryAccessCoordinator(database: store, mediaService: mediaService)
         var phaseStart = clock.now
         var lastPhase = "start"
         coordinator.restoreTrace = { phase in
@@ -126,7 +125,17 @@ final class LaunchPerformanceTests: XCTestCase {
         window.layoutIfNeeded()
         window.displayIfNeeded()
         report("ui setVideos", clock.now - start)
+        print("LAUNCH-BENCH closing window")
+        window.contentViewController = nil
         window.close()
+        print("LAUNCH-BENCH releasing coordinator")
+        coordinator.restoreTrace = nil
+        coordinator.onVideosChanged = nil
+        coordinator = nil
+        try await Task.sleep(for: .seconds(1))
+        print("LAUNCH-BENCH removing library")
+        library.remove()
+        print("LAUNCH-BENCH done")
     }
 
     private static func makeLibraryViewController() -> LibrarySplitViewController {

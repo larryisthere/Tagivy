@@ -2819,6 +2819,7 @@ final class LibraryAccessCoordinator {
 
     private func restoreAccessibleProtectedVideos() async throws {
         let locations = try await database.fetchVideoLocations(includeUnavailable: true)
+        let trash = TrashDirectories()
         var restoredIDs = Set(resolvedVideoURLs.keys).union(cloudPlaceholderURLs.keys)
         // Only previously lost positions are checked. Healthy positions keep normal startup behavior.
         for location in locations where location.requiresRecoveryVerification {
@@ -2827,7 +2828,7 @@ final class LibraryAccessCoordinator {
                   let video = try await database.fetchVideo(id: location.videoID),
                   video.availability == .available else { continue }
             let file = URL(fileURLWithPath: path).standardizedFileURL
-            guard !Self.isURLInTrash(file), !Self.isOnUnmountedExternalVolume(file) else { continue }
+            guard !Self.isURLInTrash(file, trash: trash), !Self.isOnUnmountedExternalVolume(file) else { continue }
             let scopes = sourceURLs.filter { id, root in
                 let normalizedRoot = root.standardizedFileURL
                 return resources[id] != nil && (normalizedRoot == file || Self.isURL(file, inside: normalizedRoot))
@@ -3211,6 +3212,8 @@ final class LibraryAccessCoordinator {
         locations: [VideoLocationRecord],
         sourceURLs: [String: URL]
     ) -> (paths: [String: String], updates: [VideoLocationLastKnownPathUpdate]) {
+        let trash = TrashDirectories()
+        func isURLInTrash(_ url: URL) -> Bool { Self.isURLInTrash(url, trash: trash) }
         var paths: [String: String] = [:]
         var updates: [VideoLocationLastKnownPathUpdate] = []
         for location in locations {
@@ -3254,6 +3257,8 @@ final class LibraryAccessCoordinator {
         sourceDisplayNames: [String: String],
         isCloudPlaceholder: (URL) -> Bool = VideoCloudReadiness.isPlaceholder(at:)
     ) -> VideoAccessResolution {
+        let trash = TrashDirectories()
+        func isURLInTrash(_ url: URL) -> Bool { Self.isURLInTrash(url, trash: trash) }
         let mountedVolumeIdentifiers = mountedVolumeIdentifiers()
         var resolvedURLs: [String: URL] = [:]
         var offlineCandidates: [String: String] = [:]
@@ -3420,21 +3425,13 @@ final class LibraryAccessCoordinator {
         return FileManager.default.fileExists(atPath: volumeURL.path) == false
     }
 
-    nonisolated private static func isURLInTrash(_ url: URL) -> Bool {
+    nonisolated private static func isURLInTrash(_ url: URL, trash: TrashDirectories = TrashDirectories()) -> Bool {
         let candidate = url.standardizedFileURL
-        if let trashURL = try? FileManager.default.url(
-            for: .trashDirectory,
-            in: .userDomainMask,
-            appropriateFor: candidate,
-            create: false
-        ), isURL(candidate, inside: trashURL.standardizedFileURL) {
+        if let trashURL = trash.directory(for: candidate), isURL(candidate, inside: trashURL) {
             return true
         }
 
-        let homeTrashURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".Trash", isDirectory: true)
-            .standardizedFileURL
-        if isURL(candidate, inside: homeTrashURL) {
+        if isURL(candidate, inside: trash.homeTrash) {
             return true
         }
 
@@ -3998,5 +3995,28 @@ struct DeferredMediaVideos {
     mutating func takeReady(resolvedURLs: [String: URL], excluding: Set<String> = []) -> [VideoRecord] {
         let ids = videos.keys.filter { resolvedURLs[$0] != nil && !excluding.contains($0) }
         return ids.compactMap { videos.removeValue(forKey: $0) }
+    }
+}
+
+/// The Trash that holds items of each folder, looked up once per folder: asking the system for the
+/// Trash of every file costs about a quarter of a millisecond, seconds across a large library.
+final class TrashDirectories {
+    private var directoryByParentPath: [String: URL?] = [:]
+    private(set) lazy var homeTrash = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".Trash", isDirectory: true)
+        .standardizedFileURL
+
+    /// The Trash for the volume that holds `url`, or nil when that volume has none.
+    func directory(for url: URL) -> URL? {
+        let parentPath = url.deletingLastPathComponent().path
+        if let known = directoryByParentPath[parentPath] { return known }
+        let directory = (try? FileManager.default.url(
+            for: .trashDirectory,
+            in: .userDomainMask,
+            appropriateFor: url,
+            create: false
+        ))?.standardizedFileURL
+        directoryByParentPath[parentPath] = directory
+        return directory
     }
 }
