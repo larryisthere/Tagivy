@@ -614,7 +614,8 @@ final class InspectorViewController: NSViewController {
                     defaultValue: "Tagivy opens this copy first."
                 )
             }
-            text.addArrangedSubview(note)
+            // Above the path, so it reads as the label of this copy and not of the one below.
+            text.insertArrangedSubview(note, at: 0)
         }
         pathLabel.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
 
