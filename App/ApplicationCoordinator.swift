@@ -294,6 +294,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             guard let coordinator = self?.libraryAccessCoordinator else { return completion(false) }
             coordinator.removeCopy(copy, completion: completion)
         }
+        libraryViewController.onMergeDuplicates = { [weak self] videoIDs in
+            self?.libraryAccessCoordinator?.mergeDuplicateVideos(containing: videoIDs)
+        }
         libraryViewController.videoCodecTags = { [weak self] in
             await self?.libraryAccessCoordinator?.videoCodecTags() ?? []
         }
@@ -362,6 +365,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
         libraryAccessCoordinator?.onVideoRemovalRestored = { [weak self] videoIDs in
             self?.libraryViewController.showRestoredVideos(videoIDs)
+        }
+        libraryAccessCoordinator?.onDuplicatesFound = { [weak self] summary in
+            self?.showDuplicatesFound(summary)
+        }
+        libraryAccessCoordinator?.onDuplicatesMerged = { [weak self] _ in
+            self?.showDuplicatesMerged()
         }
         libraryAccessCoordinator?.onVideoRemovalUndoDiscarded = { [weak self] in
             self?.libraryViewController.removeVideoRemovalUndoOffer()
@@ -786,6 +795,56 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryAccessCoordinator?.scanForNewVideos()
     }
 
+    @objc func findDuplicateVideos() {
+        guard lockCoordinator.state == .unlocked,
+              libraryViewController.canFindDuplicateVideos else { return }
+        libraryAccessCoordinator?.findDuplicateVideos()
+    }
+
+    @objc func mergeAllDuplicateVideos() {
+        guard lockCoordinator.state == .unlocked,
+              libraryViewController.canMergeAllDuplicateVideos else { return }
+        libraryAccessCoordinator?.mergeDuplicateVideos()
+    }
+
+    private func showDuplicatesFound(_ summary: DuplicateVideoSummary) {
+        guard lockCoordinator.state == .unlocked, let window = windowController.window else { return }
+        let unchecked = summary.uncheckedCount > 0
+            ? String(
+                localized: "duplicates.unchecked",
+                defaultValue: "Not compared yet: \(summary.uncheckedCount). Connect their drives and look again."
+            )
+            : nil
+        guard summary.groups.isEmpty == false else {
+            _ = TransientNotice.show(
+                in: window,
+                title: String(localized: "duplicates.none", defaultValue: "No Duplicate Videos"),
+                detail: unchecked
+            )
+            return
+        }
+        libraryViewController.navigateToPreset(.duplicates)
+        _ = TransientNotice.show(
+            in: window,
+            title: String(
+                localized: "duplicates.found",
+                defaultValue: "Found \(summary.videoCount) Duplicate Videos"
+            ),
+            detail: unchecked
+        )
+    }
+
+    private func showDuplicatesMerged() {
+        guard lockCoordinator.state == .unlocked, let window = windowController.window else { return }
+        _ = TransientNotice.show(
+            in: window,
+            title: String(localized: "duplicates.merged", defaultValue: "Merged Duplicates"),
+            action: TransientNotice.Action(title: String(localized: .actionUndo)) { [weak self] in
+                self?.libraryAccessCoordinator?.undoLatestDuplicateMerge()
+            }
+        )
+    }
+
     private func resolveFolderImportMethod() async -> FolderImportMethod? {
         switch preferencesStore.folderImportPreference {
         case .direct:
@@ -1101,6 +1160,16 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             return lockCoordinator.state == .unlocked && libraryIsKey
                 && databaseStore != nil
                 && libraryViewController.canScanForNewVideos
+        }
+        if menuItem.action == #selector(findDuplicateVideos) {
+            return lockCoordinator.state == .unlocked && libraryIsKey
+                && databaseStore != nil
+                && libraryViewController.canFindDuplicateVideos
+        }
+        if menuItem.action == #selector(mergeAllDuplicateVideos) {
+            return lockCoordinator.state == .unlocked && libraryIsKey
+                && databaseStore != nil
+                && libraryViewController.canMergeAllDuplicateVideos
         }
         if menuItem.action == #selector(undoLastMutation) {
             guard lockCoordinator.state == .unlocked else { return false }

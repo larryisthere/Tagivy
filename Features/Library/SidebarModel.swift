@@ -34,6 +34,8 @@ enum LibraryFilter: Equatable, Sendable {
     case untagged
     case recent
     case unavailable
+    /// Videos whose files have the same content as another's, shown once duplicates are looked for.
+    case duplicates
     case tag(String)
     case tags([String])
 
@@ -45,12 +47,15 @@ struct SidebarFilterCounts: Equatable, Sendable {
     let untagged: Int
     let recent: Int
     let unavailable: Int
+    /// Zero until duplicates are looked for.
+    let duplicates: Int
 
-    init(all: Int, untagged: Int, recent: Int, unavailable: Int = 0) {
+    init(all: Int, untagged: Int, recent: Int, unavailable: Int = 0, duplicates: Int = 0) {
         self.all = all
         self.untagged = untagged
         self.recent = recent
         self.unavailable = unavailable
+        self.duplicates = duplicates
     }
 
     static let zero = SidebarFilterCounts(all: 0, untagged: 0, recent: 0, unavailable: 0)
@@ -95,7 +100,7 @@ final class SidebarFilterNode {
         case .recent: ShortcutHints.text(for: #selector(MainMenuActions.showRecentVideos), default: "⌘2")
         case .untagged: ShortcutHints.text(for: #selector(MainMenuActions.showUntaggedVideos), default: "⌘3")
         case .unavailable: ShortcutHints.text(for: #selector(MainMenuActions.showUnavailableVideos), default: "⌘4")
-        case .tag, .tags: nil
+        case .duplicates, .tag, .tags: nil
         }
     }
 

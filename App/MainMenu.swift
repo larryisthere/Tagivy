@@ -11,6 +11,8 @@ import AppKit
 
     func importVideos()
     func scanForNewVideos()
+    func findDuplicateVideos()
+    func mergeAllDuplicateVideos()
     func createRootTag()
     func saveAsSmartCollection()
 
@@ -160,6 +162,16 @@ enum MainMenu {
             String(localized: "scan.action", defaultValue: "Scan for New Videos"),
             #selector(MainMenuActions.scanForNewVideos),
             "r",
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "duplicates.find", defaultValue: "Find Duplicate Videos"),
+            #selector(MainMenuActions.findDuplicateVideos),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "duplicates.mergeAll", defaultValue: "Merge All Duplicates"),
+            #selector(MainMenuActions.mergeAllDuplicateVideos),
             target: target
         ))
         menu.addItem(.separator())

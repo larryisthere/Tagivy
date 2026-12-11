@@ -716,6 +716,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         switch filter {
         case .untagged: sidebarFilterCounts.untagged > 0
         case .unavailable: sidebarFilterCounts.unavailable > 0
+        case .duplicates: sidebarFilterCounts.duplicates > 0
         default: true
         }
     }
@@ -891,6 +892,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             String(localized: .libraryRecent)
         case .unavailable:
             String(localized: "library.unavailable", defaultValue: "Unavailable Videos")
+        case .duplicates:
+            String(localized: "library.duplicates", defaultValue: "Duplicate Videos")
         }
     }
 
@@ -995,8 +998,25 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             setContextTitle(collection.name, tagID: nil)
         }
         updateInspectorBrowsingContext()
+        videoGridViewController.setGroupsDuplicates(isBrowsingDuplicates)
         refreshRuleBar()
         applyCurrentQuery()
+    }
+
+    var canFindDuplicateVideos: Bool { canNavigateLibraryPresets }
+
+    var canMergeAllDuplicateVideos: Bool {
+        canNavigateLibraryPresets && sidebarFilterCounts.duplicates > 0
+    }
+
+    var isBrowsingDuplicates: Bool {
+        selectedSmartCollection == nil && currentBaseFilter == .duplicates
+    }
+
+    /// Merges one group of duplicates, given its videos.
+    var onMergeDuplicates: (([String]) -> Void)? {
+        get { videoGridViewController.onMergeDuplicates }
+        set { videoGridViewController.onMergeDuplicates = newValue }
     }
 
     private var isBrowsingRecent: Bool {
@@ -1058,6 +1078,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 localized: "library.unavailable",
                 defaultValue: "Unavailable Videos"
             )
+        case .duplicates:
+            title = String(localized: "library.duplicates", defaultValue: "Duplicate Videos")
         case let .tag(id):
             title = tags.first(where: { $0.id == id })?.name
                 ?? String(localized: "filter.deletedTag", defaultValue: "Deleted Tag")
@@ -1130,7 +1152,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 rule.requiredConditions.append(.untagged)
             case .recent:
                 rule.requiredConditions.append(.addedWithinDays(30))
-            case .all, .unavailable:
+            case .all, .unavailable, .duplicates:
                 break
             }
         }
