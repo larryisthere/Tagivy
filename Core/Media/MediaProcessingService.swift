@@ -188,9 +188,22 @@ actor MediaProcessingService {
     }
 
     func needsProcessing(_ video: VideoRecord) -> Bool {
+        Self.needsProcessing(video) { FileManager.default.fileExists(atPath: thumbnailURL(for: $0).path) }
+    }
+
+    /// The videos of a whole library that need processing, reading the thumbnail cache once
+    /// rather than checking a file for each video.
+    func videosNeedingProcessing(_ videos: [VideoRecord]) -> [VideoRecord] {
+        let cachedFiles = Set((try? FileManager.default.contentsOfDirectory(atPath: thumbnailDirectory.path)) ?? [])
+        return videos.filter { video in
+            Self.needsProcessing(video) { cachedFiles.contains(thumbnailURL(for: $0).lastPathComponent) }
+        }
+    }
+
+    private static func needsProcessing(_ video: VideoRecord, thumbnailExists: (String) -> Bool) -> Bool {
         if video.contentFingerprint == nil || video.metadataStatus == .pending || video.thumbnailStatus == .pending { return true }
         guard video.thumbnailStatus == .completed, let id = video.thumbnailID else { return false }
-        return !FileManager.default.fileExists(atPath: thumbnailURL(for: id).path)
+        return !thumbnailExists(id)
     }
 
     func process(video: VideoRecord, fileURL: URL) async -> MediaProcessingResult {

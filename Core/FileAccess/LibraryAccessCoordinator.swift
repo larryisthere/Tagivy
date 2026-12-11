@@ -783,7 +783,8 @@ final class LibraryAccessCoordinator {
                 await sweepThumbnailCache()
                 if await restoreSupplementalData("media-queue", operation: {
                     let existingVideos = try await database.fetchVideos(libraryID: LibraryRecord.primaryID)
-                    startMediaProcessing(videos: existingVideos)
+                    let unprocessed = await mediaService?.videosNeedingProcessing(existingVideos) ?? existingVideos
+                    startMediaProcessing(videos: unprocessed)
                 }) == false { didFailSupplementalRead = true }
                 if didFailSupplementalRead {
                     onOperationError?(String(localized: .errorLibrarySupplementalRead))
