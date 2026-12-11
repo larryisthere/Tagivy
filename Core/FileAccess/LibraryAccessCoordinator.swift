@@ -3070,7 +3070,7 @@ final class LibraryAccessCoordinator {
                 // Exact-content recovery can preserve all metadata while the JPEG cache is absent.
                 // Queue accessible records for the background needsProcessing check as well.
                 let videos = try await database.fetchVideos(libraryID: LibraryRecord.primaryID)
-                startMediaProcessing(videos: videos)
+                startMediaProcessing(videos: await mediaService?.videosNeedingProcessing(videos) ?? videos)
                 AppLogger.library.notice("Silent source maintenance completed")
             } catch is CancellationError {
                 return

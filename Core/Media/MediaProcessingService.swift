@@ -833,9 +833,14 @@ final class CloudPlaceholderProbe {
         let exists = lstat(url.path, &metadata) == 0
         if exists, (metadata.st_flags & UInt32(SF_DATALESS)) != 0 { return true }
         let folder = url.deletingLastPathComponent().path
-        if exists, syncsByFolder[folder] == false { return false }
-        let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
-        if exists, let syncs = values?.isUbiquitousItem { syncsByFolder[folder] = syncs }
+        if exists {
+            if syncsByFolder[folder] == nil,
+               let syncs = (try? url.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem {
+                syncsByFolder[folder] = syncs
+            }
+            if syncsByFolder[folder] == false { return false }
+        }
+        let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
         return VideoCloudReadiness.isPlaceholder(status: values?.ubiquitousItemDownloadingStatus, dataless: false)
     }
 }

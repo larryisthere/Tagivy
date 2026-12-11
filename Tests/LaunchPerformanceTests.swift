@@ -121,6 +121,7 @@ final class LaunchPerformanceTests: XCTestCase {
         timeEach("fallbackPathKey") { _ = fallbackPathKey(for: $0) }
         timeEach("homeDirectory") { _ in _ = FileManager.default.homeDirectoryForCurrentUser }
         timeEach("pathComponents") { _ = $0.pathComponents }
+        print("LAUNCH-BENCH isUbiquitousItem: \(String(describing: try? files[0].resourceValues(forKeys: [.isUbiquitousItemKey]).isUbiquitousItem))")
         let probe = CloudPlaceholderProbe()
         timeEach("CloudPlaceholderProbe") { _ = probe.isPlaceholder(at: $0) }
         let trash = TrashDirectories()
