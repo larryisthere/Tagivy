@@ -22,6 +22,7 @@ final class AppUpdateController: NSObject, ObservableObject {
     private var updateFoundReply: ((SPUUserUpdateChoice) -> Void)?
     private var offeredChannel: String?
     private var readyToInstallReply: ((SPUUserUpdateChoice) -> Void)?
+    private var cancelDownload: (() -> Void)?
     private var acknowledgement: (() -> Void)?
     private var acknowledgementTask: Task<Void, Never>?
 
@@ -135,13 +136,23 @@ final class AppUpdateController: NSObject, ObservableObject {
 
     var isAvailable: Bool { updater != nil }
 
-    /// A beta offered but not yet installing is dropped when the user stops receiving betas.
-    /// One Sparkle already scheduled to install on quit cannot be withdrawn; the setting's help says so.
+    /// A beta not yet installing is dropped when the user stops receiving betas, wherever it is:
+    /// offered, downloading, or waiting to install on quit (skipping there cancels the installer
+    /// without skipping the version).
     private func withdrawOfferedBeta() {
-        guard offeredChannel == Self.betaChannel,
-              let reply = updateFoundReply ?? readyToInstallReply else { return }
-        resetReplies()
-        reply(.dismiss)
+        guard offeredChannel == Self.betaChannel else { return }
+        if let reply = readyToInstallReply {
+            resetReplies()
+            reply(.skip)
+        } else if let reply = updateFoundReply {
+            resetReplies()
+            reply(.dismiss)
+        } else if let cancelDownload {
+            resetReplies()
+            cancelDownload()
+        } else {
+            return
+        }
         flow.dismissed()
     }
 
@@ -170,6 +181,16 @@ final class AppUpdateController: NSObject, ObservableObject {
     private func resetReplies() {
         updateFoundReply = nil
         readyToInstallReply = nil
+        cancelDownload = nil
+    }
+
+    /// Downloading on its own must not lead to a password prompt nobody asked for, so updates that
+    /// need an administrator to replace the app wait for the user's click instead.
+    private var canReplaceAppWithoutAuthorization: Bool {
+        let bundle = Bundle.main.bundleURL
+        let manager = FileManager.default
+        return manager.isWritableFile(atPath: bundle.path)
+            && manager.isWritableFile(atPath: bundle.deletingLastPathComponent().path)
     }
 }
 
@@ -207,9 +228,11 @@ extension AppUpdateController: SPUUserDriver {
         @unknown default: .notDownloaded
         }
         offeredChannel = appcastItem.channel
-        let foundInBackground = !flow.isUserInitiatedCheck
-        if foundInBackground, stage != .installing, preferences.downloadsUpdatesInBackground,
-           updater?.automaticallyChecksForUpdates == true {
+        // Like Sparkle's own background download: never for major upgrades or information-only items.
+        if !state.userInitiated, stage != .installing, preferences.downloadsUpdatesInBackground,
+           updater?.automaticallyChecksForUpdates == true,
+           !appcastItem.isMajorUpgrade, !appcastItem.isInformationOnlyUpdate,
+           canReplaceAppWithoutAuthorization {
             flow.backgroundInstallAccepted(version: appcastItem.displayVersionString, stage: stage)
             reply(.install)
             return
@@ -238,6 +261,7 @@ extension AppUpdateController: SPUUserDriver {
     }
 
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        cancelDownload = cancellation
         flow.downloadStarted()
     }
 
@@ -250,6 +274,7 @@ extension AppUpdateController: SPUUserDriver {
     }
 
     func showDownloadDidStartExtractingUpdate() {
+        cancelDownload = nil
         flow.extractionStarted()
     }
 

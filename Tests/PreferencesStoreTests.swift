@@ -93,8 +93,8 @@ final class PreferencesStoreTests: XCTestCase {
 
         let migrated = makeDefaults()
         migrated.set(true, forKey: "SUAutomaticallyUpdate")
-        _ = PreferencesStore(defaults: migrated)
-        migrated.set(false, forKey: "SUAutomaticallyUpdate")
+        XCTAssertTrue(PreferencesStore(defaults: migrated).downloadsUpdatesInBackground)
+        XCTAssertNil(migrated.object(forKey: "SUAutomaticallyUpdate"))
         XCTAssertTrue(PreferencesStore(defaults: migrated).downloadsUpdatesInBackground)
     }
 

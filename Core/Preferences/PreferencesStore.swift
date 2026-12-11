@@ -134,11 +134,13 @@ final class PreferencesStore: ObservableObject {
             defaults.set(true, forKey: Key.receivesBetaUpdates)
         }
         receivesBetaUpdates = defaults.object(forKey: Key.receivesBetaUpdates) as? Bool ?? false
-        downloadsUpdatesInBackground = defaults.object(forKey: Key.downloadsUpdatesInBackground) as? Bool
+        let downloadsInBackground = defaults.object(forKey: Key.downloadsUpdatesInBackground) as? Bool
             ?? defaults.object(forKey: Key.sparkleAutomaticallyUpdate) as? Bool
             ?? true
-        // Saved now, because the updater then turns Sparkle's own setting off.
-        defaults.set(downloadsUpdatesInBackground, forKey: Key.downloadsUpdatesInBackground)
+        downloadsUpdatesInBackground = downloadsInBackground
+        // Sparkle's key would bring back its silent download, which reports no progress.
+        defaults.set(downloadsInBackground, forKey: Key.downloadsUpdatesInBackground)
+        defaults.removeObject(forKey: Key.sparkleAutomaticallyUpdate)
         appearance = AppAppearancePreference(rawValue: defaults.string(forKey: Key.appearance) ?? "") ?? .automatic
         floatsMainWindowOnTop = defaults.bool(forKey: Key.floatsMainWindowOnTop)
         skimmingEnabled = defaults.object(forKey: Key.skimmingEnabled) as? Bool ?? true
