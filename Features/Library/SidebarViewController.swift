@@ -1018,7 +1018,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private func restoreExpansionState() {
         isRestoringExpansion = true
-        defer { isRestoringExpansion = false }
+        outlineView.beginUpdates()
+        defer {
+            outlineView.endUpdates()
+            isRestoringExpansion = false
+        }
         for group in groups {
             if group.kind != .tags || tagGroupExpansionPreference {
                 outlineView.expandItem(group)
