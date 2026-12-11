@@ -28,6 +28,7 @@
 		3CAA3D40356EDCAAA5BBC500 /* LockCoordinatorTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 935F50B9F553D34C8563B4C9 /* LockCoordinatorTests.swift */; };
 		3D9BF8338051025B82BFCA63 /* AppDelegate.swift in Sources */ = {isa = PBXBuildFile; fileRef = E90739611A6585A639F67C8B /* AppDelegate.swift */; };
 		3F831F3913870D2C0A76298E /* KeyboardShortcutsTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = 9800958BE808AB321C67429B /* KeyboardShortcutsTests.swift */; };
+		B1A7000000000000000000A1 /* LaunchPerformanceTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = B1A7000000000000000000A2 /* LaunchPerformanceTests.swift */; };
 		472EF7BDBBD5FC5C590C8193 /* Cocoa.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = 500321485A35B89955B04774 /* Cocoa.framework */; };
 		5DABD04A558E536DE42A1F37 /* VideoFileDiscovery.swift in Sources */ = {isa = PBXBuildFile; fileRef = 5237BD0DF7ABF874685A3BB8 /* VideoFileDiscovery.swift */; };
 		61351CBC0635DFCC9E031CC6 /* LibraryAccessCoordinator.swift in Sources */ = {isa = PBXBuildFile; fileRef = E4029ADF262271DF7E08646D /* LibraryAccessCoordinator.swift */; };
@@ -127,6 +128,7 @@
 		935F50B9F553D34C8563B4C9 /* LockCoordinatorTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LockCoordinatorTests.swift; sourceTree = "<group>"; };
 		97EB9F42F6AE50FE1F8671DE /* PreferencesStoreTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = PreferencesStoreTests.swift; sourceTree = "<group>"; };
 		9800958BE808AB321C67429B /* KeyboardShortcutsTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = KeyboardShortcutsTests.swift; sourceTree = "<group>"; };
+		B1A7000000000000000000A2 /* LaunchPerformanceTests.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; path = LaunchPerformanceTests.swift; sourceTree = "<group>"; };
 		999DD897E04F33DB96FBAF98 /* SidebarViewController.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SidebarViewController.swift; path = Library/SidebarViewController.swift; sourceTree = "<group>"; };
 		9DB6000E03913CDFF89032FF /* SecurityScopedResource.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = SecurityScopedResource.swift; path = FileAccess/SecurityScopedResource.swift; sourceTree = "<group>"; };
 		9E2C6570CE48CDD9E241BA29 /* DiscoveredVideo.swift */ = {isa = PBXFileReference; includeInIndex = 1; lastKnownFileType = sourcecode.swift; name = DiscoveredVideo.swift; path = Scanning/DiscoveredVideo.swift; sourceTree = "<group>"; };
@@ -256,6 +258,7 @@
 				F28A0932B7510114E8910212 /* SyntheticThumbnailFixture.m4v */,
 				97EB9F42F6AE50FE1F8671DE /* PreferencesStoreTests.swift */,
 				9800958BE808AB321C67429B /* KeyboardShortcutsTests.swift */,
+				B1A7000000000000000000A2 /* LaunchPerformanceTests.swift */,
 				A1C0E5F7B2D4436C9E81F002 /* SettingsTests.swift */,
 				AE9CC8AA63A88BF3576BA8A8 /* SidebarModelTests.swift */,
 				B7C4000000000000000000F2 /* MainMenuTests.swift */,
@@ -521,6 +524,7 @@
 				006CB5F4C452350C3F8D8FC4 /* VideoCaptureInfoTests.swift in Sources */,
 				DF49AD9A88819521E8985E78 /* PreferencesStoreTests.swift in Sources */,
 				3F831F3913870D2C0A76298E /* KeyboardShortcutsTests.swift in Sources */,
+				B1A7000000000000000000A1 /* LaunchPerformanceTests.swift in Sources */,
 				A1C0E5F7B2D4436C9E81F001 /* SettingsTests.swift in Sources */,
 				1E908D672F65231A67801238 /* SidebarModelTests.swift in Sources */,
 				B7C4000000000000000000B2 /* MainMenuTests.swift in Sources */,

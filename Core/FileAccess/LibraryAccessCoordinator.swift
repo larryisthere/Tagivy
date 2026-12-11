@@ -450,7 +450,10 @@ final class LibraryAccessCoordinator {
     var onTagAssignmentsChanged: (() -> Void)?
     var onError: ((String) -> Void)?
     /// Last startup-restore step reached; logged when restore fails so the failing statement can be identified.
-    private var restorePhase = "idle"
+    private var restorePhase = "idle" {
+        didSet { restoreTrace?(restorePhase) }
+    }
+    var restoreTrace: ((String) -> Void)?
     var onOperationError: ((String) -> Void)?
     var onOperationStatusChanged: ((LibraryOperationStatus?) -> Void)?
     var onRelinkingVideoChanged: ((String?) -> Void)?
@@ -473,13 +476,14 @@ final class LibraryAccessCoordinator {
         discovery: any VideoFileDiscovering = VideoFileDiscovery(),
         resolveFolderImportMethod: @escaping @MainActor () async -> FolderImportMethod? = {
             .direct
-        }
+        },
+        mediaService: MediaProcessingService? = try? MediaProcessingService()
     ) {
         self.database = database
         self.picker = picker
         self.discovery = discovery
         self.resolveFolderImportMethod = resolveFolderImportMethod
-        mediaService = try? MediaProcessingService()
+        self.mediaService = mediaService
     }
 
     private func publishRecoveryStatus() {
@@ -681,6 +685,7 @@ final class LibraryAccessCoordinator {
         Task { [self] in
             defer {
                 isRestoringLibrary = false
+                restorePhase = "done"
                 scheduleMaintenance()
                 retryUnreadMedia(fileExtensions: unreadMediaRetries.takePending())
             }
@@ -710,6 +715,7 @@ final class LibraryAccessCoordinator {
                     }
                 }
                 artifactCleanupTask = cleanupTask
+                restorePhase = "cleanup"
                 await cleanupTask.value
                 restorePhase = "sources"
                 let sources = try await database.fetchSourceAuthorizations()
@@ -3807,6 +3813,7 @@ final class LibraryAccessCoordinator {
         _ phase: String,
         operation: () async throws -> Void
     ) async -> Bool {
+        restorePhase = phase
         do {
             try await operation()
             return true
