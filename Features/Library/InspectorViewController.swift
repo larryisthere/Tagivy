@@ -489,8 +489,14 @@ final class InspectorViewController: NSViewController {
         let pathField = video.availability == .unavailable
             ? (lastKnownLocation.title, lastKnownLocation.value)
             : (String(localized: .detailPath), filePath(video) ?? String(localized: .detailPathUnavailable))
-        if let copies = videoCopies(for: video), copies.count > 1 {
-            addDetailSection(.file, fields: fileFields, accessory: makeCopyList(copies))
+        if let copies = videoCopies(for: video), copies.count > 1,
+           let primary = copies.first(where: \.isPrimary) {
+            addDetailSection(
+                .file,
+                fields: fileFields,
+                stackedField: (String(localized: .detailPath), primary.path ?? primary.relativePath),
+                accessory: makeCopyList(copies.filter { $0.isPrimary == false })
+            )
         } else {
             shownVideoCopies = []
             addDetailSection(.file, fields: fileFields, stackedField: pathField)
@@ -572,7 +578,7 @@ final class InspectorViewController: NSViewController {
     /// Each copy's path, whether it is the primary one or can't be opened, and its actions.
     private func makeCopyList(_ copies: [VideoCopy]) -> NSView {
         shownVideoCopies = copies
-        let title = NSTextField(labelWithString: String(localized: "detail.copies", defaultValue: "Copies"))
+        let title = NSTextField(labelWithString: String(localized: "detail.otherCopies", defaultValue: "Other Copies"))
         title.font = .systemFont(ofSize: 11)
         title.textColor = .secondaryLabelColor
         let list = NSStackView(views: [title])
@@ -580,14 +586,14 @@ final class InspectorViewController: NSViewController {
         list.alignment = .leading
         list.spacing = 8
         for (index, copy) in copies.enumerated() {
-            let row = makeCopyRow(copy, index: index, canRemove: copies.count > 1)
+            let row = makeCopyRow(copy, index: index)
             list.addArrangedSubview(row)
             row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
         }
         return list
     }
 
-    private func makeCopyRow(_ copy: VideoCopy, index: Int, canRemove: Bool) -> NSView {
+    private func makeCopyRow(_ copy: VideoCopy, index: Int) -> NSView {
         let pathLabel = NSTextField(wrappingLabelWithString: copy.path ?? copy.relativePath)
         pathLabel.font = .systemFont(ofSize: 11)
         pathLabel.textColor = copy.status == .available ? .labelColor : .secondaryLabelColor
@@ -597,7 +603,6 @@ final class InspectorViewController: NSViewController {
         text.alignment = .leading
         text.spacing = 2
         var notes: [String] = []
-        if copy.isPrimary { notes.append(String(localized: "detail.copy.primary", defaultValue: "Primary")) }
         switch copy.status {
         case .available: break
         case .notConnected: notes.append(String(localized: "detail.copy.notConnected", defaultValue: "Not Connected"))
@@ -608,18 +613,12 @@ final class InspectorViewController: NSViewController {
             let note = NSTextField(labelWithString: notes.joined(separator: " · "))
             note.font = .systemFont(ofSize: 10)
             note.textColor = copy.status == .missing ? .systemOrange : .secondaryLabelColor
-            if copy.isPrimary {
-                note.toolTip = String(
-                    localized: "detail.copy.primary.help",
-                    defaultValue: "Tagivy opens this copy first."
-                )
-            }
             // Above the path, so it reads as the label of this copy and not of the one below.
             text.insertArrangedSubview(note, at: 0)
         }
         pathLabel.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
 
-        let menu = copyMenu(for: copy, index: index, canRemove: canRemove)
+        let menu = copyMenu(for: copy, index: index)
         let actions = NSButton(
             image: NSImage(
                 systemSymbolName: "ellipsis.circle",
@@ -642,7 +641,7 @@ final class InspectorViewController: NSViewController {
         return row
     }
 
-    private func copyMenu(for copy: VideoCopy, index: Int, canRemove: Bool) -> NSMenu {
+    private func copyMenu(for copy: VideoCopy, index: Int) -> NSMenu {
         let menu = NSMenu()
         let reveal = NSMenuItem(
             title: String(localized: "video.action.reveal", defaultValue: "Show in Finder"),
@@ -656,7 +655,7 @@ final class InspectorViewController: NSViewController {
         )
         let remove = NSMenuItem(
             title: String(localized: "detail.copy.remove", defaultValue: "Remove Copy from Tagivy"),
-            action: canRemove ? #selector(removeCopy(_:)) : nil,
+            action: #selector(removeCopy(_:)),
             keyEquivalent: ""
         )
         for item in [reveal, primary, remove] {
@@ -675,7 +674,7 @@ final class InspectorViewController: NSViewController {
     @objc private func showCopyMenu(_ sender: NSButton) {
         guard shownVideoCopies.indices.contains(sender.tag) else { return }
         let copy = shownVideoCopies[sender.tag]
-        let menu = copyMenu(for: copy, index: sender.tag, canRemove: shownVideoCopies.count > 1)
+        let menu = copyMenu(for: copy, index: sender.tag)
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
     }
 
