@@ -185,9 +185,11 @@ check("Updates come from the appcast the release lane publishes, signed with the
   problems = []
   problems << "SUFeedURL #{value.call('SUFeedURL')}, release lane publishes #{expected_feed}" unless value.call("SUFeedURL") == expected_feed
   problems << "SUPublicEDKey is not a Sparkle EdDSA public key" unless value.call("SUPublicEDKey").to_s.match?(%r{\A[A-Za-z0-9+/]{43}=\z})
-  %w[SUEnableInstallerLauncherService SUEnableDownloaderService SUVerifyUpdateBeforeExtraction SUEnableAutomaticChecks SUAutomaticallyUpdate].each do |key|
+  %w[SUEnableInstallerLauncherService SUEnableDownloaderService SUVerifyUpdateBeforeExtraction SUEnableAutomaticChecks].each do |key|
     problems << "#{key} is not true" unless info.match?(%r{<key>#{key}</key>\s*<true/>})
   end
+  # Sparkle's silent download reports no progress, so Tagivy downloads found updates through its user driver.
+  problems << "SUAutomaticallyUpdate is set; background downloads go through the user driver" if info.include?("<key>SUAutomaticallyUpdate</key>")
   beta_number_key = read("App/AppConfiguration.swift")[/static let betaNumberInfoKey = "([^"]+)"/, 1]
   problems << "Info.plist #{beta_number_key} is not $(TAGIVY_BETA_NUMBER)" unless value.call(beta_number_key) == "$(TAGIVY_BETA_NUMBER)"
   problems << "release lane does not set TAGIVY_BETA_NUMBER to the beta number" unless fastfile.include?("TAGIVY_BETA_NUMBER=\#{beta}")

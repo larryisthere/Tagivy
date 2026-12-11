@@ -692,16 +692,20 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
         updateController.onStatusChange = { [weak self] status in
             self?.updateStatusView.render(status)
+            // Retitle the update item even while the app menu is open.
+            NSApp.mainMenu?.items.first?.submenu?.update()
         }
         updateController.start()
     }
 
-    /// The app menu's update item, which installs instead once an update is ready to relaunch.
+    /// The app menu's update item, which installs instead once an update is ready to relaunch
+    /// and reports progress while the updater is busy.
     @objc func checkForUpdates() {
         guard lockCoordinator.state == .unlocked else { return }
         switch updateController.status.menuCommand {
         case .checkForUpdates: updateController.checkForUpdates()
         case .relaunchToInstall: updateController.installUpdate()
+        case .checking, .downloading, .preparing, .installing: break
         }
     }
 
@@ -1186,14 +1190,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
         if menuItem.action == #selector(checkForUpdates) {
             let unlocked = lockCoordinator.state == .unlocked
-            switch updateController.status.menuCommand {
-            case .checkForUpdates:
-                menuItem.title = String(localized: .menuCheckForUpdates)
-                return unlocked && updateController.canCheckForUpdates
-            case .relaunchToInstall:
-                menuItem.title = String(localized: .menuRelaunchToInstallUpdate)
-                return unlocked
-            }
+            menuItem.title = updateController.menuTitle
+            return unlocked && updateController.canPerformMenuCommand
         }
         if menuItem.action == #selector(showSettings) {
             return lockCoordinator.state == .unlocked

@@ -77,10 +77,10 @@ final class UpdateStatusView: NSView {
 
     func render(_ status: AppUpdateStatus) {
         self.status = status
-        isHidden = status == .idle
+        isHidden = !status.showsInSidebar
 
         switch status {
-        case .idle:
+        case .idle, .checkingInBackground:
             show(.none, text: "")
         case .checking:
             show(.spinner, text: String(localized: .updateChecking))

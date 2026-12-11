@@ -22,7 +22,7 @@ final class AppUpdateController: NSObject, ObservableObject {
     private var updateFoundReply: ((SPUUserUpdateChoice) -> Void)?
     private var offeredChannel: String?
     private var readyToInstallReply: ((SPUUserUpdateChoice) -> Void)?
-    private var installOnQuitNow: (() -> Void)?
+    private var cancelDownload: (() -> Void)?
     private var acknowledgement: (() -> Void)?
     private var acknowledgementTask: Task<Void, Never>?
 
@@ -55,18 +55,36 @@ final class AppUpdateController: NSObject, ObservableObject {
             return
         }
         self.updater = updater
+        // Sparkle's own background download reports no progress; Tagivy downloads through the user driver instead.
+        updater.automaticallyDownloadsUpdates = false
         if updater.automaticallyChecksForUpdates {
             updater.checkForUpdatesInBackground()
         }
     }
 
     var canCheckForUpdates: Bool {
-        guard let updater else { return false }
-        switch status {
-        case .idle, .upToDate, .failed, .available:
-            return updater.canCheckForUpdates
-        default:
-            return false
+        guard let updater, status.menuCommand == .checkForUpdates else { return false }
+        return updater.canCheckForUpdates
+    }
+
+    /// The update item in the app menu and in Settings: what it does, or what the updater is busy with.
+    var menuTitle: String {
+        switch status.menuCommand {
+        case .checkForUpdates: String(localized: .menuCheckForUpdates)
+        case .checking: String(localized: .menuCheckingForUpdates)
+        case .downloading: String(localized: .menuDownloadingUpdate)
+        case .preparing: String(localized: .menuPreparingUpdate)
+        case .relaunchToInstall: String(localized: .menuRelaunchToInstallUpdate)
+        case .installing: String(localized: .menuInstallingUpdate)
+        }
+    }
+
+    /// Whether the update item can be chosen now.
+    var canPerformMenuCommand: Bool {
+        switch status.menuCommand {
+        case .checkForUpdates: canCheckForUpdates
+        case .relaunchToInstall: true
+        default: false
         }
     }
 
@@ -79,11 +97,7 @@ final class AppUpdateController: NSObject, ObservableObject {
     /// The sidebar button: download if needed, then install and relaunch without another prompt.
     func installUpdate() {
         guard flow.userChoseToInstall() else { return }
-        if let installOnQuitNow {
-            self.installOnQuitNow = nil
-            flow.installing()
-            installOnQuitNow()
-        } else if let reply = updateFoundReply {
+        if let reply = updateFoundReply {
             updateFoundReply = nil
             reply(.install)
         } else if let reply = readyToInstallReply {
@@ -101,11 +115,11 @@ final class AppUpdateController: NSObject, ObservableObject {
         }
     }
 
-    var automaticallyDownloadsUpdates: Bool {
-        get { updater?.automaticallyDownloadsUpdates ?? false }
+    var downloadsUpdatesInBackground: Bool {
+        get { preferences.downloadsUpdatesInBackground }
         set {
             objectWillChange.send()
-            updater?.automaticallyDownloadsUpdates = newValue
+            preferences.downloadsUpdatesInBackground = newValue
         }
     }
 
@@ -122,14 +136,24 @@ final class AppUpdateController: NSObject, ObservableObject {
 
     var isAvailable: Bool { updater != nil }
 
-    /// A beta offered but not yet installing is dropped when the user stops receiving betas.
-    /// One Sparkle already scheduled to install on quit cannot be withdrawn; the setting's help says so.
+    /// A beta not yet installing is dropped when the user stops receiving betas, wherever it is:
+    /// offered, downloading, or waiting to install on quit (skipping there cancels the installer
+    /// without skipping the version).
     private func withdrawOfferedBeta() {
-        guard offeredChannel == Self.betaChannel, installOnQuitNow == nil,
-              let reply = updateFoundReply ?? readyToInstallReply else { return }
-        resetReplies()
-        reply(.dismiss)
-        flow.dismissed(canStillRelaunch: false)
+        guard offeredChannel == Self.betaChannel else { return }
+        if let reply = readyToInstallReply {
+            resetReplies()
+            reply(.skip)
+        } else if let reply = updateFoundReply {
+            resetReplies()
+            reply(.dismiss)
+        } else if let cancelDownload {
+            resetReplies()
+            cancelDownload()
+        } else {
+            return
+        }
+        flow.dismissed()
     }
 
     private func publish() {
@@ -157,6 +181,16 @@ final class AppUpdateController: NSObject, ObservableObject {
     private func resetReplies() {
         updateFoundReply = nil
         readyToInstallReply = nil
+        cancelDownload = nil
+    }
+
+    /// Downloading on its own must not lead to a password prompt nobody asked for, so updates that
+    /// need an administrator to replace the app wait for the user's click instead.
+    private var canReplaceAppWithoutAuthorization: Bool {
+        let bundle = Bundle.main.bundleURL
+        let manager = FileManager.default
+        return manager.isWritableFile(atPath: bundle.path)
+            && manager.isWritableFile(atPath: bundle.deletingLastPathComponent().path)
     }
 }
 
@@ -165,15 +199,15 @@ extension AppUpdateController: SPUUpdaterDelegate {
         preferences.receivesBetaUpdates ? [Self.betaChannel] : []
     }
 
-    func updater(
-        _ updater: SPUUpdater,
-        willInstallUpdateOnQuit item: SUAppcastItem,
-        immediateInstallationBlock immediateInstallHandler: @escaping () -> Void
-    ) -> Bool {
-        installOnQuitNow = immediateInstallHandler
-        offeredChannel = item.channel
-        flow.readyToInstallOnQuit(version: item.displayVersionString)
-        return true
+    // Sparkle checks in the background without calling the user driver until it finds an update.
+    func updater(_ updater: SPUUpdater, mayPerform updateCheck: SPUUpdateCheck) throws {
+        if updateCheck == .updatesInBackground { flow.backgroundCheckStarted() }
+    }
+
+    func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
+        resetReplies()
+        let failed = error.map { ($0 as NSError).code != Int(SUError.noUpdateError.rawValue) } ?? false
+        flow.cycleFinished(withError: failed)
     }
 }
 
@@ -193,8 +227,17 @@ extension AppUpdateController: SPUUserDriver {
         case .installing: .installing
         @unknown default: .notDownloaded
         }
-        updateFoundReply = reply
         offeredChannel = appcastItem.channel
+        // Like Sparkle's own background download: never for major upgrades or information-only items.
+        if !state.userInitiated, stage != .installing, preferences.downloadsUpdatesInBackground,
+           updater?.automaticallyChecksForUpdates == true,
+           !appcastItem.isMajorUpgrade, !appcastItem.isInformationOnlyUpdate,
+           canReplaceAppWithoutAuthorization {
+            flow.backgroundInstallAccepted(version: appcastItem.displayVersionString, stage: stage)
+            reply(.install)
+            return
+        }
+        updateFoundReply = reply
         flow.updateFound(version: appcastItem.displayVersionString, stage: stage)
     }
 
@@ -218,6 +261,7 @@ extension AppUpdateController: SPUUserDriver {
     }
 
     func showDownloadInitiated(cancellation: @escaping () -> Void) {
+        cancelDownload = cancellation
         flow.downloadStarted()
     }
 
@@ -230,6 +274,7 @@ extension AppUpdateController: SPUUserDriver {
     }
 
     func showDownloadDidStartExtractingUpdate() {
+        cancelDownload = nil
         flow.extractionStarted()
     }
 
@@ -258,6 +303,6 @@ extension AppUpdateController: SPUUserDriver {
 
     func dismissUpdateInstallation() {
         resetReplies()
-        flow.dismissed(canStillRelaunch: installOnQuitNow != nil)
+        flow.dismissed()
     }
 }
