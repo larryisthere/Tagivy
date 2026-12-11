@@ -249,6 +249,16 @@ final class SidebarModelTests: XCTestCase {
         XCTAssertFalse(context.canSaveRuleAsSmartCollection)
     }
 
+    func testInAManualCollectionItsOwnOrderIsNoSortAndNameOrderIsOne() {
+        var context = makeRuleBarContext(scopeTitle: "Selects")
+        context.defaultSort = .collectionOrder
+        context.rule.sort = .collectionOrder
+        XCTAssertFalse(context.hasUserAddedConditions)
+
+        context.rule.sort = .standard
+        XCTAssertTrue(context.hasUserAddedConditions)
+    }
+
     func testRuleBarFilenameSearchCountsAsUserCondition() {
         let context = makeRuleBarContext(scopeTitle: nil, temporarySearch: "clip")
         XCTAssertTrue(context.hasUserAddedConditions)

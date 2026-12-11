@@ -1537,7 +1537,7 @@ actor DatabaseStore {
         var bindings: [LibraryQueryBinding] = [.text(libraryID)]
 
         conditions.append(
-            query.baseFilter == .unavailable || query.baseFilter == .duplicates || query.includesMissingVideos
+            query.baseFilter.listsMissingVideos
                 ? "videos.availability_status IN ('available', 'missing')"
                 : "videos.availability_status = 'available'"
         )
@@ -1610,8 +1610,9 @@ actor DatabaseStore {
         let sortColumn: String
         switch effectiveSort.key {
         case .filename:
-            // A collection's own order stands until another sort is chosen.
-            if case let .collection(collectionID) = query.baseFilter, effectiveSort == .standard {
+            sortColumn = "videos.filename COLLATE NOCASE"
+        case .collectionOrder:
+            if case let .collection(collectionID) = query.baseFilter {
                 sortColumn = "(SELECT position FROM collection_videos WHERE collection_videos.collection_id = ? AND collection_videos.video_id = videos.id)"
                 bindings.append(.text(collectionID))
             } else {
@@ -1625,7 +1626,7 @@ actor DatabaseStore {
         case .resolution: sortColumn = ResolutionTier.sql
         }
         let sortDirection = effectiveSort.direction == .ascending ? "ASC" : "DESC"
-        let nullOrdering = effectiveSort.key == .filename ? "" : "\(sortColumn) IS NULL, "
+        let nullOrdering = [.filename, .collectionOrder].contains(effectiveSort.key) ? "" : "\(sortColumn) IS NULL, "
         let availabilityOrdering = query.baseFilter == .unavailable
             ? "CASE videos.availability_status WHEN 'missing' THEN 0 ELSE 1 END, "
             : ""
@@ -2808,9 +2809,9 @@ actor DatabaseStore {
                     addedAt: now
                 ))
             }
-            try insertCollectionMemberships(added)
+            let inserted = try insertCollectionMemberships(added)
             try execute("COMMIT")
-            return added.map(\.videoID)
+            return inserted.map(\.videoID)
         } catch {
             try? execute("ROLLBACK")
             throw error
@@ -2896,8 +2897,10 @@ actor DatabaseStore {
     }
 
     /// Runs inside the caller's transaction.
-    private func insertCollectionMemberships(_ memberships: [CollectionMembership]) throws {
-        guard memberships.isEmpty == false else { return }
+    /// Returns the memberships that went in: a video or collection that no longer exists is skipped.
+    @discardableResult
+    private func insertCollectionMemberships(_ memberships: [CollectionMembership]) throws -> [CollectionMembership] {
+        guard memberships.isEmpty == false else { return [] }
         let statement = try prepare(
             """
             INSERT OR IGNORE INTO collection_videos (collection_id, video_id, position, added_at)
@@ -2907,6 +2910,7 @@ actor DatabaseStore {
             """
         )
         defer { sqlite3_finalize(statement) }
+        var inserted: [CollectionMembership] = []
         for membership in memberships {
             sqlite3_reset(statement)
             sqlite3_clear_bindings(statement)
@@ -2917,7 +2921,9 @@ actor DatabaseStore {
             bindText(membership.collectionID, to: 5, in: statement)
             bindText(membership.videoID, to: 6, in: statement)
             guard sqlite3_step(statement) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+            if sqlite3_changes(connection.handle) > 0 { inserted.append(membership) }
         }
+        return inserted
     }
 
     // MARK: Duplicates

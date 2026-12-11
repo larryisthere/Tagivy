@@ -2915,14 +2915,16 @@ private final class VideoCollectionView: NSCollectionView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if onShortcutKey?(event) == true { return }
         let relevantModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
         let modifiers = event.modifierFlags.intersection(relevantModifiers)
-        if event.keyCode == 51, modifiers == [.command] {
-            onRemoveSelection?()
+        // In a manual collection Delete takes videos out of it, as in a Photos album, even where a
+        // custom shortcut puts Delete on a library command.
+        if event.keyCode == 51 || event.keyCode == 117, modifiers.isEmpty, onDeleteKey?() == true {
             return
         }
-        if event.keyCode == 51 || event.keyCode == 117, modifiers.isEmpty, onDeleteKey?() == true {
+        if onShortcutKey?(event) == true { return }
+        if event.keyCode == 51, modifiers == [.command] {
+            onRemoveSelection?()
             return
         }
         if VideoGridOpenKey.matches(event) {

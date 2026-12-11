@@ -225,6 +225,7 @@ enum LibraryVideoSortKey: String, Codable, CaseIterable, Sendable {
     case duration
     case fileSize
     case resolution
+    case collectionOrder
 }
 
 enum LibraryVideoSortDirection: String, Codable, CaseIterable, Sendable {
@@ -238,9 +239,18 @@ struct LibraryVideoSort: Codable, Equatable, Sendable {
 
     static let standard = LibraryVideoSort(key: .filename, direction: .ascending)
     static let recentlyAdded = LibraryVideoSort(key: .added, direction: .descending)
+    static let collectionOrder = LibraryVideoSort(key: .collectionOrder, direction: .ascending)
 }
 
 extension LibraryFilter {
+    /// A video someone put in a collection stays there, and visible, after the library loses its file.
+    var listsMissingVideos: Bool {
+        switch self {
+        case .unavailable, .duplicates, .collection: true
+        case .all, .untagged, .recent, .tag, .tags: false
+        }
+    }
+
     var presetSort: LibraryVideoSort? {
         switch self {
         case .recent: .recentlyAdded
@@ -366,8 +376,6 @@ struct LibraryQueryRequest: Equatable, Sendable {
     let baseFilter: LibraryFilter
     let temporaryFilenameSearch: String
     let rule: LibraryQueryRule
-    /// Also lists videos the library no longer finds, which otherwise only Unavailable and Duplicates show.
-    var includesMissingVideos = false
 }
 
 enum CollectionKind: String, Codable, Sendable {

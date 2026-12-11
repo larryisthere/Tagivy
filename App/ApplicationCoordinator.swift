@@ -351,7 +351,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             self?.shortcutsDidChange()
         }
         MainMenu.manualCollections = { [weak self] in
-            self?.libraryViewController.manualCollections ?? []
+            self?.libraryViewController.collectionsToAddSelectionTo ?? []
         }
         libraryViewController.onCreateManualCollection = { [weak self] name, videoIDs, completion in
             guard let coordinator = self?.libraryAccessCoordinator else {
@@ -1120,12 +1120,15 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     }
 
     private func addVideos(_ videoIDs: [String], to collection: CollectionRecord) {
-        libraryAccessCoordinator?.addVideos(videoIDs, toCollection: collection.id) { [weak self] succeeded in
-            guard let self, succeeded, lockCoordinator.state == .unlocked,
+        libraryAccessCoordinator?.addVideos(videoIDs, toCollection: collection.id) { [weak self] added in
+            guard let self, lockCoordinator.state == .unlocked,
                   let window = windowController.window else { return }
-            _ = TransientNotice.show(in: window, title: videoIDs.count == 1
-                ? String(localized: "collection.added.single", defaultValue: "Added to “\(collection.name)”")
-                : String(localized: "collection.added.multiple", defaultValue: "Added \(videoIDs.count) videos to “\(collection.name)”"))
+            let title = switch added.count {
+            case 0: String(localized: "collection.alreadyIn", defaultValue: "Already in “\(collection.name)”")
+            case 1: String(localized: "collection.added.single", defaultValue: "Added to “\(collection.name)”")
+            default: String(localized: "collection.added.multiple", defaultValue: "Added \(added.count) videos to “\(collection.name)”")
+            }
+            _ = TransientNotice.show(in: window, title: title)
         }
     }
 

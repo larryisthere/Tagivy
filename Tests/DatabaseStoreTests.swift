@@ -2047,7 +2047,7 @@ final class DatabaseStoreTests: XCTestCase {
         )
     }
 
-    private func videoIDs(inCollection collectionID: String, sort: LibraryVideoSort = .standard, in store: DatabaseStore) async throws -> [String] {
+    private func videoIDs(inCollection collectionID: String, sort: LibraryVideoSort = .collectionOrder, in store: DatabaseStore) async throws -> [String] {
         try await store.fetchVideos(
             libraryID: LibraryRecord.primaryID,
             query: LibraryQueryRequest(
@@ -2079,6 +2079,11 @@ final class DatabaseStoreTests: XCTestCase {
             in: store
         )
         XCTAssertEqual(byName, [ids[0], ids[2], ids[1]])
+        let byNameAscending = try await videoIDs(inCollection: collection.id, sort: .standard, in: store)
+        XCTAssertEqual(byNameAscending, [ids[1], ids[2], ids[0]])
+        try executeSQL(at: fixture.databaseURL, sql: "UPDATE videos SET availability_status = 'missing' WHERE id = '\(ids[0])';")
+        let withMissing = try await videoIDs(inCollection: collection.id, in: store)
+        XCTAssertEqual(withMissing, [ids[2], ids[0], ids[1]], "A missing file stays in its place")
         let stored = try await store.fetchCollections(libraryID: LibraryRecord.primaryID)
         XCTAssertEqual(stored.map(\.kind), [.manual])
     }
@@ -2211,7 +2216,7 @@ final class DatabaseStoreTests: XCTestCase {
                 query: LibraryQueryRequest(
                     baseFilter: .collection(id),
                     temporaryFilenameSearch: "",
-                    rule: LibraryQueryRule(sort: .standard)
+                    rule: LibraryQueryRule(sort: .collectionOrder)
                 )
             ).map(\.id)
         }
@@ -2225,9 +2230,13 @@ final class DatabaseStoreTests: XCTestCase {
         let initial = try await members(collection.id)
         XCTAssertEqual(initial, [ids[1], ids[0]])
 
-        var added = false
+        var added: [String]?
         coordinator.addVideos([ids[2]], toCollection: collection.id) { added = $0 }
-        try await settle { added }
+        try await settle { added == [ids[2]] }
+        var addedAgain: [String]?
+        coordinator.addVideos([ids[2], ids[0]], toCollection: collection.id) { addedAgain = $0 }
+        try await settle { addedAgain != nil }
+        XCTAssertEqual(addedAgain, [], "Videos already in it change nothing, so the earlier add stays undoable")
         coordinator.undoLastMutation()
         try await settle { try await members(collection.id) == [ids[1], ids[0]] }
 
@@ -2244,6 +2253,13 @@ final class DatabaseStoreTests: XCTestCase {
         try await settle { try await members(collection.id) == [ids[1], ids[0]] }
         let names = try await store.fetchCollections(libraryID: LibraryRecord.primaryID).map(\.name)
         XCTAssertEqual(names, ["Selects"])
+
+        var first: CollectionRecord?
+        var second: CollectionRecord?
+        coordinator.createManualCollection(name: "Selects", videoIDs: []) { first = $0 }
+        coordinator.createManualCollection(name: "Selects", videoIDs: []) { second = $0 }
+        try await settle { first != nil && second != nil }
+        XCTAssertEqual([first?.name, second?.name], ["Selects 2", "Selects 3"])
     }
 
     private func makeLibraryRecord(name: String = "Videos") -> LibraryRecord {

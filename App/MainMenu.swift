@@ -91,7 +91,6 @@ final class CollectionMenuFiller: NSObject, NSMenuDelegate {
 
 @MainActor
 enum MainMenu {
-    /// The manual collections Video > Add to Collection lists, in sidebar order.
     static var manualCollections: () -> [CollectionRecord] = { [] }
 
     /// ⌘= for Zoom In, a hidden second key next to the ⌘+ the menu shows.

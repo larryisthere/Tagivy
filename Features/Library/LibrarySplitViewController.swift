@@ -844,7 +844,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         ruleBarViewController.onClearRules = { [weak self] in
             guard let self else { return }
-            currentRule = .standard
+            currentRule = LibraryQueryRule(sort: defaultSort)
             setTemporaryFilenameSearch("", applyQuery: false)
             refreshRuleBar()
             applyCurrentQuery()
@@ -896,6 +896,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             temporarySearch: temporaryFilenameSearch,
             rule: currentRule,
             presetSort: selectedCollection == nil ? currentBaseFilter.presetSort : nil,
+            defaultSort: defaultSort,
             tags: tags,
             collection: selectedCollection,
             isDirty: smartCollectionIsDirty,
@@ -933,7 +934,22 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
 
+    private var defaultSort: LibraryVideoSort {
+        currentManualCollection == nil ? .standard : .collectionOrder
+    }
+
+    /// Without a chosen sort, a manual collection shows its own order; that order means nothing elsewhere.
+    private func adaptSortToCurrentContext() {
+        if currentRule.sort == .standard || currentRule.sort.key == .collectionOrder {
+            currentRule.sort = defaultSort
+        }
+    }
+
     private func applyCurrentQuery(debounce: Bool = false) {
+        if currentManualCollection == nil, currentRule.sort.key == .collectionOrder {
+            currentRule.sort = .standard
+            refreshRuleBar()
+        }
         onQueryChanged(
             LibraryQueryRequest(
                 baseFilter: selectedCollection == nil ? currentBaseFilter : .all,
@@ -1023,6 +1039,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             }
             selectedCollection = nil
             currentBaseFilter = filter
+            adaptSortToCurrentContext()
             sidebarViewController.selectFilter(filter)
             updateContext(for: filter, endsNotificationLifecycle: endsNotificationLifecycle)
         case let .collection(collection):
@@ -1355,7 +1372,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         collections.filter { $0.kind == .manual }
     }
 
-    /// The manual collection the grid shows, if any.
+    /// Adding to the collection being shown would change nothing.
+    var collectionsToAddSelectionTo: [CollectionRecord] {
+        manualCollections.filter { $0.id != currentManualCollection?.id }
+    }
+
     var currentManualCollection: CollectionRecord? {
         guard selectedCollection == nil, isShowingScanResults == false,
               case let .collection(collectionID) = currentBaseFilter else { return nil }
@@ -1377,10 +1398,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     func createCollection() {
         guard canCreateCollection else { return }
         let videoIDs = hasSelectedVideos ? videoGridViewController.selectedVideos().map(\.id) : []
-        let name = CollectionNaming.uniqueName(
-            String(localized: "collection.defaultName", defaultValue: "Untitled Collection"),
-            existing: collections.map(\.name)
-        )
+        let name = String(localized: "collection.defaultName", defaultValue: "Untitled Collection")
         onCreateManualCollection(name, videoIDs) { [weak self] collection in
             guard let self, let collection else { return }
             if sidebarSplitViewItem?.isCollapsed == true { toggleSidebar() }

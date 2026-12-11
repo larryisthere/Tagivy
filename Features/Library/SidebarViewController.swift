@@ -60,7 +60,6 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
     var resolveVideosInScopes: @MainActor ([VideoScope]) async -> ResolvedVideos = { _ in .empty }
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
-    /// Videos dropped on a manual collection.
     var onAddVideosToCollection: (CollectionRecord, [String]) -> Void = { _, _ in }
     /// Select All while the sidebar has focus selects the videos in the grid, as in Finder and Photos.
     var canSelectAllVideos: () -> Bool = { false }
@@ -1793,8 +1792,8 @@ private final class SidebarItemCellView: NSTableCellView {
 
     let collectionActionButton: NSButton = {
         let description = String(
-            localized: "smartCollection.actions",
-            defaultValue: "Smart collection actions"
+            localized: "collection.actions",
+            defaultValue: "Collection actions"
         )
         let image = NSImage(
             systemSymbolName: "ellipsis",

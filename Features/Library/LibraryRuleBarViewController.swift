@@ -5,6 +5,8 @@ struct LibraryRuleBarContext {
     let temporarySearch: String
     var rule: LibraryQueryRule
     let presetSort: LibraryVideoSort?
+    /// The order shown while no sort is chosen: a manual collection keeps its own.
+    var defaultSort: LibraryVideoSort = .standard
     let tags: [TagRecord]
     let collection: CollectionRecord?
     let isDirty: Bool
@@ -13,7 +15,13 @@ struct LibraryRuleBarContext {
 
     var hasUserAddedConditions: Bool {
         temporarySearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            || rule.isStandard == false
+            || ruleWithoutDefaultSort.isStandard == false
+    }
+
+    private var ruleWithoutDefaultSort: LibraryQueryRule {
+        var rule = rule
+        if rule.sort == defaultSort { rule.sort = .standard }
+        return rule
     }
 
     var canSaveRuleAsSmartCollection: Bool {
@@ -243,7 +251,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
 
         if let presetSort = context.presetSort {
             chipStack.addArrangedSubview(staticChip(sortLabel(presetSort)))
-        } else if context.rule.sort == .standard {
+        } else if context.rule.sort == context.defaultSort {
             let addSortTitle = String(localized: "filter.addSort", defaultValue: "Add Sort")
             let addSort = chipButton(addSortTitle, style: .add)
             addSort.target = self
@@ -499,7 +507,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     private func sortLabel(_ sort: LibraryVideoSort) -> String {
-        guard sort != .standard else {
+        guard sort != context.defaultSort else {
             return String(localized: "filter.addSort", defaultValue: "Add Sort")
         }
         let key = sortKeyTitle(sort.key)
@@ -516,10 +524,16 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         case .duration: String(localized: "filter.sort.duration", defaultValue: "Duration")
         case .fileSize: String(localized: "filter.sort.fileSize", defaultValue: "File Size")
         case .resolution: String(localized: "filter.sort.resolution", defaultValue: "Resolution")
+        case .collectionOrder: String(localized: "filter.sort.collectionOrder", defaultValue: "Collection Order")
         }
     }
 
     private func sortDirectionTitle(_ sort: LibraryVideoSort) -> String {
+        if sort.key == .collectionOrder {
+            return sort.direction == .ascending
+                ? String(localized: "filter.sort.firstToLast", defaultValue: "First to Last")
+                : String(localized: "filter.sort.lastToFirst", defaultValue: "Last to First")
+        }
         if sort.key == .filename {
             return sort.direction == .ascending
                 ? String(localized: "filter.sort.az", defaultValue: "A to Z")
@@ -646,7 +660,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     @objc private func removeSort() {
-        mutateRule { $0.sort = .standard }
+        let defaultSort = context.defaultSort
+        mutateRule { $0.sort = defaultSort }
     }
 
     @objc private func removeGrouping() {
@@ -817,7 +832,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         presentEditor(
             .sort,
             relativeTo: sender,
-            isNew: context.rule.sort == .standard
+            isNew: context.rule.sort == context.defaultSort
         )
     }
 
@@ -835,6 +850,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             rule: editorRule,
             tags: context.tags,
             videoCodecTags: videoCodecTags,
+            defaultSort: context.defaultSort,
             isNew: isNew,
             isDuplicate: { [weak self] rule in
                 self?.hasDuplicateCondition(in: rule, editing: mode) ?? false
@@ -1232,6 +1248,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
     private var rule: LibraryQueryRule
     private let tags: [TagRecord]
     private var videoCodecTags: [String]
+    private let defaultSort: LibraryVideoSort
     private let isNew: Bool
     private let isDuplicate: (LibraryQueryRule) -> Bool
     private let onApply: (LibraryQueryRule) -> Void
@@ -1244,6 +1261,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         rule: LibraryQueryRule,
         tags: [TagRecord],
         videoCodecTags: [String],
+        defaultSort: LibraryVideoSort = .standard,
         isNew: Bool,
         isDuplicate: @escaping (LibraryQueryRule) -> Bool,
         onApply: @escaping (LibraryQueryRule) -> Void,
@@ -1253,6 +1271,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         self.rule = rule
         self.tags = tags
         self.videoCodecTags = videoCodecTags
+        self.defaultSort = defaultSort
         self.isNew = isNew
         self.isDuplicate = isDuplicate
         self.onApply = onApply
@@ -1597,7 +1616,10 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
 
     private func addSortEditor(to stack: NSStackView) {
         let keyPopup = NSPopUpButton()
-        let keys: [(LibraryVideoSortKey, String)] = [
+        let collectionOrder: [(LibraryVideoSortKey, String)] = defaultSort.key == .collectionOrder
+            ? [(.collectionOrder, String(localized: "filter.sort.collectionOrder", defaultValue: "Collection Order"))]
+            : []
+        let keys: [(LibraryVideoSortKey, String)] = collectionOrder + [
             (.filename, String(localized: "filter.sort.filename", defaultValue: "Filename")),
             (.added, String(localized: "filter.sort.added", defaultValue: "Date Added")),
             (.created, String(localized: "filter.sort.created", defaultValue: "Date Created")),
@@ -1703,6 +1725,12 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
     private func sortDirectionOptions(
         for key: LibraryVideoSortKey
     ) -> [(LibraryVideoSortDirection, String)] {
+        if key == .collectionOrder {
+            return [
+                (.ascending, String(localized: "filter.sort.firstToLast", defaultValue: "First to Last")),
+                (.descending, String(localized: "filter.sort.lastToFirst", defaultValue: "Last to First")),
+            ]
+        }
         if key == .filename {
             return [
                 (.ascending, String(localized: "filter.sort.az", defaultValue: "A to Z")),
@@ -1781,7 +1809,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
                 )
             }
         case .sort:
-            if isNew, rule.sort == .standard {
+            if isNew, rule.sort == defaultSort {
                 return String(
                     localized: "filter.validation.selectSort",
                     defaultValue: "Choose a non-default sort order."

@@ -74,8 +74,7 @@ struct ResolvedVideos: Equatable, Sendable {
                 candidates += try await fetch(LibraryQueryRequest(
                     baseFilter: .collection(collection.id),
                     temporaryFilenameSearch: "",
-                    rule: .standard,
-                    includesMissingVideos: true
+                    rule: LibraryQueryRule(sort: .collectionOrder)
                 ))
             case let .collection(collection):
                 candidates += try await fetch(request(collection.rule))
@@ -242,7 +241,10 @@ extension CollectionRecord {
         case .smart:
             LibraryQueryRequest(baseFilter: .all, temporaryFilenameSearch: "", rule: rule)
         case .manual:
-            LibraryQueryRequest(baseFilter: .collection(id), temporaryFilenameSearch: "", rule: .standard)
+            LibraryQueryRequest(
+                baseFilter: .collection(id), temporaryFilenameSearch: "",
+                rule: LibraryQueryRule(sort: .collectionOrder)
+            )
         }
     }
 }
@@ -1611,12 +1613,12 @@ final class LibraryAccessCoordinator {
         mutateCollection { database in
             try await database.saveCollection(record)
             return .remove(id: record.id)
-        } completion: { [weak self] succeeded in
-            completion(succeeded ? self?.collections.first(where: { $0.id == record.id }) : nil)
+        } completion: { [weak self] restore in
+            completion(restore != nil ? self?.collections.first(where: { $0.id == record.id }) : nil)
         }
     }
 
-    /// A new manual collection holding these videos, in this order.
+    /// A new manual collection holding these videos, in this order, named `name` or, when taken, `name 2` and so on.
     func createManualCollection(
         name: String,
         videoIDs: [String],
@@ -1639,24 +1641,30 @@ final class LibraryAccessCoordinator {
             CollectionMembership(collectionID: record.id, videoID: videoID, position: Double(index), addedAt: now)
         }
         mutateCollection { database in
-            try await database.saveCollection(record, memberships: memberships)
+            // Named here, after earlier changes are written, so two quick creates never pick the same name.
+            var named = record
+            let existing = try await database.fetchCollections(libraryID: record.libraryID).map(\.name)
+            named.name = CollectionNaming.uniqueName(name, existing: existing)
+            try await database.saveCollection(named, memberships: memberships)
             return .remove(id: record.id)
-        } completion: { [weak self] succeeded in
-            completion(succeeded ? self?.collections.first(where: { $0.id == record.id }) : nil)
+        } completion: { [weak self] restore in
+            completion(restore != nil ? self?.collections.first(where: { $0.id == record.id }) : nil)
         }
     }
 
     /// Adds videos at the end of a manual collection; videos already in it stay where they are.
-    func addVideos(_ videoIDs: [String], toCollection collectionID: String, completion: @escaping (Bool) -> Void = { _ in }) {
+    /// Completes with the videos it added.
+    func addVideos(_ videoIDs: [String], toCollection collectionID: String, completion: @escaping ([String]) -> Void = { _ in }) {
         guard collections.contains(where: { $0.id == collectionID && $0.kind == .manual }), videoIDs.isEmpty == false else {
-            completion(false)
+            completion([])
             return
         }
         mutateCollection { database in
             let added = try await database.addVideos(videoIDs, toCollection: collectionID)
             return added.isEmpty ? nil : .removeVideos(collectionID: collectionID, videoIDs: added)
-        } completion: { succeeded in
-            completion(succeeded)
+        } completion: { restore in
+            guard case let .removeVideos(_, added) = restore else { return completion([]) }
+            completion(added)
         }
     }
 
@@ -1669,8 +1677,8 @@ final class LibraryAccessCoordinator {
         mutateCollection { database in
             let removed = try await database.removeVideos(videoIDs, fromCollection: collectionID)
             return removed.isEmpty ? nil : .restoreMemberships(removed)
-        } completion: { succeeded in
-            completion(succeeded)
+        } completion: { restore in
+            completion(restore != nil)
         }
     }
 
@@ -1692,8 +1700,8 @@ final class LibraryAccessCoordinator {
         mutateCollection { database in
             try await database.saveCollection(updated)
             return .save(previous, memberships: [])
-        } completion: { [weak self] succeeded in
-            completion(succeeded ? self?.collections.first(where: { $0.id == id }) : nil)
+        } completion: { [weak self] restore in
+            completion(restore != nil ? self?.collections.first(where: { $0.id == id }) : nil)
         }
     }
 
@@ -1703,8 +1711,8 @@ final class LibraryAccessCoordinator {
             let memberships = try await database.fetchCollectionMemberships(collectionID: id)
             try await database.deleteCollection(id: id)
             return previous.map { CollectionRestore.save($0, memberships: memberships) }
-        } completion: { succeeded in
-            completion(succeeded)
+        } completion: { restore in
+            completion(restore != nil)
         }
     }
 
@@ -1713,7 +1721,7 @@ final class LibraryAccessCoordinator {
     /// writes back, or nil when it changed nothing.
     private func mutateCollection(
         operation: @escaping @Sendable (DatabaseStore) async throws -> CollectionRestore?,
-        completion: @escaping (Bool) -> Void
+        completion: @escaping (CollectionRestore?) -> Void
     ) {
         let database = self.database
         let previousTask = collectionTask
@@ -1721,7 +1729,7 @@ final class LibraryAccessCoordinator {
         collectionTask = Task { [weak self] in
             _ = await previousTask?.value
             guard let self else {
-                completion(false)
+                completion(nil)
                 return
             }
             defer { pendingCollectionMutationCount -= 1 }
@@ -1733,16 +1741,19 @@ final class LibraryAccessCoordinator {
                     "Collection change failed with category: \(String(describing: type(of: error)), privacy: .public)"
                 )
                 onOperationError?(String(localized: .errorDatabaseOperation))
-                completion(false)
+                completion(nil)
+                return
+            }
+            // Nothing changed, so an earlier change keeps its undo.
+            guard let restore else {
+                completion(nil)
                 return
             }
             invalidateUndoHistory()
-            if let restore {
-                undoManager.registerUndo(withTarget: self) { target in
-                    target.restoreCollection(restore)
-                }
-                lastUndoMutation = .collection
+            undoManager.registerUndo(withTarget: self) { target in
+                target.restoreCollection(restore)
             }
+            lastUndoMutation = .collection
             do {
                 try await refreshCollections(libraryID: LibraryRecord.primaryID)
                 if case .collection = currentFilter { try await publishVisibleVideosNow() }
@@ -1752,7 +1763,7 @@ final class LibraryAccessCoordinator {
                 )
                 onOperationError?(String(localized: .errorDatabaseOperation))
             }
-            completion(true)
+            completion(restore)
         }
     }
 
