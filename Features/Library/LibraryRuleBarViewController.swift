@@ -15,12 +15,13 @@ struct LibraryRuleBarContext {
 
     var hasUserAddedConditions: Bool {
         temporarySearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            || ruleWithoutDefaultSort.isStandard == false
+            || rule.sort != defaultSort
+            || ruleWithoutSort.isStandard == false
     }
 
-    private var ruleWithoutDefaultSort: LibraryQueryRule {
+    private var ruleWithoutSort: LibraryQueryRule {
         var rule = rule
-        if rule.sort == defaultSort { rule.sort = .standard }
+        rule.sort = .standard
         return rule
     }
 
