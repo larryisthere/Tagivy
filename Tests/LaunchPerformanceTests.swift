@@ -151,6 +151,23 @@ final class LaunchPerformanceTests: XCTestCase {
         split.setTags(tags)
         window.layoutIfNeeded()
         report("ui setTags again", clock.now - start)
+        func descendants(_ controller: NSViewController) -> [NSViewController] {
+            [controller] + controller.children.flatMap(descendants)
+        }
+        for child in descendants(split) {
+            if let sidebar = child as? SidebarViewController {
+                start = clock.now
+                sidebar.setTags(tags)
+                window.layoutIfNeeded()
+                report("ui sidebar.setTags", clock.now - start)
+            }
+            if let inspector = child as? InspectorViewController {
+                start = clock.now
+                inspector.setTags(tags)
+                window.layoutIfNeeded()
+                report("ui inspector.setTags", clock.now - start)
+            }
+        }
         start = clock.now
         split.setVideos(videos, queryGeneration: 0)
         window.layoutIfNeeded()
