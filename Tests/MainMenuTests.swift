@@ -82,6 +82,15 @@ final class MainMenuTests: XCTestCase {
         XCTAssertEqual(filenameItem.keyEquivalent, "")
     }
 
+    // A toolbar button's tooltip names the shortcut of the menu command it runs, if it has one.
+    func testToolbarToolTipsNameTheCommandShortcut() {
+        XCTAssertEqual(
+            ToolbarShortcutHint.toolTip(label: "Aspect Ratio Grid", shortcut: "⌥⌘0"),
+            "Aspect Ratio Grid (⌥⌘0)"
+        )
+        XCTAssertEqual(ToolbarShortcutHint.toolTip(label: "Aspect Ratio Grid", shortcut: nil), "Aspect Ratio Grid")
+    }
+
     func testZoomInShowsCommandPlusAndAlsoAnswersCommandEquals() {
         let zoomIn = allItems().filter { $0.action == #selector(MainMenuActions.zoomInThumbnails) }
         let visible = zoomIn.filter { $0.isHidden == false }
