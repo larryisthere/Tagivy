@@ -3345,7 +3345,7 @@ final class LibraryAccessCoordinator {
             guard let root = sourceURLs[location.sourceID],
                   let url = fileURL(sourceURL: root, relativePath: location.relativePath),
                   !isFolderInTrash(root), !(mayEnterTrash(components) && isURLInTrash(url)),
-                  !isOnUnmountedExternalVolume(path: url.path, mounts: mounts),
+                  !Self.isOnUnmountedExternalVolume(path: url.path, mounts: mounts),
                   isCloudPlaceholder(url) else { continue }
             cloudURLs[location.videoID, default: []].insert(url)
         }
