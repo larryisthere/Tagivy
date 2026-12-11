@@ -3,6 +3,7 @@ import AppKit
 @MainActor
 final class MainWindowController: NSWindowController {
     private static let minimumWindowSize = NSSize(width: 920, height: 560)
+    static let frameAutosaveName = "MainWindow"
 
     init() {
         let window = NSWindow(
@@ -26,6 +27,16 @@ final class MainWindowController: NSWindowController {
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
+    }
+
+    /// The library window opens where the user left it, at the size they left it; only the first
+    /// launch centers it. AppKit saves the frame under the autosave name as the window moves.
+    func placeWindow() {
+        guard let window else { return }
+        if window.setFrameUsingName(Self.frameAutosaveName) == false {
+            window.center()
+        }
+        window.setFrameAutosaveName(Self.frameAutosaveName)
     }
 
     /// Window → Float on Top keeps the library window above other apps' windows.

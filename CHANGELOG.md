@@ -27,6 +27,8 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - View > Expand All Groups and Collapse All Groups open or close every group in the grid, and so does Option-clicking a group's title; both commands are also in a group title's shortcut menu.
 - In the video grid, Shift with Home or End selects every video from the selected one to the first or last video, and Shift with Page Up or Page Down extends the selection by a page, as in Finder's list view.
 - The Tags inspector lists the tags you assigned most recently first, under Recently Used, while the search field is empty. Down Arrow moves from the search field into the tag list. Return adds the tag named exactly as you typed it, or, when no tag has that name, creates it and adds it, as the line under the search field says; to pick a tag that only partly matches, press Down Arrow first. With nothing typed, Return adds the first listed tag the selected videos don't all have yet.
+- Tagivy imports AVCHD video (MTS and M2TS), including clips inside a camera card's AVCHD folder. Videos that macOS can't read are still added and can be tagged, with a placeholder thumbnail.
+- Video > Copy Filename, also in the video grid's shortcut menu, copies the names of the selected videos, one per line. It has no shortcut at first; give it one in Settings > Shortcuts.
 
 ### Changed
 
@@ -46,6 +48,8 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Pointing at a video in the grid no longer shows its name in a tooltip over the thumbnail, which covered it while skimming. A name that's cut short under its thumbnail shows in full when you point at the name.
 - Results of a single action, such as removing videos or relinking a video, appear as a notice at the bottom of the window instead of a banner above the grid. After removing videos, the notice has an Undo button, and Edit > Undo still works after it closes. Notices slide up as they appear and down as they close.
 - A finished or cancelled import shows its result as a notice at the bottom of the window instead of a banner you close by hand; View in the notice shows the imported videos. The banner above the grid appears only while an import is in progress or when it fails.
+- The Tagivy window opens at the size and position you left it, instead of centered at a default size.
+- In the Tags inspector's compact layout, Up and Down Arrow move to the tag on the line above or below; Left and Right Arrow still move to the previous or next tag.
 
 ### Fixed
 

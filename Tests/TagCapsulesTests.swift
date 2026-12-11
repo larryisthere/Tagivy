@@ -8,6 +8,24 @@ final class TagCapsulesTests: XCTestCase {
         XCTAssertEqual(frames.map(\.origin), [CGPoint(x: 0, y: 0), CGPoint(x: 56, y: 0), CGPoint(x: 0, y: 28)])
     }
 
+    // Up and Down in the compact layout go to the nearest capsule on the line above or below,
+    // across group headers; the first and last lines have nowhere further to go.
+    func testUpAndDownMoveBetweenLinesToTheNearestCapsule() {
+        let frames = [
+            CGRect(x: 0, y: 0, width: 50, height: 22), CGRect(x: 56, y: 0, width: 90, height: 22),
+            CGRect(x: 0, y: 28, width: 90, height: 22), CGRect(x: 96, y: 28, width: 60, height: 22),
+            // Below a group header.
+            CGRect(x: 0, y: 80, width: 60, height: 22),
+        ]
+        XCTAssertEqual(TagCapsuleNavigation.verticalTarget(from: 1, direction: 1, frames: frames), 3)
+        XCTAssertEqual(TagCapsuleNavigation.verticalTarget(from: 0, direction: 1, frames: frames), 2)
+        XCTAssertEqual(TagCapsuleNavigation.verticalTarget(from: 3, direction: 1, frames: frames), 4)
+        XCTAssertEqual(TagCapsuleNavigation.verticalTarget(from: 4, direction: -1, frames: frames), 2)
+        XCTAssertEqual(TagCapsuleNavigation.verticalTarget(from: 2, direction: -1, frames: frames), 0)
+        XCTAssertNil(TagCapsuleNavigation.verticalTarget(from: 1, direction: -1, frames: frames))
+        XCTAssertNil(TagCapsuleNavigation.verticalTarget(from: 4, direction: 1, frames: frames))
+    }
+
     func testListLayoutPutsOneCapsulePerRow() {
         let sizes = [CGSize(width: 30, height: 22), CGSize(width: 30, height: 22)]
         let frames = TagFlowLayout.frames(for: sizes, width: 300, oneItemPerRow: true)

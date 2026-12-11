@@ -77,4 +77,24 @@ final class SettingsTests: XCTestCase {
         controller.floatsOnTop = false
         XCTAssertEqual(window.level, .normal)
     }
+
+    func testMainWindowReopensWithTheFrameItWasLeftAt() throws {
+        let key = "NSWindow Frame \(MainWindowController.frameAutosaveName)"
+        let previous = UserDefaults.standard.object(forKey: key)
+        defer { UserDefaults.standard.set(previous, forKey: key) }
+        let screenFrame = try XCTUnwrap(NSScreen.main?.visibleFrame)
+        let leftAt = NSRect(x: screenFrame.minX + 40, y: screenFrame.minY + 30, width: 960, height: 600)
+
+        let first = MainWindowController()
+        first.placeWindow()
+        try XCTUnwrap(first.window).setFrame(leftAt, display: false)
+        try XCTUnwrap(first.window).saveFrame(usingName: MainWindowController.frameAutosaveName)
+        first.window?.setFrameAutosaveName("")
+
+        let relaunched = MainWindowController()
+        relaunched.placeWindow()
+        XCTAssertEqual(relaunched.window?.frame, leftAt)
+        XCTAssertEqual(relaunched.window?.frameAutosaveName, MainWindowController.frameAutosaveName)
+        relaunched.window?.setFrameAutosaveName("")
+    }
 }

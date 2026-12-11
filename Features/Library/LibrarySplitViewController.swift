@@ -642,6 +642,15 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         videoGridViewController.copySelectedVideoPaths()
     }
 
+    func copySelectedVideoFilenames() {
+        guard showsLibraryGrid else { return }
+        videoGridViewController.copySelectedVideoFilenames()
+    }
+
+    var hasSelectedVideos: Bool {
+        showsLibraryGrid && videoGridViewController.selectedVideos().isEmpty == false
+    }
+
     func exportSelectedVideos(format: NLEExportFormat) {
         guard showsLibraryGrid else { return }
         videoGridViewController.exportSelectedVideos(format: format)

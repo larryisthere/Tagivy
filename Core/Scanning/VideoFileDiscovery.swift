@@ -36,11 +36,17 @@ struct VideoDiscoveryResult: Equatable, Sendable {
 }
 
 struct VideoFileDiscovery: VideoFileDiscovering {
-    /// MXF is listed even when no installed extension can read it yet: such videos are still
-    /// indexed and tagged, and get their thumbnails once an extension can read them.
+    /// MXF and AVCHD (MTS, M2TS) are listed even when macOS can't read them yet: such videos are
+    /// still indexed and tagged, and get their thumbnails once an installed extension can read them.
     static let supportedExtensions: Set<String> = [
-        "avi", "m4v", "mkv", "mov", "mp4", "mxf", "webm",
+        "avi", "m2ts", "m4v", "mkv", "mov", "mp4", "mts", "mxf", "webm",
     ]
+
+    /// Finder shows an AVCHD camera card's folders as one package; the clips inside are imported
+    /// like any other folder's, as Photos and editing apps do.
+    static func isCameraCardPackage(_ url: URL) -> Bool {
+        ["AVCHD", "BDMV"].contains(url.lastPathComponent.uppercased())
+    }
 
     static func isSupportedVideoURL(_ url: URL) -> Bool {
         supportedExtensions.contains(url.pathExtension.lowercased())
@@ -58,7 +64,7 @@ struct VideoFileDiscovery: VideoFileDiscovering {
               ]),
               values.isAliasFile != true,
               values.isSymbolicLink != true,
-              values.isPackage != true else { return nil }
+              values.isPackage != true || isCameraCardPackage(standardizedURL) else { return nil }
         if values.isDirectory == true {
             return VideoImportRoot(url: standardizedURL, kind: .directory)
         }
@@ -150,7 +156,7 @@ struct VideoFileDiscovery: VideoFileDiscovering {
                 if values.isDirectory == true { enumerator.skipDescendants() }
                 continue
             }
-            if values.isPackage == true {
+            if values.isPackage == true, Self.isCameraCardPackage(fileURL) == false {
                 enumerator.skipDescendants()
                 continue
             }

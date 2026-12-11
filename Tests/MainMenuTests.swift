@@ -71,6 +71,17 @@ final class MainMenuTests: XCTestCase {
         }
     }
 
+    // Copy Filename follows Copy Pathname in the Video menu with no shortcut of its own, so
+    // Settings > Shortcuts can give it one without taking a key from another command.
+    func testCopyFilenameFollowsCopyPathnameWithoutAShortcut() throws {
+        let menu = MainMenu.make(target: nil, includesCheckForUpdates: false)
+        let videoItems = try XCTUnwrap(menu.items[3].submenu).items
+        let pathIndex = try XCTUnwrap(videoItems.firstIndex { $0.action == #selector(MainMenuActions.copySelectedVideoPaths) })
+        let filenameItem = videoItems[pathIndex + 1]
+        XCTAssertEqual(filenameItem.action, #selector(MainMenuActions.copySelectedVideoFilenames))
+        XCTAssertEqual(filenameItem.keyEquivalent, "")
+    }
+
     func testZoomInShowsCommandPlusAndAlsoAnswersCommandEquals() {
         let zoomIn = allItems().filter { $0.action == #selector(MainMenuActions.zoomInThumbnails) }
         let visible = zoomIn.filter { $0.isHidden == false }
