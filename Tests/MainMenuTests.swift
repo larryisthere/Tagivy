@@ -119,7 +119,10 @@ final class MainMenuTests: XCTestCase {
         let ids = items.map(\.itemIdentifier)
         let titleIndex = try XCTUnwrap(ids.firstIndex(of: LibrarySplitViewController.contextTitleItemIdentifier))
         let searchIndex = try XCTUnwrap(ids.firstIndex(of: LibrarySplitViewController.searchItemIdentifier))
-        let standaloneButtonsAllowed: Set = [LibrarySplitViewController.scanItemIdentifier]
+        let standaloneButtonsAllowed: Set = [
+            LibrarySplitViewController.scanItemIdentifier,
+            LibrarySplitViewController.aspectRatioGridItemIdentifier,
+        ]
         let spacers: Set<NSToolbarItem.Identifier> = [.flexibleSpace, .space]
         for item in items[(titleIndex + 1)..<searchIndex] where spacers.contains(item.itemIdentifier) == false {
             XCTAssertTrue(
@@ -128,9 +131,25 @@ final class MainMenuTests: XCTestCase {
             )
         }
         let zoom = try XCTUnwrap(items.first { $0.itemIdentifier == LibrarySplitViewController.zoomItemIdentifier } as? NSToolbarItemGroup)
-        XCTAssertEqual(zoom.subitems.first?.view.map { $0 is NSButton }, true)
-        for item in items where item !== zoom && spacers.contains(item.itemIdentifier) == false {
+        let aspectRatioGrid = try XCTUnwrap(items.first { $0.itemIdentifier == LibrarySplitViewController.aspectRatioGridItemIdentifier })
+        XCTAssertEqual(ids.firstIndex(of: aspectRatioGrid.itemIdentifier).map { $0 + 1 }, ids.firstIndex(of: zoom.itemIdentifier))
+        let firstToOverflow = [aspectRatioGrid, zoom]
+        for item in firstToOverflow {
+            XCTAssertEqual(item.visibilityPriority, LibrarySplitViewController.firstToOverflowPriority, item.itemIdentifier.rawValue)
+        }
+        for item in items where firstToOverflow.contains(where: { $0 === item }) == false && spacers.contains(item.itemIdentifier) == false {
             XCTAssertGreaterThan(item.visibilityPriority.rawValue, zoom.visibilityPriority.rawValue, item.itemIdentifier.rawValue)
+        }
+    }
+
+    // macOS 26 insets the hover highlight only for buttons at either end of a group's capsule,
+    // so a button in the middle of a group would get a larger highlight than its neighbors.
+    func testToolbarGroupsKeepButtonsAtTheirEnds() {
+        let (_, items) = makeLibraryToolbarItems()
+        for group in items.compactMap({ $0 as? NSToolbarItemGroup }) {
+            for item in group.subitems.dropFirst().dropLast() {
+                XCTAssertFalse(item.view is NSButton, "\(item.itemIdentifier.rawValue) sits inside \(group.itemIdentifier.rawValue)")
+            }
         }
     }
 
