@@ -349,3 +349,26 @@ struct VideoCopy: Equatable, Sendable {
     let isPrimary: Bool
     let status: Status
 }
+
+/// What merging one group of duplicates changed, so the merge can be undone.
+struct VideoMergeSnapshot: Equatable, Sendable {
+    /// The record the group became, with its copies and tags as they were before the merge.
+    let survivor: VideoRemovalSnapshot
+    /// The group's other records, with the copies and tags they had.
+    let merged: VideoRemovalSnapshot
+
+    var survivorID: String? { survivor.videos.first?.id }
+}
+
+/// The library's duplicates: records whose files have the same content.
+struct DuplicateVideoSummary: Equatable, Sendable {
+    /// Each group's record IDs, the one a merge keeps first.
+    let groups: [[String]]
+    /// Videos whose content Tagivy hasn't read yet, such as ones only on a disconnected drive, so
+    /// they can't be compared.
+    let uncheckedCount: Int
+
+    var videoCount: Int { groups.reduce(0) { $0 + $1.count } }
+
+    static let empty = DuplicateVideoSummary(groups: [], uncheckedCount: 0)
+}

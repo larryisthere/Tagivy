@@ -213,6 +213,7 @@ struct TagMutationUndoID: Equatable {
 private enum LastUndoMutation {
     case tag(TagMutationUndoID)
     case videoRemoval(VideoRemovalSnapshot)
+    case duplicateMerge([VideoMergeSnapshot])
     case smartCollection
 }
 
@@ -466,6 +467,11 @@ final class LibraryAccessCoordinator {
     }
 
     var onVideoRemovalRestored: (([String]) -> Void)?
+    /// Duplicates are looked for only when asked; until then the sidebar has no entry for them.
+    private var looksForDuplicates = false
+    var onDuplicatesFound: ((DuplicateVideoSummary) -> Void)?
+    /// Called with the number of groups merged, each now one video.
+    var onDuplicatesMerged: ((Int) -> Void)?
 
     init(
         database: DatabaseStore,
@@ -2605,8 +2611,17 @@ final class LibraryAccessCoordinator {
         } else {
             discardedRemoval = nil
         }
+        let discardedMerges: [VideoMergeSnapshot]
+        if case let .duplicateMerge(snapshots) = lastUndoMutation {
+            discardedMerges = snapshots
+        } else {
+            discardedMerges = []
+        }
         undoManager.removeAllActions()
         lastUndoMutation = nil
+        if discardedMerges.isEmpty == false {
+            cleanupDiscardedMerges(discardedMerges)
+        }
         if let discardedRemoval {
             onVideoRemovalUndoDiscarded?()
             cleanupDiscardedRemoval(discardedRemoval)
@@ -3867,7 +3882,10 @@ final class LibraryAccessCoordinator {
             all: databaseCounts.all,
             untagged: databaseCounts.untagged,
             recent: databaseCounts.recent,
-            unavailable: unavailableVideoIDs.count
+            unavailable: unavailableVideoIDs.count,
+            duplicates: looksForDuplicates
+                ? try await database.fetchDuplicateVideoCount(libraryID: LibraryRecord.primaryID)
+                : 0
         ))
     }
 
@@ -4020,6 +4038,167 @@ extension LibraryAccessCoordinator {
                 )
                 onOperationError?(String(localized: "error.videoCopies", defaultValue: "The video’s copies couldn’t be changed."))
                 completion(false)
+            }
+        }
+    }
+
+    // MARK: Duplicates
+
+    /// Looks for videos with the same content and shows them in the sidebar.
+    func findDuplicateVideos() {
+        guard recoveryTask == nil else { return }
+        let previousTask = tagMutationTask
+        pendingTagMutationCount += 1
+        tagMutationTask = Task { [weak self] in
+            _ = await previousTask?.value
+            guard let self else { return }
+            defer { pendingTagMutationCount -= 1 }
+            do {
+                let summary = try await database.fetchDuplicateVideos(libraryID: LibraryRecord.primaryID)
+                looksForDuplicates = true
+                try await refreshSidebarFilterCounts()
+                onDuplicatesFound?(summary)
+            } catch {
+                AppLogger.database.error(
+                    "Finding duplicates failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+                onOperationError?(String(localized: "error.findDuplicates", defaultValue: "Duplicate videos couldn’t be found."))
+            }
+        }
+    }
+
+    /// Merges the groups of duplicates that hold any of these videos, or every group when nil.
+    func mergeDuplicateVideos(containing videoIDs: [String]? = nil) {
+        guard recoveryTask == nil else { return }
+        let previousTask = tagMutationTask
+        let previousImportTask = importTask
+        pendingTagMutationCount += 1
+        tagMutationTask = Task { [weak self] in
+            _ = await previousTask?.value
+            _ = await previousImportTask?.value
+            guard let self else { return }
+            defer { pendingTagMutationCount -= 1 }
+            do {
+                let summary = try await database.fetchDuplicateVideos(libraryID: LibraryRecord.primaryID)
+                let groups: [[String]]
+                if let videoIDs {
+                    let wanted = Set(videoIDs)
+                    groups = summary.groups.filter { $0.contains(where: wanted.contains) }
+                } else {
+                    groups = summary.groups
+                }
+                let snapshots = try await database.mergeDuplicateVideos(groups: groups)
+                guard snapshots.isEmpty == false else { return }
+                let mergedIDs = Set(snapshots.flatMap { $0.merged.videos.map(\.id) })
+                let survivorIDs = Set(snapshots.compactMap(\.survivorID))
+                for videoID in mergedIDs {
+                    pendingMediaVideos.removeValue(forKey: videoID)
+                    deferredMediaVideos.remove(id: videoID)
+                }
+                invalidateUndoHistory()
+                installDuplicateMergeUndo(snapshots)
+                forgetResolvedAccess(videoIDs: mergedIDs)
+                do {
+                    try await refreshResolvedVideoURLs(onlyVideoIDs: survivorIDs)
+                    try await refreshTags(libraryID: LibraryRecord.primaryID)
+                    try await refreshVisibleVideosNow()
+                    onTagAssignmentsChanged?()
+                } catch {
+                    AppLogger.database.error(
+                        "Duplicate merge refresh failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                    )
+                }
+                onDuplicatesMerged?(snapshots.count)
+            } catch {
+                AppLogger.database.error(
+                    "Merging duplicates failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+                onOperationError?(String(localized: "error.mergeDuplicates", defaultValue: "The duplicate videos couldn’t be merged."))
+            }
+        }
+    }
+
+    /// Undoes the last merge, unless something else was done since.
+    func undoLatestDuplicateMerge() {
+        guard case .duplicateMerge = lastUndoMutation else { return }
+        undoLastMutation()
+    }
+
+    private func installDuplicateMergeUndo(_ snapshots: [VideoMergeSnapshot]) {
+        lastUndoMutation = .duplicateMerge(snapshots)
+        undoManager.registerUndo(withTarget: self) { target in
+            target.undoDuplicateMerges(snapshots)
+        }
+        undoManager.setActionName(String(localized: "duplicates.undoAction", defaultValue: "Merge Duplicates"))
+    }
+
+    private func undoDuplicateMerges(_ snapshots: [VideoMergeSnapshot]) {
+        guard recoveryTask == nil else {
+            installDuplicateMergeUndo(snapshots)
+            return
+        }
+        let previousTask = tagMutationTask
+        let previousImportTask = importTask
+        pendingTagMutationCount += 1
+        tagMutationTask = Task { [weak self] in
+            _ = await previousTask?.value
+            _ = await previousImportTask?.value
+            guard let self else { return }
+            defer { pendingTagMutationCount -= 1 }
+            do {
+                let restoredIDs = try await database.undoDuplicateMerges(snapshots)
+                undoManager.removeAllActions()
+                lastUndoMutation = nil
+                do {
+                    try await refreshResolvedVideoURLs(onlyVideoIDs: Set(restoredIDs))
+                    try await refreshTags(libraryID: LibraryRecord.primaryID)
+                    try await refreshVisibleVideosNow()
+                    onTagAssignmentsChanged?()
+                } catch {
+                    AppLogger.database.error(
+                        "Duplicate merge undo refresh failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                    )
+                    onOperationError?(String(localized: .errorRestoreRefresh))
+                }
+                // A thumbnail may have been pruned while the videos were merged; processing
+                // recreates only the missing ones.
+                var restoredVideos: [VideoRecord] = []
+                for id in restoredIDs {
+                    if let video = try? await database.fetchVideo(id: id) { restoredVideos.append(video) }
+                }
+                startMediaProcessing(videos: restoredVideos)
+            } catch {
+                undoManager.removeAllActions()
+                installDuplicateMergeUndo(snapshots)
+                AppLogger.database.error(
+                    "Duplicate merge undo failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+                onOperationError?(String(localized: .errorRestore))
+            }
+        }
+    }
+
+    /// Once a merge can no longer be undone, thumbnails only the merged records used go.
+    private func cleanupDiscardedMerges(_ snapshots: [VideoMergeSnapshot]) {
+        let database = self.database
+        let mediaService = self.mediaService
+        // The kept record may have given up its own unfinished thumbnail for another's.
+        let thumbnailIDs = Set(snapshots.flatMap {
+            ($0.merged.videos + $0.survivor.videos).compactMap(\.thumbnailID)
+        })
+        let previousCleanupTask = artifactCleanupTask
+        artifactCleanupTask = Task {
+            _ = await previousCleanupTask?.value
+            do {
+                var removable: [String] = []
+                for id in thumbnailIDs where try await database.isThumbnailReferenced(id) == false {
+                    removable.append(id)
+                }
+                try await mediaService?.removeThumbnails(identifiers: removable)
+            } catch {
+                AppLogger.library.error(
+                    "Merged video cleanup failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
             }
         }
     }

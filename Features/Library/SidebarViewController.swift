@@ -940,10 +940,16 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 systemImageName: "externaldrive.badge.xmark",
                 filter: .unavailable,
                 videoCount: filterCounts.unavailable
-            )
+            ),
+            SidebarFilterNode(
+                title: String(localized: "library.duplicates", defaultValue: "Duplicate Videos"),
+                systemImageName: "square.on.square",
+                filter: .duplicates,
+                videoCount: filterCounts.duplicates
+            ),
         ].filter { node in
             switch node.filter {
-            case .untagged, .unavailable: node.videoCount > 0
+            case .untagged, .unavailable, .duplicates: node.videoCount > 0
             default: true
             }
         }
@@ -1487,6 +1493,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         case .untagged: .untagged
         case .recent: .recent
         case .unavailable: .unavailable
+        case .duplicates: .duplicates
         case .tag, .tags: nil
         }
     }
@@ -1714,6 +1721,7 @@ private enum SidebarSelectionKey: Hashable {
     case untagged
     case recent
     case unavailable
+    case duplicates
     case smartCollection(String)
     case tag(String)
 }

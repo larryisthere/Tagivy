@@ -1545,6 +1545,167 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(records.first?.availability, .available)
     }
 
+    // MARK: Duplicates
+
+    /// Imports one video per path, each in its own import so the first is added first. Returns their IDs.
+    private func importSeparately(_ paths: [String], into store: DatabaseStore) async throws -> [String] {
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "A"))
+        var ids: [String] = []
+        for (index, path) in paths.enumerated() {
+            let result = try await store.importVideos(
+                sourceID: "source-a",
+                discoveredVideos: [makeDiscoveredVideo(
+                    path: path, size: 10, volumeIdentifier: Data("volume".utf8),
+                    fileResourceIdentifier: Data(path.utf8)
+                )],
+                importedAt: Date(timeIntervalSince1970: TimeInterval(100 + index))
+            )
+            ids.append(try XCTUnwrap(result.addedVideoIDs.first))
+        }
+        return ids
+    }
+
+    private func setFingerprint(_ hex: String?, of id: String, at databaseURL: URL) throws {
+        try executeSQL(at: databaseURL, sql: """
+            UPDATE videos SET content_fingerprint = \(hex.map { "X'\($0)'" } ?? "NULL") WHERE id = '\(id)';
+            """)
+    }
+
+    private func videoIDs(tagged tagID: String, in store: DatabaseStore) async throws -> Set<String> {
+        let videos = try await store.fetchVideos(
+            libraryID: LibraryRecord.primaryID,
+            query: LibraryQueryRequest(baseFilter: .tag(tagID), temporaryFilenameSearch: "", rule: .standard)
+        )
+        return Set(videos.map(\.id))
+    }
+
+    func testDuplicatesAreFoundByContentAndNeverByFileName() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(
+            ["A/Clip.mp4", "B/Renamed.mov", "C/Clip.mp4", "D/Clip.mp4"], into: store
+        )
+        try setFingerprint("AA", of: ids[0], at: fixture.databaseURL)
+        try setFingerprint("AA", of: ids[1], at: fixture.databaseURL)
+        try setFingerprint("BB", of: ids[2], at: fixture.databaseURL)
+        try setFingerprint(nil, of: ids[3], at: fixture.databaseURL)
+        let tagID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Kept", parentID: nil)
+        try await store.setTagAssignment(tagID: tagID, videoIDs: [ids[1]], enabled: true)
+
+        let summary = try await store.fetchDuplicateVideos(libraryID: LibraryRecord.primaryID)
+        let shown = try await store.fetchVideos(
+            libraryID: LibraryRecord.primaryID,
+            query: LibraryQueryRequest(baseFilter: .duplicates, temporaryFilenameSearch: "", rule: .standard)
+        )
+
+        XCTAssertEqual(summary.groups, [[ids[1], ids[0]]], "The one with more tags comes first")
+        XCTAssertEqual(summary.uncheckedCount, 1)
+        let count = try await store.fetchDuplicateVideoCount(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(count, 2)
+        XCTAssertEqual(Set(shown.map(\.id)), [ids[0], ids[1]])
+    }
+
+    func testMergingKeepsOneVideoWithEveryTagAndTheOthersFilesAsCopies() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(["A/Clip.mp4", "B/Clip.mp4", "C/Clip.mp4"], into: store)
+        for id in ids { try setFingerprint("AA", of: id, at: fixture.databaseURL) }
+        let shared = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Shared", parentID: nil)
+        let only = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Only", parentID: nil)
+        try await store.setTagAssignment(tagID: shared, videoIDs: ids, enabled: true)
+        try await store.setTagAssignment(tagID: only, videoIDs: [ids[2]], enabled: true)
+
+        let snapshots = try await store.mergeDuplicateVideos(groups: [ids])
+        let videos = try await store.fetchVideos(libraryID: LibraryRecord.primaryID, includeMissing: true)
+        let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: ids[2])
+
+        XCTAssertEqual(snapshots.count, 1)
+        XCTAssertEqual(videos.map(\.id), [ids[2]], "Most tags wins")
+        XCTAssertEqual(videos.first?.copyCount, 3)
+        XCTAssertEqual(locations.filter(\.isPrimary).map(\.relativePath), ["C/Clip.mp4"])
+        let sharedIDs = try await videoIDs(tagged: shared, in: store)
+        let onlyIDs = try await videoIDs(tagged: only, in: store)
+        XCTAssertEqual(sharedIDs, [ids[2]])
+        XCTAssertEqual(onlyIDs, [ids[2]])
+        let remaining = try await store.fetchDuplicateVideos(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(remaining.groups, [])
+    }
+
+    func testUndoingAMergeBringsBackEachVideoAsItWas() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(["A/Clip.mp4", "B/Clip.mp4"], into: store)
+        for id in ids { try setFingerprint("AA", of: id, at: fixture.databaseURL) }
+        let tagID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Tag", parentID: nil)
+        try await store.setTagAssignment(tagID: tagID, videoIDs: [ids[1]], enabled: true)
+        let before = try await store.fetchVideos(libraryID: LibraryRecord.primaryID, includeMissing: true)
+        let locationsBefore = try await store.fetchVideoLocations(includeUnavailable: true)
+
+        let snapshots = try await store.mergeDuplicateVideos(groups: [ids])
+        let restored = try await store.undoDuplicateMerges(snapshots)
+        let after = try await store.fetchVideos(libraryID: LibraryRecord.primaryID, includeMissing: true)
+        let locationsAfter = try await store.fetchVideoLocations(includeUnavailable: true)
+
+        XCTAssertEqual(Set(restored), Set(ids))
+        XCTAssertEqual(after.sorted { $0.id < $1.id }, before.sorted { $0.id < $1.id })
+        XCTAssertEqual(
+            locationsAfter.map { "\($0.videoID)|\($0.relativePath)|\($0.isPrimary)" }.sorted(),
+            locationsBefore.map { "\($0.videoID)|\($0.relativePath)|\($0.isPrimary)" }.sorted()
+        )
+        let taggedIDs = try await videoIDs(tagged: tagID, in: store)
+        XCTAssertEqual(taggedIDs, [ids[1]])
+    }
+
+    func testRecordsWithDifferentContentAreNeverMerged() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(["A/Clip.mp4", "B/Clip.mp4", "C/Clip.mp4"], into: store)
+        try setFingerprint("AA", of: ids[0], at: fixture.databaseURL)
+        try setFingerprint("BB", of: ids[1], at: fixture.databaseURL)
+        try setFingerprint(nil, of: ids[2], at: fixture.databaseURL)
+
+        let snapshots = try await store.mergeDuplicateVideos(groups: [[ids[0], ids[1]], [ids[0], ids[2]]])
+        let videos = try await store.fetchVideos(libraryID: LibraryRecord.primaryID, includeMissing: true)
+
+        XCTAssertEqual(snapshots, [])
+        XCTAssertEqual(Set(videos.map(\.id)), Set(ids))
+    }
+
+    func testAMergedVideoTakesMissingMediaAndAPresentCopyFromTheOthers() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let ids = try await importSeparately(["A/Clip.mp4", "B/Clip.mp4"], into: store)
+        _ = try await store.updateMediaInfo(videoID: ids[1], result: MediaProcessingResult(
+            duration: 4, width: 1920, height: 1080, thumbnailID: "thumb-b",
+            metadataStatus: .completed, thumbnailStatus: .completed, contentFingerprint: Data([0xAA])
+        ))
+        try setFingerprint("AA", of: ids[0], at: fixture.databaseURL)
+        // The first was added first, so it stays; its file is confirmed gone.
+        try executeSQL(at: fixture.databaseURL, sql: """
+            UPDATE video_locations SET is_available = 0, requires_recovery_verification = 0
+            WHERE video_id = '\(ids[0])';
+            UPDATE videos SET availability_status = 'missing' WHERE id = '\(ids[0])';
+            """)
+
+        _ = try await store.mergeDuplicateVideos(groups: [ids])
+        let merged = try await store.fetchVideo(id: ids[0])
+        let video = try XCTUnwrap(merged)
+        let primary = try await store.fetchVideoLocations(includeUnavailable: true, videoID: ids[0])
+            .filter(\.isPrimary)
+
+        XCTAssertEqual(video.duration, 4)
+        XCTAssertEqual(video.thumbnailID, "thumb-b")
+        XCTAssertEqual(video.availability, .available)
+        XCTAssertEqual(video.relativePath, "B/Clip.mp4")
+        XCTAssertEqual(primary.map(\.relativePath), ["B/Clip.mp4"])
+    }
+
     // MARK: Copies
 
     /// Imports two files as separate records, then makes the second a copy of the first, as merging
