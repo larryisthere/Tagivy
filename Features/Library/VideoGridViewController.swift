@@ -109,6 +109,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     /// Each item already keeps room around its picture for the selection ring, so the grid adds
     /// nothing between items.
     static let interitemSpacing: CGFloat = 0
+    /// Without names, rows sit as close as columns, so the square pictures keep an even gap both
+    /// ways. Names add a little room so a name doesn't crowd the picture below it.
+    static func lineSpacing(showsFileNames: Bool) -> CGFloat {
+        showsFileNames ? 4 : interitemSpacing
+    }
 
     enum EmptyContent: Equatable {
         case importVideos, noMatches, hidden
@@ -282,7 +287,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let layout = NSCollectionViewFlowLayout()
         layout.itemSize = gridItemSize(for: Self.persistedGridItemWidth(defaults: defaults))
         layout.minimumInteritemSpacing = Self.interitemSpacing
-        layout.minimumLineSpacing = 4
+        layout.minimumLineSpacing = Self.lineSpacing(showsFileNames: showsFileNames)
         layout.sectionInset = NSEdgeInsets(top: 20, left: Self.contentLeadingInset, bottom: 20, right: 20)
         collectionView.collectionViewLayout = layout
         collectionView.postsFrameChangedNotifications = true
@@ -1826,6 +1831,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         relayoutKeepingVisibleVideo { layout in
             layout.itemSize = gridItemSize(for: layout.itemSize.width)
+            layout.minimumLineSpacing = Self.lineSpacing(showsFileNames: showsFileNames)
         }
     }
 
