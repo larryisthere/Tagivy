@@ -105,6 +105,50 @@ def release_label(beta)
   beta ? "#{version}-beta.#{beta}" : version
 end
 
+# A beta keeps its number for small fixes published within hours of it: the new build gets its
+# own tag (v1.0.19-beta.8-build.37) next to the beta's first tag, so published tags never move.
+def beta_tags(beta)
+  @beta_tags ||= {}
+  @beta_tags[beta] ||= begin
+  version = release_build_settings["MARKETING_VERSION"]
+  base = "v#{version}-beta.#{beta}"
+  sh("git -C #{shell_escape(REPO_ROOT)} fetch --quiet --tags origin 2>/dev/null || true", log: false)
+  tags = sh(
+    "git -C #{shell_escape(REPO_ROOT)} tag --list #{shell_escape(base)} #{shell_escape("#{base}-build.*")}",
+    log: false
+  ).split
+  tags.sort_by { |tag| tag[/-build\.(\d+)\z/, 1].to_i }
+  end
+end
+
+def build_at_tag(tag)
+  project = sh(
+    "git -C #{shell_escape(REPO_ROOT)} show #{shell_escape("#{tag}:#{File.basename(PROJECT)}/project.pbxproj")}",
+    log: false
+  )
+  project[/CURRENT_PROJECT_VERSION = (\d+);/, 1].to_i
+end
+
+# The tag of Beta N already published with an earlier build, or nil when this build is its first.
+def earlier_beta_build_tag(beta)
+  return nil unless beta
+  build = Integer(release_build_settings["CURRENT_PROJECT_VERSION"])
+  beta_tags(beta).reverse.find { |tag| build_at_tag(tag) < build }
+end
+
+def release_tag(beta)
+  return ENV["RELEASE_TAG"] if ENV["RELEASE_TAG"]
+  tag = "v#{release_label(beta)}"
+  earlier_beta_build_tag(beta) ? "#{tag}-build.#{release_build_settings['CURRENT_PROJECT_VERSION']}" : tag
+end
+
+def release_title(beta)
+  version = release_build_settings["MARKETING_VERSION"]
+  return "Tagivy #{version}" unless beta
+  title = "Tagivy #{version} Beta #{beta}"
+  earlier_beta_build_tag(beta) ? "#{title} (Build #{release_build_settings['CURRENT_PROJECT_VERSION']})" : title
+end
+
 def github_output_channel(beta)
   beta ? "github-beta.#{beta}" : "github"
 end
@@ -151,8 +195,8 @@ def validate_app!(app_path, allow_development_signing:)
   end
 end
 
-# Release notes: the whole CHANGELOG section for a release; for Beta N > 1, only the entries added
-# since Beta N-1 of the same version (read from that beta's tag).
+# Release notes: the whole CHANGELOG section for a release; for a beta, only the entries added since
+# the previous published build (read from its tag).
 def release_notes_file!(output_directory, beta: nil)
   version = release_build_settings["MARKETING_VERSION"]
   section = ReleaseNotes.section(File.read(File.join(REPO_ROOT, "CHANGELOG.md")), version)
@@ -160,14 +204,18 @@ def release_notes_file!(output_directory, beta: nil)
   UI.user_error!("版本 #{version} 的发布说明为空") if section.empty?
 
   notes = "## [#{version}]\n\n#{section}"
-  if beta && beta > 1
-    previous_tag = "v#{version}-beta.#{beta - 1}"
-    sh("git -C #{shell_escape(REPO_ROOT)} fetch --quiet origin #{shell_escape("refs/tags/#{previous_tag}:refs/tags/#{previous_tag}")} 2>/dev/null || true", log: false)
+  # A new build of Beta N lists what changed since its previous build; Beta N since the last
+  # build of Beta N-1.
+  earlier_build_tag = earlier_beta_build_tag(beta)
+  if earlier_build_tag || (beta && beta > 1)
+    previous_tag = earlier_build_tag || beta_tags(beta - 1).last
+    UI.user_error!("找不到上一个 Beta 的 tag：v#{version}-beta.#{beta - 1}") unless previous_tag
     previous_changelog = sh("git -C #{shell_escape(REPO_ROOT)} show #{shell_escape("#{previous_tag}:CHANGELOG.md")} 2>/dev/null || true", log: false)
-    UI.user_error!("找不到上一个 Beta 的 tag：#{previous_tag}") if previous_changelog.strip.empty?
+    UI.user_error!("找不到 #{previous_tag} 的 CHANGELOG.md") if previous_changelog.strip.empty?
     added = ReleaseNotes.added_since(ReleaseNotes.section(previous_changelog, version), section)
-    UI.user_error!("CHANGELOG.md 的 #{version} 段落自 Beta #{beta - 1} 以来没有新条目") if added.empty?
-    notes = "Changes since Beta #{beta - 1}.\n\n#{added}"
+    UI.user_error!("CHANGELOG.md 的 #{version} 段落自 #{previous_tag} 以来没有新条目") if added.empty?
+    since = earlier_build_tag ? "Beta #{beta} (Build #{build_at_tag(previous_tag)})" : "Beta #{beta - 1}"
+    notes = "Changes since #{since}.\n\n#{added}"
   end
 
   FileUtils.mkdir_p(output_directory)
@@ -263,8 +311,8 @@ end
 def publish_github_release!(output_directory, beta: nil)
   repository = github_repository
   version = release_build_settings["MARKETING_VERSION"]
-  tag = ENV.fetch("RELEASE_TAG", "v#{release_label(beta)}")
-  title = beta ? "Tagivy #{version} Beta #{beta}" : "Tagivy #{version}"
+  tag = release_tag(beta)
+  title = release_title(beta)
   base_name = package_base_name(beta)
   zip_path = File.join(output_directory, "#{base_name}.zip")
   checksum_path = "#{zip_path}.sha256"
@@ -399,7 +447,7 @@ def publish_appcast!(zip_path, tag, title, beta)
   item = Appcast::Item.new(
     title: title,
     build: Integer(settings["CURRENT_PROJECT_VERSION"]),
-    display_version: beta ? "#{settings['MARKETING_VERSION']} Beta #{beta}" : settings["MARKETING_VERSION"],
+    display_version: title.delete_prefix("#{DISPLAY_NAME} "),
     beta: !beta.nil?,
     minimum_system_version: settings["MACOSX_DEPLOYMENT_TARGET"],
     download_url: "https://github.com/#{repository}/releases/download/#{tag}/#{File.basename(zip_path)}",
@@ -514,8 +562,8 @@ platform :mac do
   lane :appcast_publish do |options|
     beta = beta_number(options)
     version = release_build_settings["MARKETING_VERSION"]
-    tag = ENV.fetch("RELEASE_TAG", "v#{release_label(beta)}")
-    title = beta ? "Tagivy #{version} Beta #{beta}" : "Tagivy #{version}"
+    tag = release_tag(beta)
+    title = release_title(beta)
     zip_path = File.join(release_root(github_output_channel(beta)), "#{package_base_name(beta)}.zip")
     UI.user_error!("找不到发布产物：#{zip_path}") unless File.file?(zip_path)
     UI.user_error!("#{tag} 尚未正式发布") unless github_release_state(github_repository, tag) == :published
