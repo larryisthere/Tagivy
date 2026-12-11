@@ -1545,6 +1545,235 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(records.first?.availability, .available)
     }
 
+    // MARK: Copies
+
+    /// Imports two files as separate records, then makes the second a copy of the first, as merging
+    /// duplicates does. Returns the video's ID.
+    private func makeVideoWithTwoCopies(
+        in store: DatabaseStore,
+        at databaseURL: URL,
+        secondPath: String = "Backup/Clip.mp4",
+        secondSource: String = "source-a"
+    ) async throws -> String {
+        try await store.saveLibrary(makeLibraryRecord())
+        for id in Set(["source-a", secondSource]) {
+            try await store.saveSourceAuthorization(makeSource(id: id, name: id))
+        }
+        let volume = Data("volume".utf8)
+        let first = try await store.importVideos(
+            sourceID: "source-a",
+            discoveredVideos: [makeDiscoveredVideo(
+                path: "Clip.mp4", size: 10, modificationDate: Date(timeIntervalSince1970: 10),
+                volumeIdentifier: volume, fileResourceIdentifier: Data("first".utf8)
+            )]
+        )
+        let second = try await store.importVideos(
+            sourceID: secondSource,
+            discoveredVideos: [makeDiscoveredVideo(
+                path: secondPath, size: 10, modificationDate: Date(timeIntervalSince1970: 20),
+                volumeIdentifier: volume, fileResourceIdentifier: Data("second".utf8)
+            )]
+        )
+        let videoID = try XCTUnwrap(first.addedVideoIDs.first)
+        let copyID = try XCTUnwrap(second.addedVideoIDs.first)
+        try executeSQL(at: databaseURL, sql: """
+            UPDATE video_locations SET video_id = '\(videoID)', is_primary = 0 WHERE video_id = '\(copyID)';
+            DELETE FROM videos WHERE id = '\(copyID)';
+            """)
+        _ = try await store.updateMediaInfo(videoID: videoID, result: MediaProcessingResult(
+            duration: 4, width: 1920, height: 1080, thumbnailID: "thumb",
+            metadataStatus: .completed, thumbnailStatus: .completed, contentFingerprint: Data("same".utf8)
+        ))
+        return videoID
+    }
+
+    func testMigrationGivesEachLocationItsVideosFileIdentityAndOnePrimary() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "A"))
+        try await store.saveSourceAuthorization(makeSource(id: "source-b", name: "B"))
+        let identity = makeDiscoveredVideo(
+            path: "Clip.mp4", size: 10, volumeIdentifier: Data("volume".utf8),
+            fileResourceIdentifier: Data("file".utf8)
+        )
+        _ = try await store.importVideos(sourceID: "source-a", discoveredVideos: [identity],
+                                         importedAt: Date(timeIntervalSince1970: 100))
+        _ = try await store.importVideos(sourceID: "source-b", discoveredVideos: [identity],
+                                         importedAt: Date(timeIntervalSince1970: 200))
+        // Back to a version 14 library: no per-location identity, no primary.
+        try executeSQL(at: fixture.databaseURL, sql: """
+            DROP INDEX video_locations_file_identity_idx;
+            DROP INDEX videos_content_fingerprint_idx;
+            ALTER TABLE video_locations DROP COLUMN volume_identifier;
+            ALTER TABLE video_locations DROP COLUMN file_resource_identifier;
+            ALTER TABLE video_locations DROP COLUMN file_size;
+            ALTER TABLE video_locations DROP COLUMN modification_date;
+            ALTER TABLE video_locations DROP COLUMN is_primary;
+            DELETE FROM schema_migrations WHERE version = 15;
+            """)
+
+        let migrated = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let version = try await migrated.schemaVersion()
+        let locations = try await migrated.fetchVideoLocations(includeUnavailable: true)
+        let videos = try await migrated.fetchVideos(libraryID: LibraryRecord.primaryID)
+
+        XCTAssertEqual(version, DatabaseStore.currentSchemaVersion)
+        XCTAssertEqual(locations.count, 2)
+        XCTAssertEqual(locations.filter(\.isPrimary).map(\.sourceID), ["source-b"])
+        XCTAssertEqual(Set(locations.map(\.volumeIdentifier)), [Data("volume".utf8)])
+        // One file reached through two sources is one copy.
+        XCTAssertEqual(videos.map(\.copyCount), [1])
+    }
+
+    func testCopiesCountOncePerFileAndLeaveOutOnesConfirmedGone() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let videoID = try await makeVideoWithTwoCopies(in: store, at: fixture.databaseURL)
+
+        let video = try await store.fetchVideo(id: videoID)
+        XCTAssertEqual(video?.copyCount, 2)
+
+        try executeSQL(at: fixture.databaseURL, sql: """
+            UPDATE video_locations SET is_available = 0 WHERE relative_path = 'Backup/Clip.mp4';
+            """)
+        let afterLoss = try await store.fetchVideo(id: videoID)
+        XCTAssertEqual(afterLoss?.copyCount, 1)
+    }
+
+    func testScanningAnotherCopyKeepsTheVideosMediaAndFileFacts() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let videoID = try await makeVideoWithTwoCopies(in: store, at: fixture.databaseURL)
+        let volume = Data("volume".utf8)
+
+        // The copy was written later than the original, so its dates differ.
+        let result = try await store.reconcileSource(sourceID: "source-a", discoveredVideos: [
+            makeDiscoveredVideo(path: "Clip.mp4", size: 10, modificationDate: Date(timeIntervalSince1970: 10),
+                                volumeIdentifier: volume, fileResourceIdentifier: Data("first".utf8)),
+            makeDiscoveredVideo(path: "Backup/Clip.mp4", size: 10, modificationDate: Date(timeIntervalSince1970: 20),
+                                volumeIdentifier: volume, fileResourceIdentifier: Data("second".utf8)),
+        ])
+        let video = try XCTUnwrap(try await store.fetchVideo(id: videoID))
+        let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
+
+        XCTAssertTrue(result.updatedVideoIDs.isEmpty)
+        XCTAssertEqual(video.relativePath, "Clip.mp4")
+        XCTAssertEqual(video.modificationDate, Date(timeIntervalSince1970: 10))
+        XCTAssertEqual(video.thumbnailID, "thumb")
+        XCTAssertEqual(video.metadataStatus, .completed)
+        XCTAssertEqual(video.contentFingerprint, Data("same".utf8))
+        XCTAssertEqual(video.copyCount, 2)
+        XCTAssertEqual(Set(locations.map(\.relativePath)), ["Clip.mp4", "Backup/Clip.mp4"])
+        XCTAssertTrue(locations.allSatisfy(\.isAvailable))
+        XCTAssertEqual(locations.first?.relativePath, "Clip.mp4")
+        XCTAssertEqual(locations.first?.isPrimary, true)
+    }
+
+    func testRescanningAnotherCopyFindsTheSameVideo() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let videoID = try await makeVideoWithTwoCopies(
+            in: store, at: fixture.databaseURL, secondPath: "Clip.mp4", secondSource: "source-b"
+        )
+
+        let result = try await store.importVideos(sourceID: "source-b", discoveredVideos: [
+            makeDiscoveredVideo(path: "Clip.mp4", size: 10, modificationDate: Date(timeIntervalSince1970: 20),
+                                volumeIdentifier: Data("volume".utf8), fileResourceIdentifier: Data("second".utf8)),
+        ])
+        let videos = try await store.fetchVideos(libraryID: LibraryRecord.primaryID)
+
+        XCTAssertEqual(result.addedCount, 0)
+        XCTAssertEqual(result.existingVideoIDs, [videoID])
+        XCTAssertEqual(videos.map(\.id), [videoID])
+        XCTAssertEqual(videos.first?.thumbnailID, "thumb")
+    }
+
+    func testAVideoWithAnotherCopyStaysAvailableWhenOneIsGone() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let videoID = try await makeVideoWithTwoCopies(
+            in: store, at: fixture.databaseURL, secondPath: "Clip.mp4", secondSource: "source-b"
+        )
+
+        _ = try await store.reconcileSource(sourceID: "source-a", discoveredVideos: [])
+        let video = try await store.fetchVideo(id: videoID)
+        let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
+
+        XCTAssertEqual(video?.availability, .available)
+        XCTAssertEqual(video?.copyCount, 1)
+        XCTAssertEqual(locations.first { $0.sourceID == "source-a" }?.isAvailable, false)
+    }
+
+    func testUsingAnotherCopyAsPrimaryTakesItsFileFactsAndKeepsMedia() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let videoID = try await makeVideoWithTwoCopies(in: store, at: fixture.databaseURL)
+
+        try await store.setPrimaryLocation(videoID: videoID, sourceID: "source-a", relativePath: "Backup/Clip.mp4")
+        let video = try XCTUnwrap(try await store.fetchVideo(id: videoID))
+        let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
+
+        XCTAssertEqual(locations.filter(\.isPrimary).map(\.relativePath), ["Backup/Clip.mp4"])
+        XCTAssertEqual(locations.first?.relativePath, "Backup/Clip.mp4")
+        XCTAssertEqual(video.relativePath, "Backup/Clip.mp4")
+        XCTAssertEqual(video.modificationDate, Date(timeIntervalSince1970: 20))
+        XCTAssertEqual(video.thumbnailID, "thumb")
+
+        // Scanning the new primary copy finds nothing changed.
+        let result = try await store.reconcileSources(discoveredVideosBySource: ["source-a": [
+            makeDiscoveredVideo(path: "Backup/Clip.mp4", size: 10, modificationDate: Date(timeIntervalSince1970: 20),
+                                volumeIdentifier: Data("volume".utf8), fileResourceIdentifier: Data("second".utf8)),
+        ]], confirmDeletions: false)
+        XCTAssertTrue(result.updatedVideoIDs.isEmpty)
+        let rescanned = try await store.fetchVideo(id: videoID)
+        XCTAssertEqual(rescanned?.thumbnailID, "thumb")
+    }
+
+    func testRemovingACopyKeepsTheVideoAndNeverItsLastCopy() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let videoID = try await makeVideoWithTwoCopies(in: store, at: fixture.databaseURL)
+
+        let removedPrimary = try await store.removeLocation(videoID: videoID, sourceID: "source-a", relativePath: "Clip.mp4")
+        let video = try XCTUnwrap(try await store.fetchVideo(id: videoID))
+        let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
+
+        XCTAssertTrue(removedPrimary)
+        XCTAssertEqual(locations.map(\.relativePath), ["Backup/Clip.mp4"])
+        XCTAssertEqual(locations.first?.isPrimary, true)
+        XCTAssertEqual(video.relativePath, "Backup/Clip.mp4")
+        XCTAssertEqual(video.thumbnailID, "thumb")
+
+        let removedLast = try await store.removeLocation(videoID: videoID, sourceID: "source-a", relativePath: "Backup/Clip.mp4")
+        let remaining = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
+        XCTAssertFalse(removedLast)
+        XCTAssertEqual(remaining.count, 1)
+    }
+
+    func testRemovedVideoComesBackWithItsCopiesAndPrimary() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let videoID = try await makeVideoWithTwoCopies(in: store, at: fixture.databaseURL)
+        try await store.setPrimaryLocation(videoID: videoID, sourceID: "source-a", relativePath: "Backup/Clip.mp4")
+
+        let snapshot = try await store.removeVideos(ids: [videoID])
+        _ = try await store.restoreVideos(snapshot)
+        let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
+        let video = try await store.fetchVideo(id: videoID)
+
+        XCTAssertEqual(video?.copyCount, 2)
+        XCTAssertEqual(locations.filter(\.isPrimary).map(\.relativePath), ["Backup/Clip.mp4"])
+    }
+
     private func makeLibraryRecord(name: String = "Videos") -> LibraryRecord {
         LibraryRecord(
             id: LibraryRecord.primaryID,

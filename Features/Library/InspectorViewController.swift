@@ -170,6 +170,16 @@ final class InspectorViewController: NSViewController {
     /// Get Info; the full sentence is for a video whose media couldn't be read at all.
     private var unknownFieldValue = "—"
     private var formatExtensionSubscription: AnyCancellable?
+    /// The video's files, read when Details shows a video that has more than one.
+    var loadVideoCopies: ((VideoRecord) async -> [VideoCopy])?
+    var onRevealCopy: ((VideoCopy) -> Void)?
+    var onSetPrimaryCopy: ((VideoCopy, @escaping (Bool) -> Void) -> Void)?
+    var onRemoveCopy: ((VideoCopy, @escaping (Bool) -> Void) -> Void)?
+    private var videoCopiesCache: (key: String, copies: [VideoCopy])?
+    private var videoCopiesLoadingKey: String?
+    private var videoCopiesTask: Task<Void, Never>?
+    /// The copies the rows on screen show, which their menus act on.
+    private var shownVideoCopies: [VideoCopy] = []
     var selectedVideoIDs: [String] { selectedVideos.map(\.id) }
 
     init(
@@ -477,7 +487,12 @@ final class InspectorViewController: NSViewController {
         let pathField = video.availability == .unavailable
             ? (lastKnownLocation.title, lastKnownLocation.value)
             : (String(localized: .detailPath), filePath(video) ?? String(localized: .detailPathUnavailable))
-        addDetailSection(.file, fields: fileFields, stackedField: pathField)
+        if let copies = videoCopies(for: video), copies.count > 1 {
+            addDetailSection(.file, fields: fileFields, accessory: makeCopyList(copies))
+        } else {
+            shownVideoCopies = []
+            addDetailSection(.file, fields: fileFields, stackedField: pathField)
+        }
         let providers = missingFormatProviders(video)
         if providers.isEmpty == false {
             addFormatExtensionHint(fileExtension: video.fileExtension, providers: providers)
@@ -519,6 +534,156 @@ final class InspectorViewController: NSViewController {
 
     private var mode: Mode {
         Self.mode(forSegment: sectionControl.selectedSegment, in: browsingContext)
+    }
+
+    /// The copies of a video with more than one, or nil while they load; Details redraws once they arrive.
+    private func videoCopies(for video: VideoRecord) -> [VideoCopy]? {
+        guard video.copyCount > 1, let loadVideoCopies else { return nil }
+        let key = "\(video.id)|\(video.copyCount)|\(video.relativePath)|\(video.availability)"
+        if let cached = videoCopiesCache, cached.key == key { return cached.copies }
+        guard videoCopiesLoadingKey != key else { return nil }
+        videoCopiesLoadingKey = key
+        videoCopiesTask?.cancel()
+        videoCopiesTask = Task { [weak self] in
+            let copies = await loadVideoCopies(video)
+            guard let self, !Task.isCancelled else { return }
+            videoCopiesLoadingKey = nil
+            videoCopiesCache = (key, copies)
+            guard copies.count > 1, selectedVideo?.id == video.id, mode == .details else { return }
+            renderSelection()
+        }
+        return nil
+    }
+
+    /// Each copy's path, whether it is the primary one or can't be opened, and its actions.
+    private func makeCopyList(_ copies: [VideoCopy]) -> NSView {
+        shownVideoCopies = copies
+        let title = NSTextField(labelWithString: String(localized: "detail.copies", defaultValue: "Copies"))
+        title.font = .systemFont(ofSize: 11)
+        title.textColor = .secondaryLabelColor
+        let list = NSStackView(views: [title])
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 8
+        for (index, copy) in copies.enumerated() {
+            let row = makeCopyRow(copy, index: index, canRemove: copies.count > 1)
+            list.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+        }
+        return list
+    }
+
+    private func makeCopyRow(_ copy: VideoCopy, index: Int, canRemove: Bool) -> NSView {
+        let pathLabel = NSTextField(wrappingLabelWithString: copy.path ?? copy.relativePath)
+        pathLabel.font = .systemFont(ofSize: 11)
+        pathLabel.textColor = copy.status == .available ? .labelColor : .secondaryLabelColor
+        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let text = NSStackView(views: [pathLabel])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        var notes: [String] = []
+        if copy.isPrimary { notes.append(String(localized: "detail.copy.primary", defaultValue: "Primary")) }
+        switch copy.status {
+        case .available: break
+        case .notConnected: notes.append(String(localized: "detail.copy.notConnected", defaultValue: "Not Connected"))
+        case .noAccess: notes.append(String(localized: "detail.copy.noAccess", defaultValue: "No Access"))
+        case .missing: notes.append(String(localized: "detail.copy.missing", defaultValue: "Can’t Be Found"))
+        }
+        if notes.isEmpty == false {
+            let note = NSTextField(labelWithString: notes.joined(separator: " · "))
+            note.font = .systemFont(ofSize: 10)
+            note.textColor = copy.status == .missing ? .systemOrange : .secondaryLabelColor
+            if copy.isPrimary {
+                note.toolTip = String(
+                    localized: "detail.copy.primary.help",
+                    defaultValue: "Tagivy opens this copy first."
+                )
+            }
+            text.addArrangedSubview(note)
+        }
+        pathLabel.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
+
+        let menu = copyMenu(for: copy, index: index, canRemove: canRemove)
+        let actions = NSButton(
+            image: NSImage(
+                systemSymbolName: "ellipsis.circle",
+                accessibilityDescription: String(localized: "detail.copy.actions", defaultValue: "Copy Actions")
+            ) ?? NSImage(),
+            target: self,
+            action: #selector(showCopyMenu(_:))
+        )
+        actions.isBordered = false
+        actions.contentTintColor = .secondaryLabelColor
+        actions.tag = index
+        actions.toolTip = String(localized: "detail.copy.actions", defaultValue: "Copy Actions")
+        actions.setContentHuggingPriority(.required, for: .horizontal)
+
+        let row = NSStackView(views: [text, actions])
+        row.orientation = .horizontal
+        row.alignment = .top
+        row.spacing = 6
+        row.menu = menu
+        return row
+    }
+
+    private func copyMenu(for copy: VideoCopy, index: Int, canRemove: Bool) -> NSMenu {
+        let menu = NSMenu()
+        let reveal = NSMenuItem(
+            title: String(localized: "video.action.reveal", defaultValue: "Show in Finder"),
+            action: copy.status == .available ? #selector(revealCopy(_:)) : nil,
+            keyEquivalent: ""
+        )
+        let primary = NSMenuItem(
+            title: String(localized: "detail.copy.setPrimary", defaultValue: "Use as Primary Copy"),
+            action: copy.isPrimary ? nil : #selector(setPrimaryCopy(_:)),
+            keyEquivalent: ""
+        )
+        let remove = NSMenuItem(
+            title: String(localized: "detail.copy.remove", defaultValue: "Remove Copy from Tagivy"),
+            action: canRemove ? #selector(removeCopy(_:)) : nil,
+            keyEquivalent: ""
+        )
+        for item in [reveal, primary, remove] {
+            item.target = self
+            item.tag = index
+            menu.addItem(item)
+            if item === primary { menu.addItem(.separator()) }
+        }
+        menu.autoenablesItems = false
+        reveal.isEnabled = reveal.action != nil
+        primary.isEnabled = primary.action != nil
+        remove.isEnabled = remove.action != nil
+        return menu
+    }
+
+    @objc private func showCopyMenu(_ sender: NSButton) {
+        guard shownVideoCopies.indices.contains(sender.tag) else { return }
+        let copy = shownVideoCopies[sender.tag]
+        let menu = copyMenu(for: copy, index: sender.tag, canRemove: shownVideoCopies.count > 1)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+    }
+
+    @objc private func revealCopy(_ sender: NSMenuItem) {
+        guard shownVideoCopies.indices.contains(sender.tag) else { return }
+        onRevealCopy?(shownVideoCopies[sender.tag])
+    }
+
+    @objc private func setPrimaryCopy(_ sender: NSMenuItem) {
+        guard shownVideoCopies.indices.contains(sender.tag) else { return }
+        onSetPrimaryCopy?(shownVideoCopies[sender.tag]) { [weak self] _ in self?.reloadVideoCopies() }
+    }
+
+    @objc private func removeCopy(_ sender: NSMenuItem) {
+        guard shownVideoCopies.indices.contains(sender.tag) else { return }
+        onRemoveCopy?(shownVideoCopies[sender.tag]) { [weak self] _ in self?.reloadVideoCopies() }
+    }
+
+    private func reloadVideoCopies() {
+        videoCopiesCache = nil
+        videoCopiesLoadingKey = nil
+        guard selectedVideo != nil, mode == .details else { return }
+        renderSelection()
     }
 
     /// Tags and Details are always the first two sections; Unavailable Videos adds Resolve after them,

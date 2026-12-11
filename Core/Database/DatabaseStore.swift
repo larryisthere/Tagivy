@@ -37,6 +37,10 @@ struct VideoLocationRecord: Equatable, Sendable {
     let volumeIdentifier: Data?
     let lastKnownPath: String?
     let requiresRecoveryVerification: Bool
+    /// The copy the video's file is read from first, when it can be.
+    let isPrimary: Bool
+    /// False once a scan confirmed the file is no longer there.
+    let isAvailable: Bool
 
     init(
         videoID: String,
@@ -45,7 +49,9 @@ struct VideoLocationRecord: Equatable, Sendable {
         fallbackPathKey: Data? = nil,
         volumeIdentifier: Data? = nil,
         lastKnownPath: String? = nil,
-        requiresRecoveryVerification: Bool = false
+        requiresRecoveryVerification: Bool = false,
+        isPrimary: Bool = false,
+        isAvailable: Bool = true
     ) {
         self.videoID = videoID
         self.sourceID = sourceID
@@ -54,6 +60,8 @@ struct VideoLocationRecord: Equatable, Sendable {
         self.volumeIdentifier = volumeIdentifier
         self.lastKnownPath = lastKnownPath
         self.requiresRecoveryVerification = requiresRecoveryVerification
+        self.isPrimary = isPrimary
+        self.isAvailable = isAvailable
     }
 }
 
@@ -108,7 +116,7 @@ enum VideoRelinkAssessment: Equatable, Sendable {
 }
 
 actor DatabaseStore {
-    static let currentSchemaVersion = 14
+    static let currentSchemaVersion = 15
 
     private let connection: SQLiteConnection
     private var isPrepared = false
@@ -415,11 +423,14 @@ actor DatabaseStore {
             """
             SELECT video_locations.video_id, video_locations.source_id,
                    video_locations.relative_path, video_locations.fallback_path_key,
-                   videos.volume_identifier, video_locations.last_known_path, video_locations.requires_recovery_verification
+                   COALESCE(video_locations.volume_identifier, videos.volume_identifier),
+                   video_locations.last_known_path, video_locations.requires_recovery_verification,
+                   video_locations.is_primary, video_locations.is_available
             FROM video_locations
             JOIN videos ON videos.id = video_locations.video_id
             \(availabilityClause)
-            ORDER BY video_locations.last_verified_at DESC, video_locations.source_id, video_locations.relative_path
+            ORDER BY video_locations.is_primary DESC, video_locations.last_verified_at DESC,
+                     video_locations.source_id, video_locations.relative_path
             """
         )
         defer { sqlite3_finalize(statement) }
@@ -438,7 +449,9 @@ actor DatabaseStore {
                 fallbackPathKey: data(at: 3, in: statement),
                 volumeIdentifier: data(at: 4, in: statement),
                 lastKnownPath: text(at: 5, in: statement),
-                requiresRecoveryVerification: sqlite3_column_int(statement, 6) != 0
+                requiresRecoveryVerification: sqlite3_column_int(statement, 6) != 0,
+                isPrimary: sqlite3_column_int(statement, 7) != 0,
+                isAvailable: sqlite3_column_int(statement, 8) != 0
             ))
         }
         return records
@@ -637,8 +650,8 @@ actor DatabaseStore {
                                 recoveryBlockedCount += 1
                                 continue
                             }
-                            try updateVideo(videoID: existingID, from: video, updatedAt: importedAt)
                             try upsertLocation(videoID: existingID, sourceID: sourceID, video: video, verifiedAt: importedAt)
+                            try refreshVideo(videoID: existingID, from: video, sourceID: sourceID, updatedAt: importedAt)
                             batchExistingCount += 1
                             batchExistingVideoIDs.append(existingID)
                         } else {
@@ -784,26 +797,33 @@ actor DatabaseStore {
         for sourceID in discoveredVideosBySource.keys.sorted() {
             guard let discoveredVideos = discoveredVideosBySource[sourceID] else { continue }
             let existingLocations = try sourceLocationRows(sourceID: sourceID)
-            var seenVideoIDs = Set<String>()
+            var seenLocationKeys = Set<String>()
             let batchSize = 100
             var batchStart = 0
 
             while batchStart < discoveredVideos.count {
                 try Task.checkCancellation()
                 let batchEnd = min(discoveredVideos.count, batchStart + batchSize)
-                var batchSeenVideoIDs = Set<String>()
+                var batchSeenLocationKeys = Set<String>()
                 var batchUpdatedVideoIDs = Set<String>()
                 try execute("BEGIN IMMEDIATE")
                 do {
                     for video in discoveredVideos[batchStart..<batchEnd] {
                         try Task.checkCancellation()
                         guard let videoID = try existingVideoID(for: video, sourceID: sourceID) else { continue }
-                        batchSeenVideoIDs.insert(videoID)
+                        batchSeenLocationKeys.insert(Self.locationKey(videoID: videoID, relativePath: video.relativePath))
                         guard try permitsAutomaticUpdate(videoID: videoID, pathKey: video.fallbackPathKey) else { continue }
-                        let mediaContentChanged = try mediaContentChanged(videoID: videoID, comparedWith: video)
-                        try updateVideo(videoID: videoID, from: video, updatedAt: verifiedAt)
-                        try removeOtherLocations(videoID: videoID, sourceID: sourceID, keepingPath: video.relativePath)
+                        try removeOtherLocations(videoID: videoID, sourceID: sourceID, keeping: video)
                         try upsertLocation(videoID: videoID, sourceID: sourceID, video: video, verifiedAt: verifiedAt)
+                        let isPrimaryCopy = try isPrimaryCopy(videoID: videoID, sourceID: sourceID, video: video)
+                        let mediaContentChanged = try isPrimaryCopy
+                            && mediaContentChanged(videoID: videoID, comparedWith: video)
+                        try refreshVideo(
+                            videoID: videoID,
+                            from: video,
+                            isPrimaryCopy: isPrimaryCopy,
+                            updatedAt: verifiedAt
+                        )
                         if mediaContentChanged { batchUpdatedVideoIDs.insert(videoID) }
                     }
                     try execute("COMMIT")
@@ -811,13 +831,15 @@ actor DatabaseStore {
                     try? execute("ROLLBACK")
                     throw error
                 }
-                seenVideoIDs.formUnion(batchSeenVideoIDs)
+                seenLocationKeys.formUnion(batchSeenLocationKeys)
                 updatedVideoIDs.formUnion(batchUpdatedVideoIDs)
                 batchStart = batchEnd
                 await Task.yield()
             }
 
-            let staleLocations = existingLocations.filter { seenVideoIDs.contains($0.videoID) == false }
+            let staleLocations = existingLocations.filter {
+                seenLocationKeys.contains(Self.locationKey(videoID: $0.videoID, relativePath: $0.relativePath)) == false
+            }
             var staleBatchStart = 0
             while staleBatchStart < staleLocations.count {
                 try Task.checkCancellation()
@@ -864,7 +886,7 @@ actor DatabaseStore {
                     SELECT video_locations.relative_path
                     FROM video_locations
                     WHERE video_locations.video_id = videos.id
-                    ORDER BY video_locations.last_verified_at DESC
+                    ORDER BY video_locations.is_primary DESC, video_locations.last_verified_at DESC
                     LIMIT 1
                 )
                 WHERE videos.library_id = ?
@@ -958,6 +980,24 @@ actor DatabaseStore {
     private func existingVideoID(for video: DiscoveredVideo, sourceID: String) throws -> String? {
         if let volumeIdentifier = video.volumeIdentifier,
            let fileResourceIdentifier = video.fileResourceIdentifier {
+            let copyLookup = try prepare(
+                """
+                SELECT video_locations.video_id FROM video_locations
+                JOIN videos ON videos.id = video_locations.video_id
+                WHERE videos.library_id = ?
+                  AND video_locations.volume_identifier = ? AND video_locations.file_resource_identifier = ?
+                ORDER BY videos.first_indexed_at
+                LIMIT 1
+                """
+            )
+            bindText(LibraryRecord.primaryID, to: 1, in: copyLookup)
+            bindData(volumeIdentifier, to: 2, in: copyLookup)
+            bindData(fileResourceIdentifier, to: 3, in: copyLookup)
+            if sqlite3_step(copyLookup) == SQLITE_ROW, let id = text(at: 0, in: copyLookup) {
+                sqlite3_finalize(copyLookup)
+                return id
+            }
+            sqlite3_finalize(copyLookup)
             let identityLookup = try prepare(
                 """
                 SELECT id FROM videos
@@ -995,7 +1035,9 @@ actor DatabaseStore {
 
         let pathLookup = try prepare(
             """
-            SELECT video_locations.video_id, videos.volume_identifier, videos.file_resource_identifier
+            SELECT video_locations.video_id,
+                   COALESCE(video_locations.volume_identifier, videos.volume_identifier),
+                   COALESCE(video_locations.file_resource_identifier, videos.file_resource_identifier)
             FROM video_locations
             JOIN videos ON videos.id = video_locations.video_id
             WHERE video_locations.source_id = ? AND video_locations.relative_path = ?
@@ -1118,19 +1160,33 @@ actor DatabaseStore {
         video: DiscoveredVideo,
         verifiedAt: Date
     ) throws {
+        // A video's first copy becomes its primary one; a copy taken over from another record
+        // keeps no claim to be primary.
         let statement = try prepare(
             """
             INSERT INTO video_locations (
                 video_id, source_id, relative_path, fallback_path_key, last_known_path,
-                last_verified_at, is_available
+                last_verified_at, is_available, volume_identifier, file_resource_identifier,
+                file_size, modification_date, is_primary
             )
-            VALUES (?, ?, ?, ?, ?, ?, 1)
+            VALUES (?, ?, ?, ?, ?, ?, 1, ?, ?, ?, ?,
+                    NOT EXISTS (SELECT 1 FROM video_locations WHERE video_id = ? AND is_primary = 1))
             ON CONFLICT(source_id, relative_path) DO UPDATE SET
+                is_primary = CASE
+                    WHEN video_locations.video_id = excluded.video_id THEN video_locations.is_primary
+                    ELSE excluded.is_primary
+                END,
                 video_id = excluded.video_id,
                 fallback_path_key = excluded.fallback_path_key,
                 last_known_path = COALESCE(excluded.last_known_path, video_locations.last_known_path),
                 last_verified_at = excluded.last_verified_at,
-                is_available = 1
+                is_available = 1,
+                volume_identifier = COALESCE(excluded.volume_identifier, video_locations.volume_identifier),
+                file_resource_identifier = COALESCE(
+                    excluded.file_resource_identifier, video_locations.file_resource_identifier
+                ),
+                file_size = excluded.file_size,
+                modification_date = excluded.modification_date
             """
         )
         defer { sqlite3_finalize(statement) }
@@ -1140,6 +1196,72 @@ actor DatabaseStore {
         bindData(video.fallbackPathKey, to: 4, in: statement)
         bindOptionalText(video.lastKnownPath, to: 5, in: statement)
         sqlite3_bind_double(statement, 6, verifiedAt.timeIntervalSince1970)
+        bindData(video.volumeIdentifier, to: 7, in: statement)
+        bindData(video.fileResourceIdentifier, to: 8, in: statement)
+        sqlite3_bind_int64(statement, 9, video.fileSize)
+        bindDate(video.modificationDate, to: 10, in: statement)
+        bindText(videoID, to: 11, in: statement)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw DatabaseError.statementFailed
+        }
+    }
+
+    private static func locationKey(videoID: String, relativePath: String) -> String {
+        videoID + "\u{0}" + relativePath
+    }
+
+    /// Whether this file is the video's primary copy, the one its media facts come from: the primary
+    /// location itself, the same file reached through another source, or any file of a video
+    /// without a primary location yet.
+    private func isPrimaryCopy(videoID: String, sourceID: String, video: DiscoveredVideo) throws -> Bool {
+        let statement = try prepare(
+            """
+            SELECT 1 FROM video_locations
+            WHERE video_id = ? AND is_primary = 1
+              AND NOT (source_id = ? AND relative_path = ?)
+              AND NOT (volume_identifier IS NOT NULL AND volume_identifier IS ?
+                       AND file_resource_identifier IS ?)
+            LIMIT 1
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(videoID, to: 1, in: statement)
+        bindText(sourceID, to: 2, in: statement)
+        bindText(video.relativePath, to: 3, in: statement)
+        bindData(video.volumeIdentifier, to: 4, in: statement)
+        bindData(video.fileResourceIdentifier, to: 5, in: statement)
+        switch sqlite3_step(statement) {
+        case SQLITE_ROW: return false
+        case SQLITE_DONE: return true
+        default: throw DatabaseError.statementFailed
+        }
+    }
+
+    private func refreshVideo(videoID: String, from video: DiscoveredVideo, sourceID: String, updatedAt: Date) throws {
+        try refreshVideo(
+            videoID: videoID,
+            from: video,
+            isPrimaryCopy: try isPrimaryCopy(videoID: videoID, sourceID: sourceID, video: video),
+            updatedAt: updatedAt
+        )
+    }
+
+    /// The primary copy refreshes the video's file facts; finding any other copy only means the video
+    /// can be opened, so another copy's dates or name never invalidate its media.
+    private func refreshVideo(videoID: String, from video: DiscoveredVideo, isPrimaryCopy: Bool, updatedAt: Date) throws {
+        if isPrimaryCopy {
+            try updateVideo(videoID: videoID, from: video, updatedAt: updatedAt)
+            return
+        }
+        let statement = try prepare(
+            """
+            UPDATE videos SET availability_status = 'available', invalidated_at = NULL, updated_at = ?
+            WHERE id = ?
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        sqlite3_bind_double(statement, 1, updatedAt.timeIntervalSince1970)
+        bindText(videoID, to: 2, in: statement)
         guard sqlite3_step(statement) == SQLITE_DONE else {
             throw DatabaseError.statementFailed
         }
@@ -1181,14 +1303,23 @@ actor DatabaseStore {
         }
     }
 
-    private func removeOtherLocations(videoID: String, sourceID: String, keepingPath: String) throws {
+    /// Drops where this same file used to be in the source, as after a rename. Other copies of the
+    /// video in the source are separate files and stay.
+    private func removeOtherLocations(videoID: String, sourceID: String, keeping video: DiscoveredVideo) throws {
         let statement = try prepare(
-            "DELETE FROM video_locations WHERE video_id = ? AND source_id = ? AND relative_path != ? AND requires_recovery_verification = 0"
+            """
+            DELETE FROM video_locations
+            WHERE video_id = ? AND source_id = ? AND relative_path != ? AND requires_recovery_verification = 0
+              AND (volume_identifier IS NULL OR file_resource_identifier IS NULL
+                   OR (volume_identifier IS ? AND file_resource_identifier IS ?))
+            """
         )
         defer { sqlite3_finalize(statement) }
         bindText(videoID, to: 1, in: statement)
         bindText(sourceID, to: 2, in: statement)
-        bindText(keepingPath, to: 3, in: statement)
+        bindText(video.relativePath, to: 3, in: statement)
+        bindData(video.volumeIdentifier, to: 4, in: statement)
+        bindData(video.fileResourceIdentifier, to: 5, in: statement)
         guard sqlite3_step(statement) == SQLITE_DONE else {
             throw DatabaseError.statementFailed
         }
@@ -1337,7 +1468,8 @@ actor DatabaseStore {
             SELECT id, library_id, relative_path, filename, file_extension, file_size,
                    creation_date, modification_date, duration, width, height, thumbnail_id,
                    metadata_status, thumbnail_status, first_indexed_at, availability_status,
-                   media_source_info, invalidated_at, content_fingerprint
+                   media_source_info, invalidated_at, content_fingerprint,
+                   \(Self.copyCountColumn)
             FROM videos
             WHERE library_id = ? \(availabilityClause)
             ORDER BY filename COLLATE NOCASE, relative_path COLLATE NOCASE
@@ -1442,7 +1574,8 @@ actor DatabaseStore {
                    videos.modification_date, videos.duration, videos.width, videos.height,
                    videos.thumbnail_id, videos.metadata_status, videos.thumbnail_status,
                    videos.first_indexed_at, videos.availability_status,
-                   videos.media_source_info, videos.invalidated_at, videos.content_fingerprint
+                   videos.media_source_info, videos.invalidated_at, videos.content_fingerprint,
+                   \(Self.copyCountColumn)
             FROM videos
             WHERE \(conditions.joined(separator: " AND "))
             ORDER BY \(availabilityOrdering)\(nullOrdering)\(sortColumn) \(sortDirection),
@@ -1664,7 +1797,8 @@ actor DatabaseStore {
             SELECT id, library_id, relative_path, filename, file_extension, file_size,
                    creation_date, modification_date, duration, width, height, thumbnail_id,
                    metadata_status, thumbnail_status, first_indexed_at, availability_status,
-                   media_source_info, invalidated_at, content_fingerprint
+                   media_source_info, invalidated_at, content_fingerprint,
+                   \(Self.copyCountColumn)
             FROM videos
             WHERE library_id = ? AND availability_status = 'available'
               AND file_extension IN (\(placeholders))
@@ -1704,7 +1838,8 @@ actor DatabaseStore {
             SELECT id, library_id, relative_path, filename, file_extension, file_size,
                    creation_date, modification_date, duration, width, height, thumbnail_id,
                    metadata_status, thumbnail_status, first_indexed_at, availability_status,
-                   media_source_info, invalidated_at, content_fingerprint
+                   media_source_info, invalidated_at, content_fingerprint,
+                   \(Self.copyCountColumn)
             FROM videos WHERE id = ? LIMIT 1
             """
         )
@@ -1807,11 +1942,19 @@ actor DatabaseStore {
         try execute("BEGIN IMMEDIATE")
         do {
             guard let video = try fetchVideo(id: old.videoID) else { try execute("ROLLBACK"); return false }
-            let identityMatch = try prepare("SELECT 1 FROM videos WHERE id = ? AND file_resource_identifier = ? AND volume_identifier = ?")
+            let identityMatch = try prepare("""
+                SELECT 1 FROM video_locations JOIN videos ON videos.id = video_locations.video_id
+                WHERE video_locations.video_id = ? AND video_locations.source_id = ?
+                  AND video_locations.relative_path = ?
+                  AND COALESCE(video_locations.file_resource_identifier, videos.file_resource_identifier) = ?
+                  AND COALESCE(video_locations.volume_identifier, videos.volume_identifier) = ?
+                """)
             defer { sqlite3_finalize(identityMatch) }
             bindText(old.videoID, to: 1, in: identityMatch)
-            bindData(identity.resource, to: 2, in: identityMatch)
-            bindData(identity.volume, to: 3, in: identityMatch)
+            bindText(old.sourceID, to: 2, in: identityMatch)
+            bindText(old.relativePath, to: 3, in: identityMatch)
+            bindData(identity.resource, to: 4, in: identityMatch)
+            bindData(identity.volume, to: 5, in: identityMatch)
             let matched = sqlite3_step(identityMatch)
             if matched == SQLITE_DONE { try execute("ROLLBACK"); return false }
             guard matched == SQLITE_ROW else { throw DatabaseError.statementFailed }
@@ -1970,6 +2113,18 @@ actor DatabaseStore {
             bindText(sourceID, to: 2, in: clear)
             bindText(discoveredVideo.relativePath, to: 3, in: clear)
             guard sqlite3_step(clear) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+            // The chosen file replaces the copies confirmed gone and becomes the one read first.
+            let dropMissing = try prepare("""
+                DELETE FROM video_locations
+                WHERE video_id = ? AND is_available = 0 AND requires_recovery_verification = 0
+                  AND NOT (source_id = ? AND relative_path = ?)
+                """)
+            defer { sqlite3_finalize(dropMissing) }
+            bindText(videoID, to: 1, in: dropMissing)
+            bindText(sourceID, to: 2, in: dropMissing)
+            bindText(discoveredVideo.relativePath, to: 3, in: dropMissing)
+            guard sqlite3_step(dropMissing) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+            try markPrimaryLocation(videoID: videoID, sourceID: sourceID, relativePath: discoveredVideo.relativePath)
             try execute("COMMIT")
         } catch {
             try? execute("ROLLBACK")
@@ -1979,6 +2134,181 @@ actor DatabaseStore {
             throw DatabaseError.statementFailed
         }
         return restored
+    }
+
+    private func markPrimaryLocation(videoID: String, sourceID: String, relativePath: String) throws {
+        let statement = try prepare(
+            """
+            UPDATE video_locations SET is_primary = (source_id = ? AND relative_path = ?)
+            WHERE video_id = ?
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(sourceID, to: 1, in: statement)
+        bindText(relativePath, to: 2, in: statement)
+        bindText(videoID, to: 3, in: statement)
+        guard sqlite3_step(statement) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+    }
+
+    /// Makes this copy the one the video is read from first. Copies hold the same content, so the
+    /// video keeps its media facts and takes the copy's name and file facts.
+    func setPrimaryLocation(videoID: String, sourceID: String, relativePath: String) throws {
+        try prepareIfNeeded()
+        try execute("BEGIN IMMEDIATE")
+        do {
+            guard try locationExists(videoID: videoID, sourceID: sourceID, relativePath: relativePath) else {
+                try execute("ROLLBACK")
+                return
+            }
+            try markPrimaryLocation(videoID: videoID, sourceID: sourceID, relativePath: relativePath)
+            try adoptPrimaryLocationFileFacts(videoID: videoID)
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Forgets one copy of a video, never its file. A video keeps at least one copy: removing it
+    /// whole is Remove. Rows reaching the same file through other sources go with it.
+    @discardableResult
+    func removeLocation(videoID: String, sourceID: String, relativePath: String) throws -> Bool {
+        try prepareIfNeeded()
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let lookup = try prepare(
+                """
+                SELECT last_known_path FROM video_locations
+                WHERE video_id = ? AND source_id = ? AND relative_path = ?
+                """
+            )
+            bindText(videoID, to: 1, in: lookup)
+            bindText(sourceID, to: 2, in: lookup)
+            bindText(relativePath, to: 3, in: lookup)
+            guard sqlite3_step(lookup) == SQLITE_ROW else {
+                sqlite3_finalize(lookup)
+                try execute("ROLLBACK")
+                return false
+            }
+            let path = text(at: 0, in: lookup)
+            sqlite3_finalize(lookup)
+
+            let delete = try prepare(
+                """
+                DELETE FROM video_locations
+                WHERE video_id = ? AND ((source_id = ? AND relative_path = ?) OR last_known_path = ?)
+                """
+            )
+            bindText(videoID, to: 1, in: delete)
+            bindText(sourceID, to: 2, in: delete)
+            bindText(relativePath, to: 3, in: delete)
+            bindOptionalText(path, to: 4, in: delete)
+            guard sqlite3_step(delete) == SQLITE_DONE else {
+                sqlite3_finalize(delete)
+                throw DatabaseError.statementFailed
+            }
+            sqlite3_finalize(delete)
+
+            let remaining = try prepare("SELECT COUNT(*) FROM video_locations WHERE video_id = ?")
+            bindText(videoID, to: 1, in: remaining)
+            let remainingCount = sqlite3_step(remaining) == SQLITE_ROW ? sqlite3_column_int(remaining, 0) : 0
+            sqlite3_finalize(remaining)
+            guard remainingCount > 0 else {
+                try execute("ROLLBACK")
+                return false
+            }
+            if try primaryLocation(videoID: videoID) == nil {
+                let promote = try prepare(
+                    """
+                    UPDATE video_locations SET is_primary = 1 WHERE rowid = (
+                        SELECT rowid FROM video_locations WHERE video_id = ?
+                        ORDER BY is_available DESC, last_verified_at DESC LIMIT 1
+                    )
+                    """
+                )
+                bindText(videoID, to: 1, in: promote)
+                guard sqlite3_step(promote) == SQLITE_DONE else {
+                    sqlite3_finalize(promote)
+                    throw DatabaseError.statementFailed
+                }
+                sqlite3_finalize(promote)
+                try adoptPrimaryLocationFileFacts(videoID: videoID)
+            }
+            try markMissingIfUnlocated(videoID: videoID, at: Date())
+            try execute("COMMIT")
+            return true
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func locationExists(videoID: String, sourceID: String, relativePath: String) throws -> Bool {
+        let statement = try prepare(
+            "SELECT 1 FROM video_locations WHERE video_id = ? AND source_id = ? AND relative_path = ?"
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(videoID, to: 1, in: statement)
+        bindText(sourceID, to: 2, in: statement)
+        bindText(relativePath, to: 3, in: statement)
+        return sqlite3_step(statement) == SQLITE_ROW
+    }
+
+    private func primaryLocation(videoID: String) throws -> (sourceID: String, relativePath: String)? {
+        let statement = try prepare(
+            "SELECT source_id, relative_path FROM video_locations WHERE video_id = ? AND is_primary = 1 LIMIT 1"
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(videoID, to: 1, in: statement)
+        guard sqlite3_step(statement) == SQLITE_ROW,
+              let sourceID = text(at: 0, in: statement),
+              let relativePath = text(at: 1, in: statement) else { return nil }
+        return (sourceID, relativePath)
+    }
+
+    /// The video shows its primary copy's name and file facts, so a later scan of that copy finds
+    /// nothing changed and keeps the video's media.
+    private func adoptPrimaryLocationFileFacts(videoID: String) throws {
+        let lookup = try prepare(
+            """
+            SELECT relative_path, last_known_path, volume_identifier, file_resource_identifier,
+                   file_size, modification_date
+            FROM video_locations WHERE video_id = ? AND is_primary = 1 LIMIT 1
+            """
+        )
+        defer { sqlite3_finalize(lookup) }
+        bindText(videoID, to: 1, in: lookup)
+        guard sqlite3_step(lookup) == SQLITE_ROW, let relativePath = text(at: 0, in: lookup) else { return }
+        let namedPath = text(at: 1, in: lookup).flatMap { $0.isEmpty ? nil : $0 }
+            ?? (relativePath.isEmpty ? nil : relativePath)
+        let filename = namedPath.map { URL(fileURLWithPath: $0).lastPathComponent }
+        let update = try prepare(
+            """
+            UPDATE videos SET
+                relative_path = ?,
+                filename = COALESCE(?, filename),
+                file_extension = COALESCE(?, file_extension),
+                volume_identifier = COALESCE(?, volume_identifier),
+                file_resource_identifier = COALESCE(?, file_resource_identifier),
+                file_size = COALESCE(?, file_size),
+                modification_date = COALESCE(?, modification_date)
+            WHERE id = ?
+            """
+        )
+        defer { sqlite3_finalize(update) }
+        bindText(relativePath, to: 1, in: update)
+        bindOptionalText(filename, to: 2, in: update)
+        bindOptionalText(filename.map { URL(fileURLWithPath: $0).pathExtension.lowercased() }, to: 3, in: update)
+        bindData(data(at: 2, in: lookup), to: 4, in: update)
+        bindData(data(at: 3, in: lookup), to: 5, in: update)
+        if sqlite3_column_type(lookup, 4) == SQLITE_NULL {
+            sqlite3_bind_null(update, 6)
+        } else {
+            sqlite3_bind_int64(update, 6, sqlite3_column_int64(lookup, 4))
+        }
+        bindDate(date(at: 5, in: lookup), to: 7, in: update)
+        bindText(videoID, to: 8, in: update)
+        guard sqlite3_step(update) == SQLITE_DONE else { throw DatabaseError.statementFailed }
     }
 
     func assessRelinkVideo(
@@ -2184,8 +2514,7 @@ actor DatabaseStore {
 
             let locationStatement = try prepare(
                 """
-                SELECT video_id, source_id, relative_path, last_verified_at, is_available,
-                       fallback_path_key, last_known_path, requires_recovery_verification
+                SELECT \(Self.removedLocationColumns)
                 FROM video_locations
                 WHERE video_id IN (SELECT id FROM pending_video_removal_ids)
                 ORDER BY video_id, source_id, relative_path
@@ -2193,22 +2522,12 @@ actor DatabaseStore {
             )
             var locations: [RemovedVideoLocation] = []
             while sqlite3_step(locationStatement) == SQLITE_ROW {
-                guard let videoID = text(at: 0, in: locationStatement),
-                      let sourceID = text(at: 1, in: locationStatement),
-                      let relativePath = text(at: 2, in: locationStatement) else {
+                do {
+                    locations.append(try removedLocation(from: locationStatement))
+                } catch {
                     sqlite3_finalize(locationStatement)
-                    throw DatabaseError.statementFailed
+                    throw error
                 }
-                locations.append(RemovedVideoLocation(
-                    videoID: videoID,
-                    sourceID: sourceID,
-                    relativePath: relativePath,
-                    lastVerifiedAt: Date(timeIntervalSince1970: sqlite3_column_double(locationStatement, 3)),
-                    isAvailable: sqlite3_column_int(locationStatement, 4) != 0,
-                    fallbackPathKey: data(at: 5, in: locationStatement),
-                    lastKnownPath: text(at: 6, in: locationStatement),
-                    requiresRecoveryVerification: sqlite3_column_int(locationStatement, 7) != 0
-                ))
             }
             sqlite3_finalize(locationStatement)
 
@@ -2310,32 +2629,15 @@ actor DatabaseStore {
             }
             sqlite3_finalize(videoStatement)
 
-            let locationStatement = try prepare(
-                """
-                INSERT OR IGNORE INTO video_locations (
-                    video_id, source_id, relative_path, last_verified_at, is_available,
-                    fallback_path_key, last_known_path, requires_recovery_verification
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-                """
-            )
             for location in snapshot.locations {
                 guard let restoredVideoID = restoredVideoIDs[location.videoID] else { continue }
-                sqlite3_reset(locationStatement)
-                sqlite3_clear_bindings(locationStatement)
-                bindText(restoredVideoID, to: 1, in: locationStatement)
-                bindText(location.sourceID, to: 2, in: locationStatement)
-                bindText(location.relativePath, to: 3, in: locationStatement)
-                sqlite3_bind_double(locationStatement, 4, location.lastVerifiedAt.timeIntervalSince1970)
-                sqlite3_bind_int(locationStatement, 5, location.isAvailable ? 1 : 0)
-                bindData(location.fallbackPathKey, to: 6, in: locationStatement)
-                bindOptionalText(location.lastKnownPath, to: 7, in: locationStatement)
-                sqlite3_bind_int(locationStatement, 8, location.requiresRecoveryVerification ? 1 : 0)
-                guard sqlite3_step(locationStatement) == SQLITE_DONE else {
-                    sqlite3_finalize(locationStatement)
-                    throw DatabaseError.statementFailed
-                }
+                // A record that already took the video's place keeps its own primary copy.
+                try insertRemovedLocation(
+                    location,
+                    videoID: restoredVideoID,
+                    keepsPrimary: restoredVideoID == location.videoID
+                )
             }
-            sqlite3_finalize(locationStatement)
 
             let tagStatement = try prepare(
                 "INSERT OR IGNORE INTO video_tags (video_id, tag_id, created_at) VALUES (?, ?, ?)"
@@ -2358,6 +2660,66 @@ actor DatabaseStore {
         } catch {
             try? execute("ROLLBACK")
             throw error
+        }
+    }
+
+    private static let removedLocationColumns = """
+        video_id, source_id, relative_path, last_verified_at, is_available,
+        fallback_path_key, last_known_path, requires_recovery_verification,
+        volume_identifier, file_resource_identifier, file_size, modification_date, is_primary
+        """
+
+    /// Reads a row selected with `removedLocationColumns`.
+    private func removedLocation(from statement: OpaquePointer) throws -> RemovedVideoLocation {
+        guard let videoID = text(at: 0, in: statement),
+              let sourceID = text(at: 1, in: statement),
+              let relativePath = text(at: 2, in: statement) else {
+            throw DatabaseError.statementFailed
+        }
+        return RemovedVideoLocation(
+            videoID: videoID,
+            sourceID: sourceID,
+            relativePath: relativePath,
+            lastVerifiedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 3)),
+            isAvailable: sqlite3_column_int(statement, 4) != 0,
+            fallbackPathKey: data(at: 5, in: statement),
+            lastKnownPath: text(at: 6, in: statement),
+            requiresRecoveryVerification: sqlite3_column_int(statement, 7) != 0,
+            volumeIdentifier: data(at: 8, in: statement),
+            fileResourceIdentifier: data(at: 9, in: statement),
+            fileSize: sqlite3_column_type(statement, 10) == SQLITE_NULL ? nil : sqlite3_column_int64(statement, 10),
+            modificationDate: date(at: 11, in: statement),
+            isPrimary: sqlite3_column_int(statement, 12) != 0
+        )
+    }
+
+    private func insertRemovedLocation(_ location: RemovedVideoLocation, videoID: String, keepsPrimary: Bool) throws {
+        let statement = try prepare(
+            """
+            INSERT OR IGNORE INTO video_locations (\(Self.removedLocationColumns))
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(videoID, to: 1, in: statement)
+        bindText(location.sourceID, to: 2, in: statement)
+        bindText(location.relativePath, to: 3, in: statement)
+        sqlite3_bind_double(statement, 4, location.lastVerifiedAt.timeIntervalSince1970)
+        sqlite3_bind_int(statement, 5, location.isAvailable ? 1 : 0)
+        bindData(location.fallbackPathKey, to: 6, in: statement)
+        bindOptionalText(location.lastKnownPath, to: 7, in: statement)
+        sqlite3_bind_int(statement, 8, location.requiresRecoveryVerification ? 1 : 0)
+        bindData(location.volumeIdentifier, to: 9, in: statement)
+        bindData(location.fileResourceIdentifier, to: 10, in: statement)
+        if let fileSize = location.fileSize {
+            sqlite3_bind_int64(statement, 11, fileSize)
+        } else {
+            sqlite3_bind_null(statement, 11)
+        }
+        bindDate(location.modificationDate, to: 12, in: statement)
+        sqlite3_bind_int(statement, 13, keepsPrimary && location.isPrimary ? 1 : 0)
+        guard sqlite3_step(statement) == SQLITE_DONE else {
+            throw DatabaseError.statementFailed
         }
     }
 
@@ -3235,6 +3597,36 @@ actor DatabaseStore {
     }
 
     private func applyMigration(_ version: Int) throws {
+        if version == 15 {
+            // Each location is a copy with its own file identity; the video's media facts come from
+            // its primary copy. Existing locations all reach the one file their video recorded.
+            try execute("""
+            ALTER TABLE video_locations ADD COLUMN volume_identifier BLOB;
+            ALTER TABLE video_locations ADD COLUMN file_resource_identifier BLOB;
+            ALTER TABLE video_locations ADD COLUMN file_size INTEGER;
+            ALTER TABLE video_locations ADD COLUMN modification_date REAL;
+            ALTER TABLE video_locations ADD COLUMN is_primary INTEGER NOT NULL DEFAULT 0;
+            UPDATE video_locations SET
+                volume_identifier = (SELECT videos.volume_identifier FROM videos WHERE videos.id = video_locations.video_id),
+                file_resource_identifier = (SELECT videos.file_resource_identifier FROM videos WHERE videos.id = video_locations.video_id),
+                file_size = (SELECT videos.file_size FROM videos WHERE videos.id = video_locations.video_id),
+                modification_date = (SELECT videos.modification_date FROM videos WHERE videos.id = video_locations.video_id);
+            UPDATE video_locations SET is_primary = 1 WHERE rowid IN (
+                SELECT (
+                    SELECT candidate.rowid FROM video_locations AS candidate
+                    WHERE candidate.video_id = owners.video_id
+                    ORDER BY candidate.is_available DESC, candidate.last_verified_at DESC
+                    LIMIT 1
+                )
+                FROM (SELECT DISTINCT video_id FROM video_locations) AS owners
+            );
+            CREATE INDEX video_locations_file_identity_idx
+                ON video_locations(volume_identifier, file_resource_identifier);
+            CREATE INDEX videos_content_fingerprint_idx
+                ON videos(library_id, content_fingerprint) WHERE content_fingerprint IS NOT NULL;
+            """)
+            return
+        }
         if version == 14 {
             try execute("ALTER TABLE source_authorizations ADD COLUMN scan_policy_explicit INTEGER NOT NULL DEFAULT 0")
             try execute("ALTER TABLE video_locations ADD COLUMN requires_recovery_verification INTEGER NOT NULL DEFAULT 0")
@@ -3910,9 +4302,23 @@ actor DatabaseStore {
             unavailableReason: unavailableReason,
             invalidatedAt: date(at: 17, in: statement),
             mediaSourceInfo: decodedMediaSourceInfo(text(at: 16, in: statement)),
-            contentFingerprint: data(at: 18, in: statement)
+            contentFingerprint: data(at: 18, in: statement),
+            copyCount: max(1, Int(sqlite3_column_int(statement, 19)))
         )
     }
+
+    /// How many files of the video are known to exist, counting a file reached through two sources
+    /// once and leaving out ones confirmed gone. Read as column 19 by `videoRecord(from:)`.
+    private static let copyCountColumn = """
+        (SELECT COUNT(DISTINCT CASE
+                    WHEN copies.volume_identifier IS NOT NULL AND copies.file_resource_identifier IS NOT NULL
+                    THEN hex(copies.volume_identifier) || ':' || hex(copies.file_resource_identifier)
+                    ELSE COALESCE(copies.last_known_path, copies.source_id || '/' || copies.relative_path)
+                END)
+         FROM video_locations AS copies
+         WHERE copies.video_id = videos.id
+           AND (copies.is_available = 1 OR copies.requires_recovery_verification = 1))
+        """
 
 }
 
