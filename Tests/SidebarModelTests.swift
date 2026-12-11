@@ -11,6 +11,65 @@ final class SidebarModelTests: XCTestCase {
         XCTAssertEqual(LibraryFilter.tags(["one", "two"]), .tags(["one", "two"]))
     }
 
+    // Clips finishing processing during an import update the sidebar counts; a New Tag name being
+    // typed keeps its focus, its text and its insertion point.
+    @MainActor
+    func testCountUpdatesDoNotInterruptTypingANewTagName() async {
+        var createdNames: [String] = []
+        let sidebar = SidebarViewController(
+            onFilterChanged: { _ in },
+            onSmartCollectionSelected: { _ in },
+            onRenameSmartCollection: { _, _ in },
+            onDeleteSmartCollection: { _ in },
+            onScanResultsSelected: {},
+            onCloseScanResults: {},
+            onCreateTag: { name, _ in createdNames.append(name) },
+            onRenameTag: { _, _ in },
+            onDeleteTags: { _ in },
+            onMoveTags: { _, _, _ in },
+            onSetColor: { _, _ in },
+            onMergeTags: { _, _ in },
+            onAssignVideos: { _, _ in }
+        )
+        let window = NSWindow(
+            contentRect: NSRect(x: 0, y: 0, width: 260, height: 600),
+            styleMask: [.titled],
+            backing: .buffered,
+            defer: false
+        )
+        window.isReleasedWhenClosed = false
+        window.contentViewController = sidebar
+        sidebar.setFilterCounts(SidebarFilterCounts(all: 10, untagged: 10, recent: 10))
+        sidebar.beginCreatingRootTag()
+        await Task.yield()
+        await settleMainQueue()
+
+        guard let editor = window.firstResponder as? NSTextView else {
+            return XCTFail("New Tag should start editing a name field")
+        }
+        editor.insertText("Interv", replacementRange: editor.selectedRange())
+        for processed in 1...3 {
+            sidebar.setFilterCounts(SidebarFilterCounts(all: 10 + processed, untagged: 10 + processed, recent: 10))
+            await settleMainQueue()
+        }
+
+        XCTAssertTrue(window.firstResponder === editor)
+        XCTAssertEqual(editor.string, "Interv")
+        XCTAssertEqual(editor.selectedRange(), NSRange(location: 6, length: 0))
+        editor.insertText("iews", replacementRange: editor.selectedRange())
+        editor.insertNewline(nil)
+        await settleMainQueue()
+        XCTAssertEqual(createdNames, ["Interviews"])
+        window.close()
+    }
+
+    @MainActor
+    private func settleMainQueue() async {
+        await withCheckedContinuation { continuation in
+            DispatchQueue.main.async { continuation.resume() }
+        }
+    }
+
     func testTagNodeKeepsTagAndChildren() {
         let parent = TagNode(tag: makeTag(id: "parent", name: "父级"))
         let child = TagNode(tag: makeTag(id: "child", name: "子级", parentID: "parent"))
