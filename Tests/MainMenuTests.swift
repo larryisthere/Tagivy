@@ -91,6 +91,95 @@ final class MainMenuTests: XCTestCase {
         XCTAssertEqual(ToolbarShortcutHint.toolTip(label: "Aspect Ratio Grid", shortcut: nil), "Aspect Ratio Grid")
     }
 
+    // Every toolbar button runs a menu command and its tooltip names that command's shortcut,
+    // whose default matches the menu's.
+    func testEveryToolbarButtonNamesItsMenuCommandShortcut() throws {
+        let (library, items) = makeLibraryToolbarItems()
+        let buttonItems = items
+            .flatMap { ($0 as? NSToolbarItemGroup)?.subitems ?? [$0] }
+            .filter { $0.view is NSButton }
+        XCTAssertFalse(buttonItems.isEmpty)
+        let menuItems = allItems()
+        for item in buttonItems {
+            let name = item.itemIdentifier.rawValue
+            let hint = try XCTUnwrap(library.toolbarShortcutHints.first { $0.item === item }, "\(name) has no menu command")
+            let menuItem = try XCTUnwrap(menuItems.first { $0.action == hint.action && $0.isHidden == false }, name)
+            let menuShortcut = KeyShortcut(key: menuItem.keyEquivalent, modifiers: menuItem.keyEquivalentModifierMask)
+            XCTAssertEqual(hint.defaultText, menuShortcut.displayString, name)
+            let shortcut = ShortcutHints.text(for: hint.action, default: hint.defaultText)
+            XCTAssertEqual(item.toolTip, ToolbarShortcutHint.toolTip(label: hint.label, shortcut: shortcut), name)
+        }
+    }
+
+    // Between the title and the search field, related controls form one group so a narrowing
+    // window moves them into the overflow menu together, before anything else. A standalone
+    // button there must be listed here on purpose.
+    func testToolbarKeepsRelatedControlsTogetherAndOverflowsThemFirst() throws {
+        let (_, items) = makeLibraryToolbarItems()
+        let ids = items.map(\.itemIdentifier)
+        let titleIndex = try XCTUnwrap(ids.firstIndex(of: LibrarySplitViewController.contextTitleItemIdentifier))
+        let searchIndex = try XCTUnwrap(ids.firstIndex(of: LibrarySplitViewController.searchItemIdentifier))
+        let standaloneButtonsAllowed: Set = [LibrarySplitViewController.scanItemIdentifier]
+        let spacers: Set<NSToolbarItem.Identifier> = [.flexibleSpace, .space]
+        for item in items[(titleIndex + 1)..<searchIndex] where spacers.contains(item.itemIdentifier) == false {
+            XCTAssertTrue(
+                item is NSToolbarItemGroup || standaloneButtonsAllowed.contains(item.itemIdentifier),
+                "\(item.itemIdentifier.rawValue) should join a group of related controls"
+            )
+        }
+        let zoom = try XCTUnwrap(items.first { $0.itemIdentifier == LibrarySplitViewController.zoomItemIdentifier } as? NSToolbarItemGroup)
+        XCTAssertEqual(zoom.subitems.first?.view.map { $0 is NSButton }, true)
+        for item in items where item !== zoom && spacers.contains(item.itemIdentifier) == false {
+            XCTAssertGreaterThan(item.visibilityPriority.rawValue, zoom.visibilityPriority.rawValue, item.itemIdentifier.rawValue)
+        }
+    }
+
+    private func makeLibraryToolbarItems() -> (LibrarySplitViewController, [NSToolbarItem]) {
+        let library = LibrarySplitViewController(
+            onCancelImport: {},
+            onImportDroppedItems: { _ in },
+            onScanForNewVideos: {},
+            onChooseAdditionalScanFolders: {},
+            onImportScannedVideos: { _ in },
+            onClearScanResults: {},
+            onRemoveVideos: { _, completion in completion(false) },
+            onRelinkVideo: { _ in },
+            onRetryRelinkVideo: { _ in },
+            onUndoLastMutation: {},
+            onEndVideoRemovalUndo: {},
+            onOpenVideo: { _ in },
+            onRevealVideos: { _ in },
+            onCopyPaths: { _ in },
+            onPreviewVideos: { _ in },
+            thumbnailURL: { _ in nil },
+            resolveVideos: { _ in .empty },
+            resolveVideosInScopes: { _ in .empty },
+            filePath: { _ in nil },
+            offlineSourceName: { _ in nil },
+            onQueryChanged: { _, _, _ in },
+            onCreateSmartCollection: { _, _, completion in completion(nil) },
+            onUpdateSmartCollection: { _, _, _, completion in completion(nil) },
+            onDeleteSmartCollection: { _, completion in completion(false) },
+            onCreateTag: { _, _ in },
+            onRenameTag: { _, _ in },
+            onDeleteTags: { _ in },
+            onMoveTags: { _, _, _ in },
+            onSetTagColor: { _, _ in },
+            onMergeTags: { _, _ in },
+            onAssignVideos: { _, _ in },
+            onAssignTagID: { _, _ in },
+            onApplyTagDraft: { _, _, _, completion in completion(false) },
+            loadTagStates: { _, completion in completion([:]) }
+        )
+        library.loadViewIfNeeded()
+        let toolbar = NSToolbar(identifier: LibrarySplitViewController.toolbarIdentifier)
+        let items = library.toolbarDefaultItemIdentifiers(toolbar).map { identifier in
+            library.toolbar(toolbar, itemForItemIdentifier: identifier, willBeInsertedIntoToolbar: true)
+                ?? NSToolbarItem(itemIdentifier: identifier)
+        }
+        return (library, items)
+    }
+
     func testZoomInShowsCommandPlusAndAlsoAnswersCommandEquals() {
         let zoomIn = allItems().filter { $0.action == #selector(MainMenuActions.zoomInThumbnails) }
         let visible = zoomIn.filter { $0.isHidden == false }

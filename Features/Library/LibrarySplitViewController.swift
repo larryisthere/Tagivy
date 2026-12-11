@@ -7,17 +7,17 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         case smartCollection(SmartCollectionRecord)
     }
 
-    private static let toolbarIdentifier = NSToolbar.Identifier("LibraryToolbar")
-    private static let searchItemIdentifier = NSToolbarItem.Identifier("LibrarySearch")
-    private static let scanItemIdentifier = NSToolbarItem.Identifier("ScanForNewVideos")
-    private static let zoomItemIdentifier = NSToolbarItem.Identifier("LibraryZoom")
+    static let toolbarIdentifier = NSToolbar.Identifier("LibraryToolbar")
+    static let searchItemIdentifier = NSToolbarItem.Identifier("LibrarySearch")
+    static let scanItemIdentifier = NSToolbarItem.Identifier("ScanForNewVideos")
+    static let zoomItemIdentifier = NSToolbarItem.Identifier("LibraryZoom")
     private static let aspectRatioGridItemIdentifier = NSToolbarItem.Identifier("LibraryAspectRatioGrid")
     private static let zoomOutItemIdentifier = NSToolbarItem.Identifier("LibraryZoomOut")
     private static let zoomSliderItemIdentifier = NSToolbarItem.Identifier("LibraryZoomSlider")
     private static let zoomInItemIdentifier = NSToolbarItem.Identifier("LibraryZoomIn")
     private static let toggleSidebarItemIdentifier = NSToolbarItem.Identifier("ToggleLibrarySidebar")
     private static let toggleInspectorItemIdentifier = NSToolbarItem.Identifier("ToggleLibraryInspector")
-    private static let contextTitleItemIdentifier = NSToolbarItem.Identifier("LibraryContextTitle")
+    static let contextTitleItemIdentifier = NSToolbarItem.Identifier("LibraryContextTitle")
     private static let splitViewAutosaveName = "MainLibrarySplitView"
     private static let splitViewAutosaveDefaultsKey = "NSSplitView Subview Frames \(splitViewAutosaveName)"
 
@@ -113,7 +113,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private weak var scanToolbarButton: NSButton?
     private weak var zoomSlider: NSSlider?
     private weak var aspectRatioGridButton: NSButton?
-    private var toolbarShortcutHints: [ToolbarShortcutHint] = []
+    private(set) var toolbarShortcutHints: [ToolbarShortcutHint] = []
     private weak var zoomOutButton: NSButton?
     private weak var zoomInButton: NSButton?
     private weak var sidebarToggleButton: NSButton?
@@ -1473,6 +1473,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         group.paletteLabel = String(localized: .toolbarThumbnailSize)
         group.toolTip = String(localized: .toolbarThumbnailSizeAdjust)
         group.controlRepresentation = .expanded
+        // The first controls to move into the overflow menu when the window narrows.
+        group.visibilityPriority = .low
         group.subitems = [makeAspectRatioGridToolbarItem(), zoomOutItem, sliderItem, zoomInItem]
         hintShortcut(of: #selector(MainMenuActions.zoomOutThumbnails), default: "⌘-", on: zoomOutItem, smallButton)
         hintShortcut(of: #selector(MainMenuActions.zoomInThumbnails), default: "⌘+", on: zoomInItem, largeButton)
