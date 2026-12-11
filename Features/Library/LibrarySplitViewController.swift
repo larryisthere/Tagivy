@@ -11,7 +11,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     static let searchItemIdentifier = NSToolbarItem.Identifier("LibrarySearch")
     static let scanItemIdentifier = NSToolbarItem.Identifier("ScanForNewVideos")
     static let zoomItemIdentifier = NSToolbarItem.Identifier("LibraryZoom")
-    private static let aspectRatioGridItemIdentifier = NSToolbarItem.Identifier("LibraryAspectRatioGrid")
+    static let zoomOverflowPriority = NSToolbarItem.VisibilityPriority.low
+    // Among equal priorities the toolbar removes trailing items first, so one step lower makes the
+    // Aspect Ratio Grid button leave together with the zoom group to its right instead of after it.
+    static let aspectRatioGridOverflowPriority = NSToolbarItem.VisibilityPriority(rawValue: NSToolbarItem.VisibilityPriority.low.rawValue - 1)
+    static let aspectRatioGridItemIdentifier = NSToolbarItem.Identifier("LibraryAspectRatioGrid")
     private static let zoomOutItemIdentifier = NSToolbarItem.Identifier("LibraryZoomOut")
     private static let zoomSliderItemIdentifier = NSToolbarItem.Identifier("LibraryZoomSlider")
     private static let zoomInItemIdentifier = NSToolbarItem.Identifier("LibraryZoomIn")
@@ -1321,6 +1325,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             .sidebarTrackingSeparator,
             Self.contextTitleItemIdentifier,
             .flexibleSpace,
+            Self.aspectRatioGridItemIdentifier,
             Self.zoomItemIdentifier,
             .space,
             Self.scanItemIdentifier,
@@ -1337,6 +1342,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             .sidebarTrackingSeparator,
             Self.contextTitleItemIdentifier,
             .flexibleSpace,
+            Self.aspectRatioGridItemIdentifier,
             Self.zoomItemIdentifier,
             .space,
             Self.scanItemIdentifier,
@@ -1407,6 +1413,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             item.view = button
             hintShortcut(of: #selector(MainMenuActions.scanForNewVideos), default: "⌘R", on: item, button)
             return item
+        case Self.aspectRatioGridItemIdentifier:
+            return makeAspectRatioGridToolbarItem()
         case Self.zoomItemIdentifier:
             return makeZoomToolbarItem(identifier: itemIdentifier)
         default:
@@ -1467,16 +1475,17 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         zoomInItem.toolTip = String(localized: .toolbarThumbnailIncrease)
         zoomInItem.view = largeButton
 
-        // Aspect Ratio Grid shares the group, so a narrow window moves it into the overflow menu
-        // together with the size controls instead of leaving it alone in the toolbar.
         let group = NSToolbarItemGroup(itemIdentifier: identifier)
         group.label = String(localized: .toolbarThumbnailSize)
         group.paletteLabel = String(localized: .toolbarThumbnailSize)
         group.toolTip = String(localized: .toolbarThumbnailSizeAdjust)
         group.controlRepresentation = .expanded
         // The first controls to move into the overflow menu when the window narrows.
-        group.visibilityPriority = .low
-        group.subitems = [makeAspectRatioGridToolbarItem(), zoomOutItem, sliderItem, zoomInItem]
+        group.visibilityPriority = Self.zoomOverflowPriority
+        // On macOS 26 a group draws the hover highlight of its inner buttons across the whole
+        // button frame, but insets it at both ends of the capsule. Only − and + sit at the ends,
+        // so their highlights match; Aspect Ratio Grid stands alone next to the group.
+        group.subitems = [zoomOutItem, sliderItem, zoomInItem]
         hintShortcut(of: #selector(MainMenuActions.zoomOutThumbnails), default: "⌘-", on: zoomOutItem, smallButton)
         hintShortcut(of: #selector(MainMenuActions.zoomInThumbnails), default: "⌘+", on: zoomInItem, largeButton)
         return group
@@ -1497,6 +1506,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         item.label = label
         item.paletteLabel = label
         item.view = button
+        item.visibilityPriority = Self.aspectRatioGridOverflowPriority
         // In the overflow menu the item shows whether the mode is on, as the View menu does.
         let menuItem = NSMenuItem(title: label, action: #selector(toggleAspectRatioGridFromToolbar(_:)), keyEquivalent: "")
         menuItem.target = self

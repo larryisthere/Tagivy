@@ -50,7 +50,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Results of a single action, such as removing videos or relinking a video, appear as a notice at the bottom of the window instead of a banner above the grid. After removing videos, the notice has an Undo button, and Edit > Undo still works after it closes. Notices slide up as they appear and down as they close.
 - A finished or cancelled import shows its result as a notice at the bottom of the window instead of a banner you close by hand; View in the notice shows the imported videos. The banner above the grid appears only while an import is in progress or when it fails.
 - The Tagivy window opens at the size and position you left it, instead of centered at a default size.
-- Toolbar buttons show their keyboard shortcut in the tooltip, such as Aspect Ratio Grid (Option-Command-0), and follow shortcuts you change in Settings > Shortcuts. In a narrow window, the Aspect Ratio Grid button moves into the toolbar's overflow menu together with the thumbnail size controls.
+- Toolbar buttons show their keyboard shortcut in the tooltip, such as Aspect Ratio Grid (Option-Command-0), and follow shortcuts you change in Settings > Shortcuts. The Aspect Ratio Grid button sits on its own next to the thumbnail size controls, and in a narrow window both move into the toolbar's overflow menu first.
 - In the Tags inspector's compact layout, Up and Down Arrow move to the tag on the line above or below; Left and Right Arrow still move to the previous or next tag.
 
 ### Fixed
