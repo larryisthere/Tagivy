@@ -37,10 +37,17 @@ struct VideoDiscoveryResult: Equatable, Sendable {
 
 struct VideoFileDiscovery: VideoFileDiscovering {
     /// MXF is listed even when no installed extension can read it yet: such videos are still
-    /// indexed and tagged, and get their thumbnails once an extension can read them.
+    /// indexed and tagged, and get their thumbnails once an extension can read them. AVCHD (MTS,
+    /// M2TS) videos macOS can't read are indexed and tagged with a placeholder thumbnail.
     static let supportedExtensions: Set<String> = [
-        "avi", "m4v", "mkv", "mov", "mp4", "mxf", "webm",
+        "avi", "m2ts", "m4v", "mkv", "mov", "mp4", "mts", "mxf", "webm",
     ]
+
+    /// Finder shows an AVCHD camera card's folders as one package; the clips inside are imported
+    /// like any other folder's, as Photos and editing apps do.
+    static func isCameraCardPackage(_ url: URL) -> Bool {
+        ["AVCHD", "BDMV"].contains(url.lastPathComponent.uppercased())
+    }
 
     static func isSupportedVideoURL(_ url: URL) -> Bool {
         supportedExtensions.contains(url.pathExtension.lowercased())
@@ -58,7 +65,7 @@ struct VideoFileDiscovery: VideoFileDiscovering {
               ]),
               values.isAliasFile != true,
               values.isSymbolicLink != true,
-              values.isPackage != true else { return nil }
+              values.isPackage != true || isCameraCardPackage(standardizedURL) else { return nil }
         if values.isDirectory == true {
             return VideoImportRoot(url: standardizedURL, kind: .directory)
         }
@@ -120,7 +127,7 @@ struct VideoFileDiscovery: VideoFileDiscovering {
         guard let enumerator = FileManager.default.enumerator(
             at: rootURL,
             includingPropertiesForKeys: keys,
-            options: [.skipsHiddenFiles, .skipsPackageDescendants],
+            options: [.skipsHiddenFiles],
             errorHandler: { _, _ in
                 enumerationStatus.recordFailure()
                 return true
@@ -139,6 +146,8 @@ struct VideoFileDiscovery: VideoFileDiscovering {
                 values = try fileURL.resourceValues(forKeys: Set(keys))
             } catch {
                 enumerationStatus.recordFailure()
+                // It may be a package; nothing inside an unreadable item is imported.
+                enumerator.skipDescendants()
                 continue
             }
 
@@ -150,7 +159,7 @@ struct VideoFileDiscovery: VideoFileDiscovering {
                 if values.isDirectory == true { enumerator.skipDescendants() }
                 continue
             }
-            if values.isPackage == true {
+            if values.isPackage == true, Self.isCameraCardPackage(fileURL) == false {
                 enumerator.skipDescendants()
                 continue
             }

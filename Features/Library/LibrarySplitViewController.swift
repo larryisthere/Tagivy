@@ -7,17 +7,17 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         case smartCollection(SmartCollectionRecord)
     }
 
-    private static let toolbarIdentifier = NSToolbar.Identifier("LibraryToolbar")
-    private static let searchItemIdentifier = NSToolbarItem.Identifier("LibrarySearch")
-    private static let scanItemIdentifier = NSToolbarItem.Identifier("ScanForNewVideos")
-    private static let zoomItemIdentifier = NSToolbarItem.Identifier("LibraryZoom")
+    static let toolbarIdentifier = NSToolbar.Identifier("LibraryToolbar")
+    static let searchItemIdentifier = NSToolbarItem.Identifier("LibrarySearch")
+    static let scanItemIdentifier = NSToolbarItem.Identifier("ScanForNewVideos")
+    static let zoomItemIdentifier = NSToolbarItem.Identifier("LibraryZoom")
     private static let aspectRatioGridItemIdentifier = NSToolbarItem.Identifier("LibraryAspectRatioGrid")
     private static let zoomOutItemIdentifier = NSToolbarItem.Identifier("LibraryZoomOut")
     private static let zoomSliderItemIdentifier = NSToolbarItem.Identifier("LibraryZoomSlider")
     private static let zoomInItemIdentifier = NSToolbarItem.Identifier("LibraryZoomIn")
     private static let toggleSidebarItemIdentifier = NSToolbarItem.Identifier("ToggleLibrarySidebar")
     private static let toggleInspectorItemIdentifier = NSToolbarItem.Identifier("ToggleLibraryInspector")
-    private static let contextTitleItemIdentifier = NSToolbarItem.Identifier("LibraryContextTitle")
+    static let contextTitleItemIdentifier = NSToolbarItem.Identifier("LibraryContextTitle")
     private static let splitViewAutosaveName = "MainLibrarySplitView"
     private static let splitViewAutosaveDefaultsKey = "NSSplitView Subview Frames \(splitViewAutosaveName)"
 
@@ -40,6 +40,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     /// Shortcut hints outside the menus, after the shortcuts changed in Settings.
     func refreshShortcutHints() {
         searchToolbarItem?.toolTip = Self.searchToolTip()
+        toolbarShortcutHints.removeAll { $0.item == nil }
+        toolbarShortcutHints.forEach { $0.apply() }
         ruleBarViewController.refreshShortcutHints()
         sidebarViewController.refreshShortcutHints()
     }
@@ -111,6 +113,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private weak var scanToolbarButton: NSButton?
     private weak var zoomSlider: NSSlider?
     private weak var aspectRatioGridButton: NSButton?
+    private weak var aspectRatioGridMenuItem: NSMenuItem?
+    private(set) var toolbarShortcutHints: [ToolbarShortcutHint] = []
     private weak var zoomOutButton: NSButton?
     private weak var zoomInButton: NSButton?
     private weak var sidebarToggleButton: NSButton?
@@ -640,6 +644,15 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     func copySelectedVideoPaths() {
         guard showsLibraryGrid else { return }
         videoGridViewController.copySelectedVideoPaths()
+    }
+
+    func copySelectedVideoFilenames() {
+        guard showsLibraryGrid else { return }
+        videoGridViewController.copySelectedVideoFilenames()
+    }
+
+    var hasSelectedVideos: Bool {
+        showsLibraryGrid && videoGridViewController.selectedVideos().isEmpty == false
     }
 
     func exportSelectedVideos(format: NLEExportFormat) {
@@ -1308,7 +1321,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             .sidebarTrackingSeparator,
             Self.contextTitleItemIdentifier,
             .flexibleSpace,
-            Self.aspectRatioGridItemIdentifier,
             Self.zoomItemIdentifier,
             .space,
             Self.scanItemIdentifier,
@@ -1325,7 +1337,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             .sidebarTrackingSeparator,
             Self.contextTitleItemIdentifier,
             .flexibleSpace,
-            Self.aspectRatioGridItemIdentifier,
             Self.zoomItemIdentifier,
             .space,
             Self.scanItemIdentifier,
@@ -1348,6 +1359,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 symbolName: "sidebar.left",
                 label: String(localized: .toolbarHideShowSidebar),
                 action: #selector(toggleSidebarFromToolbar(_:)),
+                menuCommand: (#selector(MainMenuActions.toggleLibrarySidebar), "⌃⌘S"),
                 isOn: sidebarSplitViewItem?.isCollapsed == false,
                 buttonStore: { [weak self] button in self?.sidebarToggleButton = button }
             )
@@ -1357,6 +1369,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 symbolName: "sidebar.right",
                 label: String(localized: .toolbarHideShowInspector),
                 action: #selector(toggleInspectorFromToolbar(_:)),
+                menuCommand: (#selector(MainMenuActions.toggleLibraryInspector), "⌥⌘I"),
                 isOn: inspectorSplitViewItem?.isCollapsed == false,
                 buttonStore: { [weak self] button in self?.inspectorToggleButton = button }
             )
@@ -1391,28 +1404,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             scanToolbarButton = button
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.paletteLabel = label
-            item.toolTip = label
             item.view = button
+            hintShortcut(of: #selector(MainMenuActions.scanForNewVideos), default: "⌘R", on: item, button)
             return item
         case Self.zoomItemIdentifier:
             return makeZoomToolbarItem(identifier: itemIdentifier)
-        case Self.aspectRatioGridItemIdentifier:
-            let label = String(localized: "menu.view.aspectRatioGrid", defaultValue: "Aspect Ratio Grid")
-            let button = makeToolbarIconButton(
-                symbolName: "aspectratio",
-                label: label,
-                target: self,
-                action: #selector(toggleAspectRatioGridFromToolbar(_:)),
-                buttonType: .pushOnPushOff
-            )
-            button.state = showsAspectRatioGrid ? .on : .off
-            aspectRatioGridButton = button
-            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
-            item.label = label
-            item.paletteLabel = label
-            item.toolTip = label
-            item.view = button
-            return item
         default:
             return nil
         }
@@ -1471,13 +1467,52 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         zoomInItem.toolTip = String(localized: .toolbarThumbnailIncrease)
         zoomInItem.view = largeButton
 
+        // Aspect Ratio Grid shares the group, so a narrow window moves it into the overflow menu
+        // together with the size controls instead of leaving it alone in the toolbar.
         let group = NSToolbarItemGroup(itemIdentifier: identifier)
         group.label = String(localized: .toolbarThumbnailSize)
         group.paletteLabel = String(localized: .toolbarThumbnailSize)
         group.toolTip = String(localized: .toolbarThumbnailSizeAdjust)
         group.controlRepresentation = .expanded
-        group.subitems = [zoomOutItem, sliderItem, zoomInItem]
+        // The first controls to move into the overflow menu when the window narrows.
+        group.visibilityPriority = .low
+        group.subitems = [makeAspectRatioGridToolbarItem(), zoomOutItem, sliderItem, zoomInItem]
+        hintShortcut(of: #selector(MainMenuActions.zoomOutThumbnails), default: "⌘-", on: zoomOutItem, smallButton)
+        hintShortcut(of: #selector(MainMenuActions.zoomInThumbnails), default: "⌘+", on: zoomInItem, largeButton)
         return group
+    }
+
+    private func makeAspectRatioGridToolbarItem() -> NSToolbarItem {
+        let label = String(localized: "menu.view.aspectRatioGrid", defaultValue: "Aspect Ratio Grid")
+        let button = makeToolbarIconButton(
+            symbolName: "aspectratio",
+            label: label,
+            target: self,
+            action: #selector(toggleAspectRatioGridFromToolbar(_:)),
+            buttonType: .pushOnPushOff
+        )
+        button.state = showsAspectRatioGrid ? .on : .off
+        aspectRatioGridButton = button
+        let item = NSToolbarItem(itemIdentifier: Self.aspectRatioGridItemIdentifier)
+        item.label = label
+        item.paletteLabel = label
+        item.view = button
+        // In the overflow menu the item shows whether the mode is on, as the View menu does.
+        let menuItem = NSMenuItem(title: label, action: #selector(toggleAspectRatioGridFromToolbar(_:)), keyEquivalent: "")
+        menuItem.target = self
+        menuItem.state = button.state
+        item.menuFormRepresentation = menuItem
+        aspectRatioGridMenuItem = menuItem
+        hintShortcut(of: #selector(MainMenuActions.toggleAspectRatioGrid), default: "⌥⌘0", on: item, button)
+        return item
+    }
+
+    /// Toolbar controls that run a menu command show its current shortcut in their tooltip, as the
+    /// search field does; Settings > Shortcuts changes are picked up by refreshShortcutHints().
+    private func hintShortcut(of action: Selector, default defaultText: String, on item: NSToolbarItem, _ button: NSButton) {
+        let hint = ToolbarShortcutHint(item: item, button: button, label: button.toolTip ?? item.label, action: action, defaultText: defaultText)
+        toolbarShortcutHints.append(hint)
+        hint.apply()
     }
 
     private func makeContextTitleToolbarItem(identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
@@ -1501,6 +1536,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         symbolName: String,
         label: String,
         action: Selector,
+        menuCommand: (action: Selector, defaultText: String),
         isOn: Bool,
         buttonStore: (NSButton) -> Void
     ) -> NSToolbarItem {
@@ -1516,8 +1552,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.paletteLabel = label
-        item.toolTip = label
         item.view = button
+        hintShortcut(of: menuCommand.action, default: menuCommand.defaultText, on: item, button)
         return item
     }
 
@@ -1779,9 +1815,10 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     func toggleAspectRatioGrid() {
         videoGridViewController.toggleAspectRatioGrid()
         aspectRatioGridButton?.state = showsAspectRatioGrid ? .on : .off
+        aspectRatioGridMenuItem?.state = showsAspectRatioGrid ? .on : .off
     }
 
-    @objc private func toggleAspectRatioGridFromToolbar(_ sender: NSButton) {
+    @objc private func toggleAspectRatioGridFromToolbar(_ sender: Any?) {
         toggleAspectRatioGrid()
     }
     var canExpandAllGroups: Bool { videoGridViewController.canExpandAllGroups }
@@ -1876,4 +1913,25 @@ private final class ToolbarTitleView: NSView {
 @MainActor
 private final class RemovalLibraryReference {
     weak var library: LibrarySplitViewController?
+}
+
+/// A toolbar control's tooltip: its name, then the shortcut of the menu command it runs.
+@MainActor
+struct ToolbarShortcutHint {
+    weak var item: NSToolbarItem?
+    weak var button: NSButton?
+    let label: String
+    let action: Selector
+    let defaultText: String
+
+    func apply() {
+        let toolTip = Self.toolTip(label: label, shortcut: ShortcutHints.text(for: action, default: defaultText))
+        item?.toolTip = toolTip
+        button?.toolTip = toolTip
+    }
+
+    static func toolTip(label: String, shortcut: String?) -> String {
+        guard let shortcut else { return label }
+        return String(localized: "toolbar.toolTipWithShortcut", defaultValue: "\(label) (\(shortcut))")
+    }
 }

@@ -1444,6 +1444,14 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         onCopyPaths(selectedVideos)
     }
 
+    /// One filename per line, in grid order. Names are known for offline and missing videos too.
+    func copySelectedVideoFilenames() {
+        let filenames = selectedVideos().map(\.filename)
+        guard filenames.isEmpty == false else { return }
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(filenames.joined(separator: "\n"), forType: .string)
+    }
+
     func exportSelectedVideos(format: NLEExportFormat) {
         let selected = selectedVideos()
         guard selected.isEmpty == false else { return }
@@ -1509,6 +1517,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             action: #selector(copyPathFromContextMenu(_:)),
             isEnabled: canOpen
         ))
+        menu.addItem(makeContextMenuItem(
+            title: String(localized: .videoActionCopyFilename),
+            action: #selector(copyFilenameFromContextMenu(_:)),
+            isEnabled: selected.isEmpty == false
+        ))
         menu.addItem(.separator())
         menu.addItem(EditorExportMenu.item(
             scope: nil,
@@ -1554,8 +1567,13 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             relinkItem.representedObject = video.id
             relinkItem.isEnabled = relinkingVideoID != video.id
             menu.addItem(relinkItem)
-            menu.addItem(.separator())
         }
+        menu.addItem(makeContextMenuItem(
+            title: String(localized: .videoActionCopyFilename),
+            action: #selector(copyFilenameFromContextMenu(_:)),
+            isEnabled: true
+        ))
+        menu.addItem(.separator())
 
         let removeItem = NSMenuItem(
             title: Self.removeTitle(count: selected.count, unavailable: true),
@@ -1742,6 +1760,10 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     @objc private func copyPathFromContextMenu(_ sender: NSMenuItem) {
         copySelectedVideoPaths()
+    }
+
+    @objc private func copyFilenameFromContextMenu(_ sender: NSMenuItem) {
+        copySelectedVideoFilenames()
     }
 
     @objc private func relinkVideoFromContextMenu(_ sender: NSMenuItem) {

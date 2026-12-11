@@ -44,6 +44,20 @@ final class VideoFileDiscoveryTests: XCTestCase {
         XCTAssertEqual(UTType(filenameExtension: "mxf"), UTType("org.smpte.mxf"))
     }
 
+    func testAVCHDClipsAreDiscoveredInsideACameraCard() throws {
+        let fixture = try DiscoveryFixture()
+        defer { fixture.remove() }
+        try fixture.createFile(at: "PRIVATE/AVCHD/BDMV/STREAM/00000.MTS")
+        try fixture.createFile(at: "export.m2ts")
+
+        let videos = try VideoFileDiscovery().discoverVideos(at: fixture.rootURL)
+
+        XCTAssertEqual(videos.map(\.relativePath), ["export.m2ts", "PRIVATE/AVCHD/BDMV/STREAM/00000.MTS"])
+        let card = fixture.rootURL.appendingPathComponent("PRIVATE/AVCHD")
+        XCTAssertEqual(VideoFileDiscovery.importRoot(for: card)?.kind, .directory)
+        XCTAssertTrue(VideoFileDiscovery.isCameraCardPackage(card))
+    }
+
     // The import notice names only counts that aren't zero, such as "Added 2 videos".
     @MainActor
     func testImportResultOmitsZeroCounts() {

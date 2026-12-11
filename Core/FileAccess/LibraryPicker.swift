@@ -57,6 +57,8 @@ struct LibraryPicker {
         panel.allowsMultipleSelection = false
         panel.canCreateDirectories = false
         panel.resolvesAliases = false
+        // AVCHD clips sit inside the card's AVCHD package.
+        panel.treatsFilePackagesAsDirectories = true
         panel.allowedContentTypes = VideoFileDiscovery.supportedExtensions
             .sorted()
             .compactMap { UTType(filenameExtension: $0) }

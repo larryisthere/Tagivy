@@ -1303,6 +1303,9 @@ final class InspectorViewController: NSViewController {
             capsule.toolTip = tagPath(for: tag)
             capsule.state = InspectorTagList.controlState(tagStates[tag.id] ?? .off)
             capsule.onMoveFocus = { [weak self] capsule, step in self?.moveTagFocus(from: capsule, by: step) }
+            capsule.onMoveFocusVertically = { [weak self] capsule, direction in
+                self?.moveTagFocusVertically(from: capsule, direction: direction)
+            }
             tagCapsules[tag.id] = capsule
             return capsule
         }
@@ -1320,6 +1323,27 @@ final class InspectorViewController: NSViewController {
             return
         }
         guard tagCapsuleFocusOrder.indices.contains(target) else { return }
+        let next = tagCapsuleFocusOrder[target]
+        view.window?.makeFirstResponder(next)
+        next.scrollToVisible(next.bounds.insetBy(dx: 0, dy: -8))
+    }
+
+    /// In the compact layout Up and Down move between lines of capsules; Up from the first line
+    /// goes back to the search field, as Down from the search field comes into the list.
+    private func moveTagFocusVertically(from capsule: TagCapsuleButton, direction: Int) {
+        guard let index = tagCapsuleFocusOrder.firstIndex(where: { $0 === capsule }) else { return }
+        view.layoutSubtreeIfNeeded()
+        // Window coordinates grow upward; flip them so lines further down have larger y.
+        let frames = tagCapsuleFocusOrder.map { button -> CGRect in
+            let frame = button.convert(button.bounds, to: nil)
+            return CGRect(x: frame.minX, y: -frame.maxY, width: frame.width, height: frame.height)
+        }
+        guard let target = TagCapsuleNavigation.verticalTarget(from: index, direction: direction, frames: frames) else {
+            if direction < 0, tagToolbar.isHidden == false {
+                view.window?.makeFirstResponder(tagSearchField)
+            }
+            return
+        }
         let next = tagCapsuleFocusOrder[target]
         view.window?.makeFirstResponder(next)
         next.scrollToVisible(next.bounds.insetBy(dx: 0, dy: -8))

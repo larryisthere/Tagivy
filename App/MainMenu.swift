@@ -22,6 +22,7 @@ import AppKit
     func quickLookSelectedVideos()
     func revealSelectedVideos()
     func copySelectedVideoPaths()
+    func copySelectedVideoFilenames()
     func addTagsToSelectedVideos()
     func exportSelectedVideosToEditor(_ sender: NSMenuItem)
     func removeSelectedVideos()
@@ -235,6 +236,12 @@ enum MainMenu {
             String(localized: .videoActionCopyPath),
             #selector(MainMenuActions.copySelectedVideoPaths),
             "c", [.command, .option],
+            target: target
+        ))
+        // No default shortcut; Settings > Shortcuts can give it one.
+        menu.addItem(item(
+            String(localized: .videoActionCopyFilename),
+            #selector(MainMenuActions.copySelectedVideoFilenames),
             target: target
         ))
         menu.addItem(.separator())

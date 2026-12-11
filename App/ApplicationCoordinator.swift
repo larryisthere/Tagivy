@@ -378,7 +378,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         installModifierFlagsMonitor()
         quickLookCoordinator.install(in: windowController.window)
         render(lockState: lockCoordinator.state)
-        windowController.window?.center()
+        windowController.placeWindow()
         windowController.window?.makeKeyAndOrderFront(nil)
         libraryAccessCoordinator?.restoreLibrary()
         FormatExtensionMonitor.shared.refresh()
@@ -982,6 +982,11 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.copySelectedVideoPaths()
     }
 
+    @objc func copySelectedVideoFilenames() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.copySelectedVideoFilenames()
+    }
+
     @objc func addTagsToSelectedVideos() {
         guard libraryCommandsAvailable else { return }
         libraryViewController.focusTagInputForSelection()
@@ -1133,6 +1138,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case #selector(openSelectedVideos), #selector(revealSelectedVideos),
              #selector(copySelectedVideoPaths):
             return libraryCommandsAvailable && libraryViewController.selectedVideosThatCanBeOpened.isEmpty == false
+        case #selector(copySelectedVideoFilenames):
+            return libraryCommandsAvailable && libraryViewController.hasSelectedVideos
         case #selector(exportSelectedVideosToEditor(_:)):
             return libraryCommandsAvailable && libraryViewController.selectedVideosThatCanBeExported.isEmpty == false
         case #selector(quickLookSelectedVideos):
