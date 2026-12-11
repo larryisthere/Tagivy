@@ -55,6 +55,8 @@ final class AppUpdateController: NSObject, ObservableObject {
             return
         }
         self.updater = updater
+        // Sparkle's own background download reports no progress; Tagivy downloads through the user driver instead.
+        updater.automaticallyDownloadsUpdates = false
         if updater.automaticallyChecksForUpdates {
             updater.checkForUpdatesInBackground()
         }
@@ -117,11 +119,11 @@ final class AppUpdateController: NSObject, ObservableObject {
         }
     }
 
-    var automaticallyDownloadsUpdates: Bool {
-        get { updater?.automaticallyDownloadsUpdates ?? false }
+    var downloadsUpdatesInBackground: Bool {
+        get { preferences.downloadsUpdatesInBackground }
         set {
             objectWillChange.send()
-            updater?.automaticallyDownloadsUpdates = newValue
+            preferences.downloadsUpdatesInBackground = newValue
         }
     }
 
@@ -235,8 +237,15 @@ extension AppUpdateController: SPUUserDriver {
         case .installing: .installing
         @unknown default: .notDownloaded
         }
-        updateFoundReply = reply
         offeredChannel = appcastItem.channel
+        let foundInBackground = !flow.isUserInitiatedCheck
+        if foundInBackground, stage != .installing, preferences.downloadsUpdatesInBackground,
+           updater?.automaticallyChecksForUpdates == true {
+            flow.backgroundInstallAccepted(version: appcastItem.displayVersionString, stage: stage)
+            reply(.install)
+            return
+        }
+        updateFoundReply = reply
         flow.updateFound(version: appcastItem.displayVersionString, stage: stage)
     }
 

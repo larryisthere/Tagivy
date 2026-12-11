@@ -458,10 +458,10 @@ struct UpdatesSettingsView: View {
         SettingsPaneForm {
             Section {
                 Toggle(String(localized: .settingsUpdatesCheckAutomatically), isOn: $updates.automaticallyChecksForUpdates)
-                Toggle(isOn: $updates.automaticallyDownloadsUpdates) {
+                Toggle(isOn: $updates.downloadsUpdatesInBackground) {
                     Text(String(localized: .settingsUpdatesDownloadAutomatically))
                     Text(
-                        updates.automaticallyDownloadsUpdates && updates.automaticallyChecksForUpdates
+                        updates.downloadsUpdatesInBackground && updates.automaticallyChecksForUpdates
                             ? String(localized: .settingsUpdatesDownloadAutomaticallyHelp)
                             : String(localized: .settingsUpdatesPromptHelp)
                     )

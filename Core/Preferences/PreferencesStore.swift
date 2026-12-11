@@ -68,6 +68,9 @@ final class PreferencesStore: ObservableObject {
         static let folderImportPreference = "folderImportPreference"
         static let includeSelectedFolderAsRootTag = "includeSelectedFolderAsRootTag"
         static let receivesBetaUpdates = "receivesBetaUpdates"
+        static let downloadsUpdatesInBackground = "downloadsUpdatesInBackground"
+        /// Sparkle's own setting, which held this choice before Tagivy downloaded updates itself.
+        static let sparkleAutomaticallyUpdate = "SUAutomaticallyUpdate"
         static let appearance = "appearance"
         static let floatsMainWindowOnTop = "floatsMainWindowOnTop"
         static let skimmingEnabled = "skimmingEnabled"
@@ -93,6 +96,11 @@ final class PreferencesStore: ObservableObject {
 
     @Published var receivesBetaUpdates: Bool {
         didSet { defaults.set(receivesBetaUpdates, forKey: Key.receivesBetaUpdates) }
+    }
+
+    /// Settings → Updates: download a found update right away and install it on quit.
+    @Published var downloadsUpdatesInBackground: Bool {
+        didSet { defaults.set(downloadsUpdatesInBackground, forKey: Key.downloadsUpdatesInBackground) }
     }
 
     @Published var appearance: AppAppearancePreference {
@@ -126,6 +134,11 @@ final class PreferencesStore: ObservableObject {
             defaults.set(true, forKey: Key.receivesBetaUpdates)
         }
         receivesBetaUpdates = defaults.object(forKey: Key.receivesBetaUpdates) as? Bool ?? false
+        downloadsUpdatesInBackground = defaults.object(forKey: Key.downloadsUpdatesInBackground) as? Bool
+            ?? defaults.object(forKey: Key.sparkleAutomaticallyUpdate) as? Bool
+            ?? true
+        // Saved now, because the updater then turns Sparkle's own setting off.
+        defaults.set(downloadsUpdatesInBackground, forKey: Key.downloadsUpdatesInBackground)
         appearance = AppAppearancePreference(rawValue: defaults.string(forKey: Key.appearance) ?? "") ?? .automatic
         floatsMainWindowOnTop = defaults.bool(forKey: Key.floatsMainWindowOnTop)
         skimmingEnabled = defaults.object(forKey: Key.skimmingEnabled) as? Bool ?? true

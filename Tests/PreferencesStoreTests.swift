@@ -80,6 +80,24 @@ final class PreferencesStoreTests: XCTestCase {
         XCTAssertTrue(PreferencesStore(defaults: defaults, isBetaBuild: false).receivesBetaUpdates)
     }
 
+    func testBackgroundUpdateDownloadsDefaultOnAndKeepTheEarlierSparkleChoice() {
+        let defaults = makeDefaults()
+        let store = PreferencesStore(defaults: defaults)
+        XCTAssertTrue(store.downloadsUpdatesInBackground)
+        store.downloadsUpdatesInBackground = false
+        XCTAssertFalse(PreferencesStore(defaults: defaults).downloadsUpdatesInBackground)
+
+        let earlier = makeDefaults()
+        earlier.set(false, forKey: "SUAutomaticallyUpdate")
+        XCTAssertFalse(PreferencesStore(defaults: earlier).downloadsUpdatesInBackground)
+
+        let migrated = makeDefaults()
+        migrated.set(true, forKey: "SUAutomaticallyUpdate")
+        _ = PreferencesStore(defaults: migrated)
+        migrated.set(false, forKey: "SUAutomaticallyUpdate")
+        XCTAssertTrue(PreferencesStore(defaults: migrated).downloadsUpdatesInBackground)
+    }
+
     func testAppearanceDefaultsToAutomaticAndPersists() {
         let defaults = makeDefaults()
         let store = PreferencesStore(defaults: defaults)

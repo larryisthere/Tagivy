@@ -121,6 +121,18 @@ struct AppUpdateFlow: Equatable, Sendable {
         userChoseInstall = false
     }
 
+    /// A background check found an update and Tagivy downloads it right away, through the same
+    /// callbacks as a user's download so its progress shows. It then waits for a relaunch or quit.
+    mutating func backgroundInstallAccepted(version: String, stage: AppUpdateStage) {
+        self.version = version
+        isUserInitiatedCheck = false
+        isBackgroundSession = false
+        userChoseInstall = false
+        status = stage == .notDownloaded
+            ? .downloading(version: version, fraction: nil)
+            : .preparing(version: version)
+    }
+
     /// Sparkle presents an update. Background and user checks behave the same:
     /// anything already downloaded is one click from relaunching.
     mutating func updateFound(version: String, stage: AppUpdateStage) {
