@@ -764,7 +764,13 @@ final class LibraryAccessCoordinator {
                 try await publishVisibleVideosNow()
                 try? await refreshSidebarFilterCounts()
                 restorePhase = "locations"
-                try await refreshResolvedVideoURLs()
+                do {
+                    try await refreshResolvedVideoURLs()
+                } catch {
+                    // Unchecked addresses must not outlive a check that didn't finish.
+                    resolvedVideoURLs = [:]
+                    throw error
+                }
                 restorePhase = "visible-videos"
                 try await publishVisibleVideosNow()
 
@@ -791,7 +797,7 @@ final class LibraryAccessCoordinator {
                 }
                 if sourceURLs.isEmpty == false { scheduleMaintenance() }
             } catch {
-                await sweepThumbnailCache()
+                await trimThumbnailCache()
                 let sqliteCode = await database.lastSQLiteResultCode()
                 AppLogger.library.error(
                     "Library restore failed: phase=\(self.restorePhase, privacy: .public), error=\(String(describing: type(of: error)), privacy: .public), code=\((error as NSError).code, privacy: .public), sqlite=\(sqliteCode, privacy: .public)"
@@ -3260,7 +3266,9 @@ final class LibraryAccessCoordinator {
         sourceDisplayNames: [String: String]
     ) -> PresumedVideoAccess {
         let mounts = MountedVolumeNames()
+        let trash = TrashDirectories()
         let mountedVolumeIdentifiers = mountedVolumeIdentifiers()
+        var presentVideoIDs = Set<String>()
         var fileURLs: [String: URL] = [:]
         var offline: [String: String] = [:]
         var accessLost: [String: String] = [:]
@@ -3276,15 +3284,24 @@ final class LibraryAccessCoordinator {
                 }
                 continue
             }
+            let components = location.relativePath.split(separator: "/")
+            guard components.contains("..") == false else { continue }
+            let rootURL = sourceURLs[location.sourceID]
             let volumeIsOffline = isVolumeOffline(
-                location, rootURL: sourceURLs[location.sourceID],
+                location, rootURL: rootURL,
                 mountedVolumeIdentifiers: mountedVolumeIdentifiers, mounts: mounts
             )
-            let components = location.relativePath.split(separator: "/")
-            if activeSourceIDs.contains(location.sourceID), volumeIsOffline == false,
-               let root = sourceURLs[location.sourceID], components.contains("..") == false {
-                if fileURLs[location.videoID] == nil {
-                    fileURLs[location.videoID] = appending(components, to: root)
+            if activeSourceIDs.contains(location.sourceID), volumeIsOffline == false {
+                presentVideoIDs.insert(location.videoID)
+                // Only an address for the file; nothing is read until the check that follows.
+                if fileURLs[location.videoID] == nil, let rootURL,
+                   trash.folder(rootURL, isInTrash: { isURLInTrash($0, trash: trash) }) == false,
+                   mayEnterTrash(components) == false {
+                    fileURLs[location.videoID] = components.isEmpty
+                        ? rootURL
+                        : components.dropLast().reduce(rootURL) {
+                            $0.appendingPathComponent(String($1), isDirectory: true)
+                        }.appendingPathComponent(String(components[components.count - 1]), isDirectory: false)
                 }
             } else if volumeIsOffline {
                 offline[location.videoID] = offline[location.videoID] ?? name
@@ -3294,8 +3311,10 @@ final class LibraryAccessCoordinator {
         }
         return PresumedVideoAccess(
             fileURLs: fileURLs,
-            offlineSourceNames: offline.filter { fileURLs[$0.key] == nil },
-            accessLostSourceNames: accessLost.filter { fileURLs[$0.key] == nil && offline[$0.key] == nil }
+            offlineSourceNames: offline.filter { presentVideoIDs.contains($0.key) == false },
+            accessLostSourceNames: accessLost.filter {
+                presentVideoIDs.contains($0.key) == false && offline[$0.key] == nil
+            }
         )
     }
 
@@ -3913,9 +3932,9 @@ final class LibraryAccessCoordinator {
             )
         }.value
         // Opening, revealing and sharper thumbnails work while the files are being checked.
-        resolvedVideoURLs = presumed.fileURLs
-        offlineSourceNameByVideoID = presumed.offlineSourceNames
-        accessLostSourceNameByVideoID = presumed.accessLostSourceNames
+        resolvedVideoURLs.merge(presumed.fileURLs) { current, _ in current }
+        offlineSourceNameByVideoID.merge(presumed.offlineSourceNames) { current, _ in current }
+        accessLostSourceNameByVideoID.merge(presumed.accessLostSourceNames) { current, _ in current }
     }
 
     /// Removes thumbnails no video uses and keeps the cache within its size, before media
@@ -3926,10 +3945,11 @@ final class LibraryAccessCoordinator {
         let sweep = Task { [database] in
             _ = await previousCleanupTask?.value
             do {
-                let sweepStart = Date()
+                // A thumbnail is saved to the library a moment after its file is written.
+                let cutoff = Date().addingTimeInterval(-Self.unsavedThumbnailAllowance)
                 let referencedThumbnailIDs = try await database.fetchReferencedThumbnailIDs()
                 try await mediaService.removeUnreferencedThumbnails(
-                    retaining: referencedThumbnailIDs, writtenBefore: sweepStart
+                    retaining: referencedThumbnailIDs, writtenBefore: cutoff
                 )
             } catch {
                 AppLogger.library.error(
@@ -3946,6 +3966,18 @@ final class LibraryAccessCoordinator {
         }
         artifactCleanupTask = sweep
         await sweep.value
+    }
+
+    private static let unsavedThumbnailAllowance: TimeInterval = 10 * 60
+
+    private func trimThumbnailCache() async {
+        do {
+            try await mediaService?.pruneCache()
+        } catch {
+            AppLogger.library.error(
+                "Startup thumbnail cache trim failed with category: \(String(describing: type(of: error)), privacy: .public)"
+            )
+        }
     }
 
     private func restoreSupplementalData(
@@ -4140,8 +4172,8 @@ struct DeferredMediaVideos {
     }
 }
 
-/// What launch shows before any file is read: videos in connected folders on mounted drives at
-/// their recorded place, the rest offline or without access.
+/// What launch shows before any video file is checked: videos in connected folders on mounted
+/// drives at their recorded place, the rest offline or without access.
 struct PresumedVideoAccess: Sendable {
     let fileURLs: [String: URL]
     let offlineSourceNames: [String: String]

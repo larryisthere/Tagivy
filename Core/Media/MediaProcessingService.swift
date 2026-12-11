@@ -774,9 +774,10 @@ actor MediaProcessingService {
         )
         for url in urls where url.pathExtension.lowercased() == "jpg" {
             guard identifiers.contains(SkimmingFrames.thumbnailID(ofCacheFile: url)) == false else { continue }
-            if let cutoff,
-               let written = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
-               written >= cutoff { continue }
+            if let cutoff {
+                guard let written = try? url.resourceValues(forKeys: [.contentModificationDateKey])
+                    .contentModificationDate, written < cutoff else { continue }
+            }
             try fileManager.removeItem(at: url)
         }
     }
