@@ -121,7 +121,14 @@ final class LaunchPerformanceTests: XCTestCase {
         timeEach("fallbackPathKey") { _ = fallbackPathKey(for: $0) }
         timeEach("homeDirectory") { _ in _ = FileManager.default.homeDirectoryForCurrentUser }
         timeEach("pathComponents") { _ = $0.pathComponents }
-        timeEach("mountedVolumes") { _ in }
+        let probe = CloudPlaceholderProbe()
+        timeEach("CloudPlaceholderProbe") { _ = probe.isPlaceholder(at: $0) }
+        let trash = TrashDirectories()
+        timeEach("isURLInTrash shared") { _ = LibraryAccessCoordinator.isURLInTrash($0, trash: trash) }
+        timeEach("appending 2 components") {
+            _ = library.mediaRoot.appendingPathComponent("Shoot 001", isDirectory: true)
+                .appendingPathComponent($0.lastPathComponent)
+        }
 
         // First window contents.
         let tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)

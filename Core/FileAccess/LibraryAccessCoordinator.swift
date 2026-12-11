@@ -3485,7 +3485,7 @@ final class LibraryAccessCoordinator {
         return mounts.isMounted(String(components[1])) == false
     }
 
-    nonisolated private static func isURLInTrash(_ url: URL, trash: TrashDirectories = TrashDirectories()) -> Bool {
+    nonisolated static func isURLInTrash(_ url: URL, trash: TrashDirectories = TrashDirectories()) -> Bool {
         let candidate = url.standardizedFileURL
         let path = candidate.path
         if let trashPath = trash.directory(for: candidate)?.path, isPath(path, inside: trashPath) {
