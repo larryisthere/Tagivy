@@ -40,7 +40,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private var isRestoringExpansion = false
     /// Reloading the outline ends any inline editing; that is not the user finishing the name.
     private var isReloadingOutline = false
-    private var hasDeferredOutlineRefresh = false
+    /// A library update that arrived while a name was being typed, applied once the name is resolved.
+    private var deferredOutlineRefresh: DeferredOutlineRefresh?
     private var pendingRootTagDraft: SidebarDraftTagNode?
     private var isResolvingRootTagDraft = false
     private var inlineRenameTarget: SidebarInlineRenameTarget?
@@ -233,18 +234,24 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         rollsCounts: Bool = true
     ) {
         loadViewIfNeeded()
+        let update = DeferredOutlineRefresh(selection: selection, quietly: quietly, rollsCounts: rollsCounts)
         guard isEditingInlineName == false else {
-            hasDeferredOutlineRefresh = true
+            deferredOutlineRefresh = deferredOutlineRefresh?.merged(with: update) ?? update
             return
         }
-        hasDeferredOutlineRefresh = false
-        let previousCounts = rollsCounts ? visibleTrailingTexts() : nil
+        deferredOutlineRefresh = nil
+        applyOutlineRefresh(update)
+    }
+
+    private func applyOutlineRefresh(_ update: DeferredOutlineRefresh) {
+        let previousCounts = update.rollsCounts ? visibleTrailingTexts() : nil
         rebuildNodes()
-        isRestoringSelection = quietly
-        defer { isRestoringSelection = false }
+        let wasRestoringSelection = isRestoringSelection
+        isRestoringSelection = wasRestoringSelection || update.quietly
+        defer { isRestoringSelection = wasRestoringSelection }
         let scrollOrigin = outlineView.enclosingScrollView?.contentView.bounds.origin
         reloadOutline()
-        restoreSelection(selection)
+        restoreSelection(update.selection)
         restoreScrollOrigin(scrollOrigin)
         if let previousCounts { showTrailingTexts(rollingFrom: previousCounts) }
     }
@@ -254,8 +261,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private func refreshOutlineIfDeferred() {
-        guard hasDeferredOutlineRefresh, isEditingInlineName == false else { return }
-        refreshOutline(restoringSelection: selectedItemKeys())
+        guard let update = deferredOutlineRefresh, isEditingInlineName == false else { return }
+        deferredOutlineRefresh = nil
+        applyOutlineRefresh(update)
     }
 
     func selectScanResults() {
@@ -1215,10 +1223,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         view.window?.makeFirstResponder(outlineView)
         let selection = selectedItemKeys()
         pendingRootTagDraft = nil
-        hasDeferredOutlineRefresh = false
-        rebuildNodes()
-        reloadOutline()
-        restoreSelection(selection)
+        if deferredOutlineRefresh != nil {
+            refreshOutlineIfDeferred()
+        } else {
+            rebuildNodes()
+            reloadOutline()
+            restoreSelection(selection)
+        }
         isResolvingRootTagDraft = false
 
         guard let cleanName = name?.trimmingCharacters(in: .whitespacesAndNewlines),
@@ -2041,5 +2052,21 @@ private final class TagActionContext: NSObject {
         self.tags = tags
         self.value = value
         self.target = target
+    }
+}
+
+/// Updates deferred while a name is typed are applied as one: the selection from before the first
+/// of them, quiet only if every one was, and counts rolling if any of them rolled.
+private struct DeferredOutlineRefresh {
+    let selection: Set<SidebarSelectionKey>
+    let quietly: Bool
+    let rollsCounts: Bool
+
+    func merged(with later: DeferredOutlineRefresh) -> DeferredOutlineRefresh {
+        DeferredOutlineRefresh(
+            selection: selection,
+            quietly: quietly && later.quietly,
+            rollsCounts: rollsCounts || later.rollsCounts
+        )
     }
 }
