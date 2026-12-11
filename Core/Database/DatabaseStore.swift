@@ -3302,7 +3302,7 @@ actor DatabaseStore {
         return tags
     }
 
-    func fetchSmartCollections(libraryID: String) throws -> [SmartCollectionRecord] {
+    func fetchCollections(libraryID: String) throws -> [CollectionRecord] {
         try prepareIfNeeded()
         let statement = try prepare(
             """
@@ -3315,7 +3315,7 @@ actor DatabaseStore {
         defer { sqlite3_finalize(statement) }
         bindText(libraryID, to: 1, in: statement)
 
-        var records: [SmartCollectionRecord] = []
+        var records: [CollectionRecord] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             guard
                 let id = text(at: 0, in: statement),
@@ -3326,7 +3326,7 @@ actor DatabaseStore {
             else {
                 throw DatabaseError.statementFailed
             }
-            records.append(SmartCollectionRecord(
+            records.append(CollectionRecord(
                 id: id,
                 libraryID: storedLibraryID,
                 name: name,
@@ -3339,7 +3339,7 @@ actor DatabaseStore {
         return records
     }
 
-    func saveSmartCollection(_ record: SmartCollectionRecord) throws {
+    func saveCollection(_ record: CollectionRecord) throws {
         try prepareIfNeeded()
         let cleanName = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanName.isEmpty == false else { throw DatabaseError.statementFailed }
@@ -3371,7 +3371,7 @@ actor DatabaseStore {
         }
     }
 
-    func deleteSmartCollection(id: String) throws {
+    func deleteCollection(id: String) throws {
         try prepareIfNeeded()
         let statement = try prepare("DELETE FROM smart_collections WHERE id = ?")
         defer { sqlite3_finalize(statement) }

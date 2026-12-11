@@ -436,7 +436,7 @@ final class VideoResolutionTests: XCTestCase {
     }
 
     func testTagSmartCollectionAndExplicitVideosResolveAlike() async throws {
-        let collection = SmartCollectionRecord(
+        let collection = CollectionRecord(
             id: "trips",
             libraryID: LibraryRecord.primaryID,
             name: "旅行",
@@ -447,10 +447,10 @@ final class VideoResolutionTests: XCTestCase {
         )
 
         let byTag = try await resolve([.tags([trip])])
-        let bySmartCollection = try await resolve([.smartCollection(collection)])
+        let byCollection = try await resolve([.collection(collection)])
         let byVideos = try await resolve([.videos([local, cloud, drive, gone])])
 
-        XCTAssertEqual(bySmartCollection, byTag)
+        XCTAssertEqual(byCollection, byTag)
         XCTAssertEqual(byVideos, byTag)
     }
 

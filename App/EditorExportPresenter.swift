@@ -9,7 +9,7 @@ final class EditorExportPresenter {
         switch scope {
         case let .tags(tags):
             tags.count == 1 ? tags[0].name : String(localized: .exportEditorSelectedTagsName(tags.count))
-        case let .smartCollection(collection):
+        case let .collection(collection):
             collection.name
         case let .videos(videos):
             String(localized: .exportEditorSelectionName(videos.count))

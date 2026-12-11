@@ -368,7 +368,7 @@ struct LibraryQueryRequest: Equatable, Sendable {
     let rule: LibraryQueryRule
 }
 
-struct SmartCollectionRecord: Codable, Equatable, Identifiable, Sendable {
+struct CollectionRecord: Codable, Equatable, Identifiable, Sendable {
     let id: String
     let libraryID: String
     var name: String
@@ -379,7 +379,7 @@ struct SmartCollectionRecord: Codable, Equatable, Identifiable, Sendable {
     var videoCount: Int? = nil
 }
 
-func normalizedSmartCollectionName(_ name: String) -> String {
+func normalizedCollectionName(_ name: String) -> String {
     name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         .trimmingCharacters(in: .whitespacesAndNewlines)
 }

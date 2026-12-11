@@ -1489,11 +1489,11 @@ final class DatabaseStoreTests: XCTestCase {
             let satisfied = try await condition()
             XCTAssertTrue(satisfied)
         }
-        func collections() async throws -> [SmartCollectionRecord] {
-            try await store.fetchSmartCollections(libraryID: LibraryRecord.primaryID)
+        func collections() async throws -> [CollectionRecord] {
+            try await store.fetchCollections(libraryID: LibraryRecord.primaryID)
         }
-        func created(_ name: String) async throws -> SmartCollectionRecord {
-            var record: SmartCollectionRecord?
+        func created(_ name: String) async throws -> CollectionRecord {
+            var record: CollectionRecord?
             coordinator.createSmartCollection(name: name, rule: .standard) { record = $0 }
             try await settle { record != nil }
             try await settle { coordinator.canUndoLastMutation }
@@ -1509,12 +1509,12 @@ final class DatabaseStoreTests: XCTestCase {
         try await settle { try await collections().isEmpty && coordinator.canUndoLastMutation == false }
 
         let second = try await created("Second")
-        coordinator.updateSmartCollection(id: second.id, name: "Renamed") { _ in }
+        coordinator.updateCollection(id: second.id, name: "Renamed") { _ in }
         try await settle { try await collections().map(\.name) == ["Renamed"] && coordinator.canUndoLastMutation }
         coordinator.undoLastMutation()
         try await settle { try await collections().map(\.name) == ["Second"] }
 
-        coordinator.deleteSmartCollection(id: second.id) { _ in }
+        coordinator.deleteCollection(id: second.id) { _ in }
         try await settle { try await collections().isEmpty && coordinator.canUndoLastMutation }
         coordinator.undoLastMutation()
         try await settle { try await collections().map(\.id) == [second.id] }

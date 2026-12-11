@@ -6,7 +6,7 @@ struct LibraryRuleBarContext {
     var rule: LibraryQueryRule
     let presetSort: LibraryVideoSort?
     let tags: [TagRecord]
-    let smartCollection: SmartCollectionRecord?
+    let collection: CollectionRecord?
     let isDirty: Bool
     let canSaveAsSmartCollection: Bool
     var grouping: VideoGroupingPreference
@@ -39,7 +39,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         rule: .standard,
         presetSort: nil,
         tags: [],
-        smartCollection: nil,
+        collection: nil,
         isDirty: false,
         canSaveAsSmartCollection: true,
         grouping: .standard
@@ -130,7 +130,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         chipStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         actionStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
 
-        let heading = NSTextField(labelWithString: context.smartCollection?.name
+        let heading = NSTextField(labelWithString: context.collection?.name
             ?? String(localized: "filter.heading", defaultValue: "Filter"))
         heading.font = .systemFont(ofSize: 11, weight: .semibold)
         heading.textColor = .secondaryLabelColor
@@ -296,7 +296,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     private func renderActions() {
-        if context.smartCollection != nil, context.isDirty {
+        if context.collection != nil, context.isDirty {
             let status = NSTextField(
                 labelWithString: String(localized: "filter.modified", defaultValue: "Rule Modified")
             )
@@ -315,7 +315,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
                 String(localized: "filter.update", defaultValue: "Update"),
                 action: #selector(updateRule)
             ))
-        } else if context.smartCollection == nil {
+        } else if context.collection == nil {
             let clearTitle = String(
                 localized: "filter.clearTooltip",
                 defaultValue: "Clear search, filters, and sort"

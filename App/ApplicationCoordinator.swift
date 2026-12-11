@@ -116,24 +116,24 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                 completion: completion
             )
         },
-        onUpdateSmartCollection: { [weak self] id, name, rule, completion in
+        onUpdateCollection: { [weak self] id, name, rule, completion in
             guard let coordinator = self?.libraryAccessCoordinator else {
                 completion(nil)
                 return
             }
-            coordinator.updateSmartCollection(
+            coordinator.updateCollection(
                 id: id,
                 name: name,
                 rule: rule,
                 completion: completion
             )
         },
-        onDeleteSmartCollection: { [weak self] id, completion in
+        onDeleteCollection: { [weak self] id, completion in
             guard let coordinator = self?.libraryAccessCoordinator else {
                 completion(false)
                 return
             }
-            coordinator.deleteSmartCollection(
+            coordinator.deleteCollection(
                 id: id,
                 completion: completion
             )
@@ -359,8 +359,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.removeShortcut = { [weak self] in
             self?.shortcutBindings().shortcut(forAction: #selector(MainMenuActions.removeSelectedVideos))
         }
-        libraryAccessCoordinator?.onSmartCollectionsChanged = { [weak self] collections in
-            self?.libraryViewController.setSmartCollections(collections)
+        libraryAccessCoordinator?.onCollectionsChanged = { [weak self] collections in
+            self?.libraryViewController.setCollections(collections)
         }
         libraryAccessCoordinator?.onTagAssignmentsChanged = { [weak self] in
             self?.libraryViewController.refreshTagAssignments()
