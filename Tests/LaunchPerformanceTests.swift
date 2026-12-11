@@ -36,14 +36,8 @@ final class LaunchPerformanceTests: XCTestCase {
             lastPhase = phase
             phaseStart = clock.now
         }
-        var firstVideosAt: ContinuousClock.Instant?
-        var publishedCount = 0
-        coordinator.onVideosChanged = { videos, _ in
-            if firstVideosAt == nil {
-                firstVideosAt = clock.now
-                publishedCount = videos.count
-            }
-        }
+        var publications: [(at: ContinuousClock.Instant, count: Int)] = []
+        coordinator.onVideosChanged = { videos, _ in publications.append((clock.now, videos.count)) }
         var countsAt: ContinuousClock.Instant?
         coordinator.onSidebarFilterCountsChanged = { _ in countsAt = countsAt ?? clock.now }
         var tagsAt: ContinuousClock.Instant?
@@ -63,9 +57,10 @@ final class LaunchPerformanceTests: XCTestCase {
         XCTAssertTrue(finished)
         report("restore-total", clock.now - restoreStart)
         if let tagsAt { report("restore-to-tags", tagsAt - restoreStart) }
-        if let firstVideosAt { report("restore-to-first-videos", firstVideosAt - restoreStart) }
+        for (index, publication) in publications.enumerated() {
+            report("restore-to-videos #\(index + 1) (\(publication.count) videos)", publication.at - restoreStart)
+        }
         if let countsAt { report("restore-to-sidebar-counts", countsAt - restoreStart) }
-        print("LAUNCH-BENCH published videos: \(publishedCount)")
 
         // Main-actor work that keeps running after restore (media queue, relocation watching).
         var probes: [Duration] = []
@@ -135,6 +130,7 @@ final class LaunchPerformanceTests: XCTestCase {
             contentRect: CGRect(x: 0, y: 0, width: 1400, height: 900),
             styleMask: [.titled, .resizable], backing: .buffered, defer: false
         )
+        window.isReleasedWhenClosed = false
         window.contentViewController = split
         window.setContentSize(NSSize(width: 1400, height: 900))
         window.layoutIfNeeded()

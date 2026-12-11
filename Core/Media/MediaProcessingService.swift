@@ -181,7 +181,6 @@ actor MediaProcessingService {
             .appendingPathComponent("Thumbnails", isDirectory: true)
         self.maximumCacheBytes = maximumCacheBytes
         try fileManager.createDirectory(at: thumbnailDirectory, withIntermediateDirectories: true)
-        try Self.prune(directory: thumbnailDirectory, maximumBytes: maximumCacheBytes, fileManager: fileManager)
     }
 
     func hasLocalMedia(at url: URL) -> Bool {
@@ -807,6 +806,24 @@ enum VideoCloudReadiness {
 
     static func isPlaceholder(status: URLUbiquitousItemDownloadingStatus?, dataless: Bool) -> Bool {
         dataless || status == .notDownloaded
+    }
+}
+
+/// Checks many files for cloud placeholders, asking for download status only in folders that sync.
+/// The status lookup costs about a tenth of a millisecond per file; a sync service owns whole
+/// folders, so a file present on disk in a folder whose files do not sync is never a placeholder.
+final class CloudPlaceholderProbe {
+    private var syncsByFolder: [String: Bool] = [:]
+
+    func isPlaceholder(at url: URL) -> Bool {
+        var metadata = stat()
+        let exists = lstat(url.path, &metadata) == 0
+        if exists, (metadata.st_flags & UInt32(SF_DATALESS)) != 0 { return true }
+        let folder = url.deletingLastPathComponent().path
+        if exists, syncsByFolder[folder] == false { return false }
+        let values = try? url.resourceValues(forKeys: [.isUbiquitousItemKey, .ubiquitousItemDownloadingStatusKey])
+        if exists, let syncs = values?.isUbiquitousItem { syncsByFolder[folder] = syncs }
+        return VideoCloudReadiness.isPlaceholder(status: values?.ubiquitousItemDownloadingStatus, dataless: false)
     }
 }
 
