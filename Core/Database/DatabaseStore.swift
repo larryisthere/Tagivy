@@ -1320,10 +1320,8 @@ actor DatabaseStore {
         }
     }
 
-    /// Drops where this same file used to be in the source, as after a rename. Other copies of the
-    /// video in the source are separate files and stay.
-    /// Drops the video's earlier paths in this source that the file moved from. A path still found in
-    /// this scan is another copy, even when the volume gives no file identity to tell them apart.
+    /// Drops where this same file used to be in the source, as after a rename. A path without a file
+    /// identity that this scan still finds is another copy, since nothing shows it is the same file.
     private func removeOtherLocations(
         videoID: String,
         sourceID: String,
@@ -1332,7 +1330,8 @@ actor DatabaseStore {
     ) throws {
         let lookup = try prepare(
             """
-            SELECT relative_path FROM video_locations
+            SELECT relative_path, volume_identifier IS NULL OR file_resource_identifier IS NULL
+            FROM video_locations
             WHERE video_id = ? AND source_id = ? AND relative_path != ? AND requires_recovery_verification = 0
               AND (volume_identifier IS NULL OR file_resource_identifier IS NULL
                    OR (volume_identifier IS ? AND file_resource_identifier IS ?))
@@ -1346,7 +1345,9 @@ actor DatabaseStore {
         bindData(video.fileResourceIdentifier, to: 5, in: lookup)
         var movedFromPaths: [String] = []
         while sqlite3_step(lookup) == SQLITE_ROW {
-            if let path = text(at: 0, in: lookup), discoveredPaths.contains(path) == false {
+            guard let path = text(at: 0, in: lookup) else { continue }
+            let hasNoIdentity = sqlite3_column_int(lookup, 1) != 0
+            if hasNoIdentity == false || discoveredPaths.contains(path) == false {
                 movedFromPaths.append(path)
             }
         }
@@ -2306,8 +2307,6 @@ actor DatabaseStore {
         return (sourceID, relativePath)
     }
 
-    /// The video shows its primary copy's name and file facts, so a later scan of that copy finds
-    /// nothing changed and keeps the video's media.
     /// A primary copy confirmed gone gives way to a copy that is there.
     private func usePresentCopyIfPrimaryIsGone(videoID: String) throws {
         let lookup = try prepare(
@@ -2369,6 +2368,8 @@ actor DatabaseStore {
         }
     }
 
+    /// The video shows its primary copy's name and file facts, so a later scan of that copy finds
+    /// nothing changed and keeps the video's media.
     private func adoptPrimaryLocationFileFacts(videoID: String) throws {
         let lookup = try prepare(
             """

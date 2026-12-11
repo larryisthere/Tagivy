@@ -552,9 +552,11 @@ final class InspectorViewController: NSViewController {
             let copies = await loadVideoCopies(video)
             guard let self, !Task.isCancelled else { return }
             videoCopiesLoadingKey = nil
-            let changed = videoCopiesCache?.copies != copies
+            let previous = videoCopiesCache?.copies ?? []
             videoCopiesCache = (key, copies)
-            guard changed, copies.count > 1, selectedVideo?.id == video.id, mode == .details else { return }
+            // A list already shown is redrawn even when it shrank to one copy, so it doesn't stay stale.
+            guard previous != copies, copies.count > 1 || previous.count > 1,
+                  selectedVideo?.id == video.id, mode == .details else { return }
             renderSelection()
         }
         return shownWhileLoading
