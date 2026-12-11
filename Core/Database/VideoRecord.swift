@@ -97,6 +97,8 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
     let mediaSourceInfo: MediaSourceInfo?
     let contentFingerprint: Data?
     let isCloudPlaceholder: Bool
+    /// Files of this same content the library knows of; more than one are copies of the video.
+    let copyCount: Int
 
     init(
         id: String,
@@ -119,7 +121,8 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
         invalidatedAt: Date? = nil,
         mediaSourceInfo: MediaSourceInfo? = nil,
         contentFingerprint: Data? = nil,
-        isCloudPlaceholder: Bool = false
+        isCloudPlaceholder: Bool = false,
+        copyCount: Int = 1
     ) {
         self.id = id
         self.libraryID = libraryID
@@ -142,6 +145,7 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
         self.mediaSourceInfo = mediaSourceInfo
         self.contentFingerprint = contentFingerprint
         self.isCloudPlaceholder = isCloudPlaceholder
+        self.copyCount = copyCount
     }
 
     var accessPresentation: VideoThumbnailStatus {
@@ -174,7 +178,8 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
             invalidatedAt: invalidatedAt,
             mediaSourceInfo: mediaSourceInfo,
             contentFingerprint: contentFingerprint,
-            isCloudPlaceholder: isCloudPlaceholder
+            isCloudPlaceholder: isCloudPlaceholder,
+            copyCount: copyCount
         )
     }
 }
@@ -306,6 +311,11 @@ struct RemovedVideoLocation: Equatable, Sendable {
     let fallbackPathKey: Data?
     let lastKnownPath: String?
     var requiresRecoveryVerification: Bool = false
+    var volumeIdentifier: Data?
+    var fileResourceIdentifier: Data?
+    var fileSize: Int64?
+    var modificationDate: Date?
+    var isPrimary = false
 }
 
 struct RemovedVideoTagRelation: Equatable, Sendable {
@@ -318,4 +328,24 @@ struct VideoRemovalSnapshot: Equatable, Sendable {
     let videos: [RemovedVideoRecord]
     let locations: [RemovedVideoLocation]
     let tagRelations: [RemovedVideoTagRelation]
+}
+
+/// One file of a video, as Details lists it.
+struct VideoCopy: Equatable, Sendable {
+    enum Status: Equatable, Sendable {
+        case available
+        /// On a drive that isn't connected; nothing is wrong.
+        case notConnected
+        /// Tagivy can no longer open the folder it is in.
+        case noAccess
+        /// Not where it was, on a drive that is connected.
+        case missing
+    }
+
+    let videoID: String
+    let sourceID: String
+    let relativePath: String
+    let path: String?
+    let isPrimary: Bool
+    let status: Status
 }

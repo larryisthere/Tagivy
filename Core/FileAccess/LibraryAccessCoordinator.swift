@@ -3903,6 +3903,128 @@ final class LibraryAccessCoordinator {
     }
 }
 
+extension LibraryAccessCoordinator {
+    /// The video's files for Details, primary first, one row per file even where two sources reach
+    /// it. Reads only this video's files.
+    func videoCopies(for video: VideoRecord) async -> [VideoCopy] {
+        guard let locations = try? await database.fetchVideoLocations(includeUnavailable: true, videoID: video.id)
+        else { return [] }
+        let sourceURLs = knownSourceURLs
+        let activeSourceIDs = Set(resources.keys)
+        return await Task.detached(priority: .userInitiated) {
+            Self.videoCopies(locations: locations, sourceURLs: sourceURLs, activeSourceIDs: activeSourceIDs)
+        }.value
+    }
+
+    nonisolated static func videoCopies(
+        locations: [VideoLocationRecord],
+        sourceURLs: [String: URL],
+        activeSourceIDs: Set<String>
+    ) -> [VideoCopy] {
+        let mountedVolumes = mountedVolumeIdentifiers()
+        var shownPaths = Set<String>()
+        var copies: [VideoCopy] = []
+        for location in locations {
+            let rootURL = sourceURLs[location.sourceID]
+            let url = rootURL.flatMap { fileURL(sourceURL: $0, relativePath: location.relativePath) }
+            if rootURL != nil, url == nil { continue }
+            let path = location.requiresRecoveryVerification
+                ? location.lastKnownPath
+                : url?.path ?? location.lastKnownPath
+            guard shownPaths.insert(path ?? location.sourceID + "/" + location.relativePath).inserted else { continue }
+            let isOffline: Bool
+            if let lastKnownPath = location.lastKnownPath, !lastKnownPath.hasPrefix("/Volumes/") {
+                isOffline = false
+            } else if let volumeIdentifier = location.volumeIdentifier {
+                isOffline = mountedVolumes.contains(volumeIdentifier) == false
+            } else {
+                isOffline = (path.map { URL(fileURLWithPath: $0) } ?? rootURL).map(isOnUnmountedExternalVolume) ?? false
+            }
+            let status: VideoCopy.Status
+            if isOffline {
+                status = .notConnected
+            } else if location.requiresRecoveryVerification || activeSourceIDs.contains(location.sourceID) == false {
+                status = .noAccess
+            } else if let url, FileManager.default.fileExists(atPath: url.path), isURLInTrash(url) == false {
+                status = .available
+            } else {
+                status = .missing
+            }
+            copies.append(VideoCopy(
+                videoID: location.videoID,
+                sourceID: location.sourceID,
+                relativePath: location.relativePath,
+                path: path,
+                isPrimary: location.isPrimary,
+                status: status
+            ))
+        }
+        return copies
+    }
+
+    /// The file URL of a copy that can be shown in Finder now.
+    func fileURL(for copy: VideoCopy) -> URL? {
+        guard copy.status == .available, let path = copy.path else { return nil }
+        return URL(fileURLWithPath: path)
+    }
+
+    func setPrimaryCopy(_ copy: VideoCopy, completion: @escaping (Bool) -> Void) {
+        mutateCopies(of: copy.videoID, completion: completion) { database in
+            try await database.setPrimaryLocation(
+                videoID: copy.videoID,
+                sourceID: copy.sourceID,
+                relativePath: copy.relativePath
+            )
+            return true
+        }
+    }
+
+    /// Forgets a copy of the video; its file stays where it is.
+    func removeCopy(_ copy: VideoCopy, completion: @escaping (Bool) -> Void) {
+        mutateCopies(of: copy.videoID, completion: completion) { database in
+            try await database.removeLocation(
+                videoID: copy.videoID,
+                sourceID: copy.sourceID,
+                relativePath: copy.relativePath
+            )
+        }
+    }
+
+    /// Changes which files a video has, after queued tag work, then checks only that video's files.
+    private func mutateCopies(
+        of videoID: String,
+        completion: @escaping (Bool) -> Void,
+        change: @escaping (DatabaseStore) async throws -> Bool
+    ) {
+        guard recoveryTask == nil else {
+            completion(false)
+            return
+        }
+        let previousTask = tagMutationTask
+        pendingTagMutationCount += 1
+        tagMutationTask = Task { [weak self] in
+            _ = await previousTask?.value
+            guard let self else { return }
+            defer { pendingTagMutationCount -= 1 }
+            do {
+                guard try await change(database) else {
+                    completion(false)
+                    return
+                }
+                try await refreshResolvedVideoURLs(onlyVideoIDs: [videoID])
+                try await refreshVisibleVideosNow()
+                completion(true)
+            } catch {
+                AppLogger.database.error(
+                    "Video copy change failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+                onOperationError?(String(localized: "error.videoCopies", defaultValue: "The video’s copies couldn’t be changed."))
+                completion(false)
+            }
+        }
+    }
+}
+
 struct RecoveryStatus: Equatable {
     var candidateCount = 0
     var running = false

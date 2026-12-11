@@ -460,6 +460,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         updateGridEmptyContent()
         sidebarFilterCounts = counts
         sidebarViewController.setFilterCounts(counts)
+        inspectorViewController.refreshVideoCopies()
         updateToolbarState()
         if !isShowingScanResults, selectedSmartCollection == nil,
            !isPresetVisible(currentBaseFilter) {
@@ -1696,6 +1697,26 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     var captureInfo: ((VideoRecord) async -> VideoCaptureInfo?)? {
         get { inspectorViewController.loadCaptureInfo }
         set { inspectorViewController.loadCaptureInfo = newValue }
+    }
+
+    var videoCopies: ((VideoRecord) async -> [VideoCopy])? {
+        get { inspectorViewController.loadVideoCopies }
+        set { inspectorViewController.loadVideoCopies = newValue }
+    }
+
+    var onRevealCopy: ((VideoCopy) -> Void)? {
+        get { inspectorViewController.onRevealCopy }
+        set { inspectorViewController.onRevealCopy = newValue }
+    }
+
+    var onSetPrimaryCopy: ((VideoCopy, @escaping (Bool) -> Void) -> Void)? {
+        get { inspectorViewController.onSetPrimaryCopy }
+        set { inspectorViewController.onSetPrimaryCopy = newValue }
+    }
+
+    var onRemoveCopy: ((VideoCopy, @escaping (Bool) -> Void) -> Void)? {
+        get { inspectorViewController.onRemoveCopy }
+        set { inspectorViewController.onRemoveCopy = newValue }
     }
 
     /// The codecs of the library's videos, which a codec filter offers.

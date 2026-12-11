@@ -3194,6 +3194,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         refreshPictureAspect()
         filenameLabel.stringValue = video.filename
         thumbnailView.setDuration(video.duration, fallback: video.fileExtension.uppercased())
+        thumbnailView.setCopyCount(video.copyCount)
     }
 
     func setShowsFileNames(_ showsFileNames: Bool) {
@@ -3285,6 +3286,7 @@ private final class VideoThumbnailView: NSView {
     private let skimmingView = SkimmingFrameView()
     private let infoShade = NSView()
     private let portraitIcon = NSImageView()
+    private let copiesIcon = NSImageView()
     private let timeLabel = NSTextField(labelWithString: "")
     private let timeGroup = NSStackView()
     private var duration: Double?
@@ -3315,6 +3317,18 @@ private final class VideoThumbnailView: NSView {
             fade.fillMode = .backwards
             layer.add(fade, forKey: "infoAfterZoom")
         }
+    }
+
+    /// Marks a video the library has more than one file of.
+    func setCopyCount(_ count: Int) {
+        copiesIcon.isHidden = count < 2
+        guard count > 1 else { return }
+        let label = String(
+            format: String(localized: "grid.copies", defaultValue: "%lld Copies"),
+            count
+        )
+        copiesIcon.toolTip = label
+        copiesIcon.setAccessibilityLabel(label)
     }
 
     func setDuration(_ duration: Double?, fallback: String) {
@@ -3480,6 +3494,11 @@ private final class VideoThumbnailView: NSView {
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        copiesIcon.image = NSImage(systemSymbolName: "square.on.square", accessibilityDescription: nil)
+        copiesIcon.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
+        copiesIcon.contentTintColor = .white
+        copiesIcon.isHidden = true
+        timeGroup.addArrangedSubview(copiesIcon)
         timeGroup.addArrangedSubview(portraitIcon)
         timeGroup.addArrangedSubview(timeLabel)
         timeGroup.translatesAutoresizingMaskIntoConstraints = false

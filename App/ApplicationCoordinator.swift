@@ -279,6 +279,21 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.captureInfo = { [weak self] video in
             await self?.libraryAccessCoordinator?.captureInfo(for: video)
         }
+        libraryViewController.videoCopies = { [weak self] video in
+            await self?.libraryAccessCoordinator?.videoCopies(for: video) ?? []
+        }
+        libraryViewController.onRevealCopy = { [weak self] copy in
+            guard let url = self?.libraryAccessCoordinator?.fileURL(for: copy) else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+        libraryViewController.onSetPrimaryCopy = { [weak self] copy, completion in
+            guard let coordinator = self?.libraryAccessCoordinator else { return completion(false) }
+            coordinator.setPrimaryCopy(copy, completion: completion)
+        }
+        libraryViewController.onRemoveCopy = { [weak self] copy, completion in
+            guard let coordinator = self?.libraryAccessCoordinator else { return completion(false) }
+            coordinator.removeCopy(copy, completion: completion)
+        }
         libraryViewController.videoCodecTags = { [weak self] in
             await self?.libraryAccessCoordinator?.videoCodecTags() ?? []
         }
