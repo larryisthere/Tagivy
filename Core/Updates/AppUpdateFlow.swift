@@ -49,11 +49,6 @@ enum AppUpdateMenuCommand: Equatable, Sendable {
     case preparing
     case relaunchToInstall
     case installing
-
-    /// Only checking and relaunching are actions; the rest report progress.
-    var isAction: Bool {
-        self == .checkForUpdates || self == .relaunchToInstall
-    }
 }
 
 /// Where an update Sparkle presents already is.
@@ -111,16 +106,18 @@ struct AppUpdateFlow: Equatable, Sendable {
         status = .preparing(version: version ?? "")
     }
 
-    /// Sparkle finished a background cycle. A check or download that ended without an update to offer goes away.
-    mutating func backgroundCycleFinished() {
-        guard isBackgroundSession else { return }
-        isBackgroundSession = false
+    /// Sparkle finished an update cycle. Busy states that nothing else ended go away; a successful
+    /// install quits the app first, so a cycle that ends while installing means the install failed.
+    mutating func cycleFinished(withError: Bool) {
         switch status {
-        case .checkingInBackground, .downloading, .preparing:
-            status = .idle
+        case .checking, .checkingInBackground, .downloading, .preparing, .installing:
+            status = userChoseInstall && withError ? .failed : .idle
         default:
             break
         }
+        isBackgroundSession = false
+        isUserInitiatedCheck = false
+        userChoseInstall = false
     }
 
     /// Sparkle presents an update. Background and user checks behave the same:

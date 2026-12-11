@@ -117,7 +117,6 @@ final class AppUpdateFlowTests: XCTestCase {
         ]
         for (status, command) in expected {
             XCTAssertEqual(status.menuCommand, command, "\(status)")
-            XCTAssertEqual(command.isAction, command == .checkForUpdates || command == .relaunchToInstall)
         }
     }
 
@@ -127,7 +126,7 @@ final class AppUpdateFlowTests: XCTestCase {
         XCTAssertEqual(flow.status, .checkingInBackground)
         XCTAssertFalse(flow.status.showsInSidebar)
 
-        flow.backgroundCycleFinished()
+        flow.cycleFinished(withError: false)
         XCTAssertEqual(flow.status, .idle)
     }
 
@@ -143,7 +142,7 @@ final class AppUpdateFlowTests: XCTestCase {
         XCTAssertEqual(flow.status, .preparing(version: "1.0.19 Beta 8"))
 
         flow.readyToInstallOnQuit(version: "1.0.19 Beta 8")
-        flow.backgroundCycleFinished()
+        flow.cycleFinished(withError: false)
         XCTAssertEqual(flow.status, .readyToRelaunch(version: "1.0.19 Beta 8"))
     }
 
@@ -151,20 +150,23 @@ final class AppUpdateFlowTests: XCTestCase {
         var flow = AppUpdateFlow()
         flow.backgroundCheckStarted()
         flow.backgroundDownloadStarted(version: "1.0.19")
-        flow.failed()
+        flow.cycleFinished(withError: true)
         XCTAssertEqual(flow.status, .idle)
+    }
 
-        flow.backgroundCheckStarted()
-        flow.backgroundDownloadStarted(version: "1.0.19")
-        flow.backgroundCycleFinished()
-        XCTAssertEqual(flow.status, .idle)
+    func testFailedInstallAfterRelaunchClickIsReported() {
+        var flow = AppUpdateFlow()
+        flow.readyToInstallOnQuit(version: "1.0.19")
+        XCTAssertTrue(flow.userChoseToInstall())
+        flow.installing()
+        flow.cycleFinished(withError: true)
+        XCTAssertEqual(flow.status, .failed)
     }
 
     func testBackgroundCallbacksLeaveUserSessionsAlone() {
         var flow = AppUpdateFlow()
         flow.userCheckStarted()
         flow.backgroundDownloadStarted(version: "1.0.19")
-        flow.backgroundCycleFinished()
         XCTAssertEqual(flow.status, .checking)
 
         flow.updateFound(version: "1.0.19", stage: .notDownloaded)

@@ -212,7 +212,7 @@ extension AppUpdateController: SPUUpdaterDelegate {
     }
 
     func updater(_ updater: SPUUpdater, didFinishUpdateCycleFor updateCheck: SPUUpdateCheck, error: (any Error)?) {
-        if updateCheck == .updatesInBackground { flow.backgroundCycleFinished() }
+        flow.cycleFinished(withError: error != nil)
     }
 }
 
