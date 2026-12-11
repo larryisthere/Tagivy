@@ -2150,7 +2150,21 @@ final class DatabaseStoreTests: XCTestCase {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }
         let store = try DatabaseStore(databaseURL: fixture.databaseURL)
-        let ids = try await importSeparately(["A/1.mp4", "A/2.mp4", "A/3.mp4"], into: store)
+        // Built inline: this test runs on the main actor, and the shared async helpers would send `self` off it.
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "A"))
+        var ids: [String] = []
+        for (index, path) in ["A/1.mp4", "A/2.mp4", "A/3.mp4"].enumerated() {
+            let result = try await store.importVideos(
+                sourceID: "source-a",
+                discoveredVideos: [makeDiscoveredVideo(
+                    path: path, size: 10, volumeIdentifier: Data("volume".utf8),
+                    fileResourceIdentifier: Data(path.utf8)
+                )],
+                importedAt: Date(timeIntervalSince1970: TimeInterval(100 + index))
+            )
+            ids.append(try XCTUnwrap(result.addedVideoIDs.first))
+        }
         let coordinator = LibraryAccessCoordinator(database: store)
         func settle(_ condition: () async throws -> Bool) async throws {
             var attempts = 0
@@ -2162,7 +2176,14 @@ final class DatabaseStoreTests: XCTestCase {
             XCTAssertTrue(satisfied)
         }
         func members(_ id: String) async throws -> [String] {
-            try await videoIDs(inCollection: id, in: store)
+            try await store.fetchVideos(
+                libraryID: LibraryRecord.primaryID,
+                query: LibraryQueryRequest(
+                    baseFilter: .collection(id),
+                    temporaryFilenameSearch: "",
+                    rule: LibraryQueryRule(sort: .standard)
+                )
+            ).map(\.id)
         }
 
         var created: CollectionRecord?
