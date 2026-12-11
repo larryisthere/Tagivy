@@ -148,6 +148,10 @@ final class LaunchPerformanceTests: XCTestCase {
         window.layoutIfNeeded()
         report("ui setTags", clock.now - start)
         start = clock.now
+        split.setTags(tags)
+        window.layoutIfNeeded()
+        report("ui setTags again", clock.now - start)
+        start = clock.now
         split.setVideos(videos, queryGeneration: 0)
         window.layoutIfNeeded()
         window.displayIfNeeded()

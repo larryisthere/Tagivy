@@ -823,8 +823,8 @@ enum VideoCloudReadiness {
 }
 
 /// Checks many files for cloud placeholders, asking for download status only in folders that sync.
-/// The status lookup costs about a tenth of a millisecond per file; a sync service owns whole
-/// folders, so a file present on disk in a folder whose files do not sync is never a placeholder.
+/// The status lookup costs about a tenth of a millisecond per file. A sync service owns whole
+/// folders, so once a video present on disk has no download status, its sibling videos have none.
 final class CloudPlaceholderProbe {
     private var syncsByFolder: [String: Bool] = [:]
 
@@ -833,15 +833,11 @@ final class CloudPlaceholderProbe {
         let exists = lstat(url.path, &metadata) == 0
         if exists, (metadata.st_flags & UInt32(SF_DATALESS)) != 0 { return true }
         let folder = url.deletingLastPathComponent().path
-        if exists {
-            if syncsByFolder[folder] == nil,
-               let syncs = (try? url.resourceValues(forKeys: [.isUbiquitousItemKey]))?.isUbiquitousItem {
-                syncsByFolder[folder] = syncs
-            }
-            if syncsByFolder[folder] == false { return false }
-        }
-        let values = try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey])
-        return VideoCloudReadiness.isPlaceholder(status: values?.ubiquitousItemDownloadingStatus, dataless: false)
+        if exists, syncsByFolder[folder] == false { return false }
+        let status = (try? url.resourceValues(forKeys: [.ubiquitousItemDownloadingStatusKey]))?
+            .ubiquitousItemDownloadingStatus
+        if exists, syncsByFolder[folder] == nil { syncsByFolder[folder] = status != nil }
+        return VideoCloudReadiness.isPlaceholder(status: status, dataless: false)
     }
 }
 
