@@ -14,6 +14,7 @@ import AppKit
     func findDuplicateVideos()
     func mergeAllDuplicateVideos()
     func createRootTag()
+    func newCollection()
     func saveAsSmartCollection()
 
     func undoLastMutation()
@@ -26,6 +27,8 @@ import AppKit
     func copySelectedVideoPaths()
     func copySelectedVideoFilenames()
     func addTagsToSelectedVideos()
+    func addSelectedVideosToCollection(_ sender: NSMenuItem)
+    func removeSelectedVideosFromCollection()
     func exportSelectedVideosToEditor(_ sender: NSMenuItem)
     func removeSelectedVideos()
 
@@ -52,8 +55,44 @@ import AppKit
     func showLibraryWindow()
 }
 
+/// Lists the manual collections in Video > Add to Collection each time it opens.
+@MainActor
+final class CollectionMenuFiller: NSObject, NSMenuDelegate {
+    private weak var target: MainMenuActions?
+
+    init(target: MainMenuActions?) {
+        self.target = target
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let collections = MainMenu.manualCollections()
+        for collection in collections {
+            let item = NSMenuItem(
+                title: collection.name,
+                action: #selector(MainMenuActions.addSelectedVideosToCollection(_:)),
+                keyEquivalent: ""
+            )
+            item.target = target
+            item.representedObject = collection.id
+            item.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        if collections.isEmpty == false { menu.addItem(.separator()) }
+        let newItem = NSMenuItem(
+            title: String(localized: "collection.new", defaultValue: "New Collection"),
+            action: #selector(MainMenuActions.newCollection),
+            keyEquivalent: ""
+        )
+        newItem.target = target
+        menu.addItem(newItem)
+    }
+}
+
 @MainActor
 enum MainMenu {
+    static var manualCollections: () -> [CollectionRecord] = { [] }
+
     /// ⌘= for Zoom In, a hidden second key next to the ⌘+ the menu shows.
     static let zoomInAlias = KeyShortcut(key: "=", modifiers: [.command])
 
@@ -181,6 +220,13 @@ enum MainMenu {
             "n", [.command, .shift],
             target: target
         ))
+        // Takes the videos selected in the grid, as New Album does in Photos.
+        menu.addItem(item(
+            String(localized: "collection.new", defaultValue: "New Collection"),
+            #selector(MainMenuActions.newCollection),
+            "n",
+            target: target
+        ))
         menu.addItem(item(
             String(localized: "filter.saveSmartCollection", defaultValue: "Save as Smart Collection…"),
             #selector(MainMenuActions.saveAsSmartCollection),
@@ -261,6 +307,23 @@ enum MainMenu {
             String(localized: "menu.video.addTags", defaultValue: "Add Tags"),
             #selector(MainMenuActions.addTagsToSelectedVideos),
             "k",
+            target: target
+        ))
+        let addToCollection = NSMenuItem(
+            title: String(localized: "collection.addVideos", defaultValue: "Add to Collection"),
+            action: nil,
+            keyEquivalent: ""
+        )
+        let collectionMenu = NSMenu(title: addToCollection.title)
+        let filler = CollectionMenuFiller(target: target)
+        collectionMenu.delegate = filler
+        // The menu holds its delegate weakly; the item keeps it.
+        addToCollection.representedObject = filler
+        addToCollection.submenu = collectionMenu
+        menu.addItem(addToCollection)
+        menu.addItem(item(
+            String(localized: "collection.removeVideos", defaultValue: "Remove from Collection"),
+            #selector(MainMenuActions.removeSelectedVideosFromCollection),
             target: target
         ))
         let exportItem = EditorExportMenu.item(

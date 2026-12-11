@@ -37,7 +37,7 @@ struct LibraryImportSummary: Equatable, Sendable {
 enum VideoScope: Equatable, Sendable {
     /// Tags chosen together; an export makes each its own bin.
     case tags([TagRecord])
-    case smartCollection(SmartCollectionRecord)
+    case collection(CollectionRecord)
     case videos([VideoRecord])
 }
 
@@ -70,7 +70,13 @@ struct ResolvedVideos: Equatable, Sendable {
                 for tag in tags {
                     candidates += try await fetch(request(LibraryQueryRule(requiredTagIDs: [tag.id])))
                 }
-            case let .smartCollection(collection):
+            case let .collection(collection) where collection.kind == .manual:
+                candidates += try await fetch(LibraryQueryRequest(
+                    baseFilter: .collection(collection.id),
+                    temporaryFilenameSearch: "",
+                    rule: LibraryQueryRule(sort: .collectionOrder)
+                ))
+            case let .collection(collection):
                 candidates += try await fetch(request(collection.rule))
             case let .videos(videos):
                 candidates += videos
@@ -214,13 +220,49 @@ private enum LastUndoMutation {
     case tag(TagMutationUndoID)
     case videoRemoval(VideoRemovalSnapshot)
     case duplicateMerge([VideoMergeSnapshot])
-    case smartCollection
+    case collection
 }
 
-/// What undoing a smart filter change writes back.
-private enum SmartCollectionRestore: Sendable {
+/// What undoing a collection change writes back.
+enum CollectionAddition: Equatable {
+    case added([String])
+    case alreadyIn
+    case failed
+}
+
+private enum CollectionChange {
+    case changed(CollectionRestore)
+    case unchanged
+    case failed
+
+    var didChange: Bool {
+        if case .changed = self { true } else { false }
+    }
+}
+
+private enum CollectionRestore: Sendable {
     case remove(id: String)
-    case save(SmartCollectionRecord)
+    /// A collection as it was; a deleted manual collection comes back with its videos.
+    case save(CollectionRecord, memberships: [CollectionMembership])
+    /// Videos just added to a manual collection.
+    case removeVideos(collectionID: String, videoIDs: [String])
+    /// Videos just taken out of a manual collection, with their places.
+    case restoreMemberships([CollectionMembership])
+}
+
+extension CollectionRecord {
+    /// The library query that lists the collection's videos as its own row shows them.
+    var videoQuery: LibraryQueryRequest {
+        switch kind {
+        case .smart:
+            LibraryQueryRequest(baseFilter: .all, temporaryFilenameSearch: "", rule: rule)
+        case .manual:
+            LibraryQueryRequest(
+                baseFilter: .collection(id), temporaryFilenameSearch: "",
+                rule: LibraryQueryRule(sort: .collectionOrder)
+            )
+        }
+    }
 }
 
 private enum RelinkConfirmationChoice {
@@ -427,13 +469,13 @@ final class LibraryAccessCoordinator {
     private var deferredMediaVideos = DeferredMediaVideos()
     private var cloudPlaceholderURLs: [String: URL] = [:]
     private var queryTask: Task<Void, Never>?
-    private var smartCollectionTask: Task<Void, Never>?
+    private var collectionTask: Task<Void, Never>?
     private var tagMutationTask: Task<Void, Never>?
     private var pendingTagMutationCount = 0
-    private var pendingSmartCollectionMutationCount = 0
+    private var pendingCollectionMutationCount = 0
     private var tagStateRevision = 0
     private var tags: [TagRecord] = []
-    private var smartCollections: [SmartCollectionRecord] = []
+    private var collections: [CollectionRecord] = []
     private var currentFilter: LibraryFilter = .all
     private var currentSearch = ""
     private var currentRule = LibraryQueryRule.standard
@@ -447,7 +489,7 @@ final class LibraryAccessCoordinator {
     var onImportStateChanged: ((LibraryImportState) -> Void)?
     var onScanStateChanged: ((LibraryScanState) -> Void)?
     var onTagsChanged: (([TagRecord]) -> Void)?
-    var onSmartCollectionsChanged: (([SmartCollectionRecord]) -> Void)?
+    var onCollectionsChanged: (([CollectionRecord]) -> Void)?
     var onTagAssignmentsChanged: (() -> Void)?
     var onError: ((String) -> Void)?
     /// Last startup-restore step reached; logged when restore fails so the failing statement can be identified.
@@ -463,7 +505,7 @@ final class LibraryAccessCoordinator {
     var onUndoHistoryChanged: (() -> Void)?
 
     var canUndoLastMutation: Bool {
-        pendingTagMutationCount == 0 && pendingSmartCollectionMutationCount == 0 && undoManager.canUndo
+        pendingTagMutationCount == 0 && pendingCollectionMutationCount == 0 && undoManager.canUndo
     }
 
     var onVideoRemovalRestored: (([String]) -> Void)?
@@ -772,7 +814,7 @@ final class LibraryAccessCoordinator {
                     didFailSupplementalRead = true
                 }
                 if await restoreSupplementalData("smart-collections", operation: {
-                    try await refreshSmartCollections(libraryID: LibraryRecord.primaryID)
+                    try await refreshCollections(libraryID: LibraryRecord.primaryID)
                 }) == false { didFailSupplementalRead = true }
                 if await restoreSupplementalData("recovery-candidates", operation: refreshRecoveryCandidates) == false {
                     didFailSupplementalRead = true
@@ -1571,11 +1613,11 @@ final class LibraryAccessCoordinator {
     func createSmartCollection(
         name: String,
         rule: LibraryQueryRule,
-        completion: @escaping (SmartCollectionRecord?) -> Void
+        completion: @escaping (CollectionRecord?) -> Void
     ) {
         let now = Date()
-        let nextOrder = (smartCollections.map(\.sortOrder).max() ?? -1) + 1
-        let record = SmartCollectionRecord(
+        let nextOrder = (collections.map(\.sortOrder).max() ?? -1) + 1
+        let record = CollectionRecord(
             id: UUID().uuidString,
             libraryID: LibraryRecord.primaryID,
             name: name,
@@ -1584,20 +1626,87 @@ final class LibraryAccessCoordinator {
             createdAt: now,
             updatedAt: now
         )
-        mutateSmartCollection(restore: .remove(id: record.id)) { database in
-            try await database.saveSmartCollection(record)
-        } completion: { [weak self] succeeded in
-            completion(succeeded ? self?.smartCollections.first(where: { $0.id == record.id }) : nil)
+        mutateCollection { database in
+            try await database.saveCollection(record)
+            return .remove(id: record.id)
+        } completion: { [weak self] outcome in
+            completion(outcome.didChange ? self?.collections.first(where: { $0.id == record.id }) : nil)
         }
     }
 
-    func updateSmartCollection(
+    /// A new manual collection holding these videos, in this order.
+    func createManualCollection(
+        name: String,
+        videoIDs: [String],
+        completion: @escaping (CollectionRecord?) -> Void
+    ) {
+        let now = Date()
+        let nextOrder = (collections.map(\.sortOrder).max() ?? -1) + 1
+        let record = CollectionRecord(
+            id: UUID().uuidString,
+            libraryID: LibraryRecord.primaryID,
+            name: name,
+            kind: .manual,
+            rule: .standard,
+            sortOrder: nextOrder,
+            createdAt: now,
+            updatedAt: now
+        )
+        var seen = Set<String>()
+        let memberships = videoIDs.filter { seen.insert($0).inserted }.enumerated().map { index, videoID in
+            CollectionMembership(collectionID: record.id, videoID: videoID, position: Double(index), addedAt: now)
+        }
+        mutateCollection { database in
+            // Named here, after earlier changes are written, so two quick creates never pick the same name.
+            var named = record
+            let existing = try await database.fetchCollections(libraryID: record.libraryID).map(\.name)
+            named.name = CollectionNaming.uniqueName(name, existing: existing)
+            try await database.saveCollection(named, memberships: memberships)
+            return .remove(id: record.id)
+        } completion: { [weak self] outcome in
+            completion(outcome.didChange ? self?.collections.first(where: { $0.id == record.id }) : nil)
+        }
+    }
+
+    /// Adds videos at the end of a manual collection; videos already in it stay where they are.
+    func addVideos(_ videoIDs: [String], toCollection collectionID: String, completion: @escaping (CollectionAddition) -> Void = { _ in }) {
+        guard collections.contains(where: { $0.id == collectionID && $0.kind == .manual }), videoIDs.isEmpty == false else {
+            completion(.failed)
+            return
+        }
+        mutateCollection { database in
+            let added = try await database.addVideos(videoIDs, toCollection: collectionID)
+            return added.isEmpty ? nil : .removeVideos(collectionID: collectionID, videoIDs: added)
+        } completion: { outcome in
+            switch outcome {
+            case let .changed(.removeVideos(_, added)): completion(.added(added))
+            case .unchanged: completion(.alreadyIn)
+            case .changed, .failed: completion(.failed)
+            }
+        }
+    }
+
+    /// Takes videos out of a manual collection; the videos stay in the library.
+    func removeVideos(_ videoIDs: [String], fromCollection collectionID: String, completion: @escaping (Bool) -> Void = { _ in }) {
+        guard videoIDs.isEmpty == false else {
+            completion(false)
+            return
+        }
+        mutateCollection { database in
+            let removed = try await database.removeVideos(videoIDs, fromCollection: collectionID)
+            return removed.isEmpty ? nil : .restoreMemberships(removed)
+        } completion: { outcome in
+            completion(outcome.didChange)
+        }
+    }
+
+    func updateCollection(
         id: String,
         name: String? = nil,
         rule: LibraryQueryRule? = nil,
-        completion: @escaping (SmartCollectionRecord?) -> Void
+        completion: @escaping (CollectionRecord?) -> Void
     ) {
-        guard let previous = smartCollections.first(where: { $0.id == id }) else {
+        guard let previous = collections.first(where: { $0.id == id }) else {
             completion(nil)
             return
         }
@@ -1606,86 +1715,104 @@ final class LibraryAccessCoordinator {
         if let rule { record.rule = rule.normalized() }
         record.updatedAt = Date()
         let updated = record
-        mutateSmartCollection(restore: .save(previous)) { database in
-            try await database.saveSmartCollection(updated)
-        } completion: { [weak self] succeeded in
-            completion(succeeded ? self?.smartCollections.first(where: { $0.id == id }) : nil)
+        mutateCollection { database in
+            try await database.saveCollection(updated)
+            return .save(previous, memberships: [])
+        } completion: { [weak self] outcome in
+            completion(outcome.didChange ? self?.collections.first(where: { $0.id == id }) : nil)
         }
     }
 
-    func deleteSmartCollection(id: String, completion: @escaping (Bool) -> Void) {
-        let restore = smartCollections.first(where: { $0.id == id }).map(SmartCollectionRestore.save)
-        mutateSmartCollection(restore: restore) { database in
-            try await database.deleteSmartCollection(id: id)
-        } completion: { succeeded in
-            completion(succeeded)
+    func deleteCollection(id: String, completion: @escaping (Bool) -> Void) {
+        guard let previous = collections.first(where: { $0.id == id }) else {
+            completion(false)
+            return
+        }
+        mutateCollection { database in
+            let memberships = try await database.fetchCollectionMemberships(collectionID: id)
+            try await database.deleteCollection(id: id)
+            return .save(previous, memberships: memberships)
+        } completion: { outcome in
+            completion(outcome.didChange)
         }
     }
 
-    /// Smart filter changes are undoable like tag changes: each replaces the previous undo, so ⌘Z after
-    /// one reverts it and never reaches an earlier, unrelated change.
-    private func mutateSmartCollection(
-        restore: SmartCollectionRestore?,
-        operation: @escaping @Sendable (DatabaseStore) async throws -> Void,
-        completion: @escaping (Bool) -> Void
+    /// Collection changes are undoable like tag changes: each replaces the previous undo, so ⌘Z after
+    /// one reverts it and never reaches an earlier, unrelated change. The operation returns what its undo
+    /// writes back, or nil when it changed nothing.
+    private func mutateCollection(
+        operation: @escaping @Sendable (DatabaseStore) async throws -> CollectionRestore?,
+        completion: @escaping (CollectionChange) -> Void
     ) {
         let database = self.database
-        let previousTask = smartCollectionTask
-        pendingSmartCollectionMutationCount += 1
-        smartCollectionTask = Task { [weak self] in
+        let previousTask = collectionTask
+        pendingCollectionMutationCount += 1
+        collectionTask = Task { [weak self] in
             _ = await previousTask?.value
             guard let self else {
-                completion(false)
+                completion(.failed)
                 return
             }
-            defer { pendingSmartCollectionMutationCount -= 1 }
+            defer { pendingCollectionMutationCount -= 1 }
+            let restore: CollectionRestore?
             do {
-                try await operation(database)
+                restore = try await operation(database)
             } catch {
                 AppLogger.database.error(
-                    "Smart collection change failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                    "Collection change failed with category: \(String(describing: type(of: error)), privacy: .public)"
                 )
                 onOperationError?(String(localized: .errorDatabaseOperation))
-                completion(false)
+                completion(.failed)
+                return
+            }
+            // Nothing changed, so an earlier change keeps its undo.
+            guard let restore else {
+                completion(.unchanged)
                 return
             }
             invalidateUndoHistory()
-            if let restore {
-                undoManager.registerUndo(withTarget: self) { target in
-                    target.restoreSmartCollection(restore)
-                }
-                lastUndoMutation = .smartCollection
+            undoManager.registerUndo(withTarget: self) { target in
+                target.restoreCollection(restore)
             }
+            lastUndoMutation = .collection
             do {
-                try await refreshSmartCollections(libraryID: LibraryRecord.primaryID)
+                try await refreshCollections(libraryID: LibraryRecord.primaryID)
+                if case .collection = currentFilter { try await publishVisibleVideosNow() }
             } catch {
                 AppLogger.database.error(
-                    "Smart collection refresh failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                    "Collection refresh failed with category: \(String(describing: type(of: error)), privacy: .public)"
                 )
                 onOperationError?(String(localized: .errorDatabaseOperation))
             }
-            completion(true)
+            completion(.changed(restore))
         }
     }
 
-    private func restoreSmartCollection(_ restore: SmartCollectionRestore) {
+    private func restoreCollection(_ restore: CollectionRestore) {
         let database = self.database
-        let previousTask = smartCollectionTask
-        pendingSmartCollectionMutationCount += 1
-        smartCollectionTask = Task { [weak self] in
+        let previousTask = collectionTask
+        pendingCollectionMutationCount += 1
+        collectionTask = Task { [weak self] in
             _ = await previousTask?.value
             guard let self else { return }
-            defer { pendingSmartCollectionMutationCount -= 1 }
+            defer { pendingCollectionMutationCount -= 1 }
             do {
                 switch restore {
-                case let .remove(id): try await database.deleteSmartCollection(id: id)
-                case let .save(record): try await database.saveSmartCollection(record)
+                case let .remove(id):
+                    try await database.deleteCollection(id: id)
+                case let .save(record, memberships):
+                    try await database.saveCollection(record, memberships: memberships)
+                case let .removeVideos(collectionID, videoIDs):
+                    _ = try await database.removeVideos(videoIDs, fromCollection: collectionID)
+                case let .restoreMemberships(memberships):
+                    try await database.restoreCollectionMemberships(memberships)
                 }
                 invalidateUndoHistory()
-                try await refreshSmartCollections(libraryID: LibraryRecord.primaryID)
+                try await refreshCollections(libraryID: LibraryRecord.primaryID)
+                if case .collection = currentFilter { try await publishVisibleVideosNow() }
             } catch {
                 AppLogger.database.error(
-                    "Smart collection undo failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                    "Collection undo failed with category: \(String(describing: type(of: error)), privacy: .public)"
                 )
                 onOperationError?(String(localized: .errorUndo))
             }
@@ -1809,7 +1936,9 @@ final class LibraryAccessCoordinator {
                 switch scope {
                 case let .tags(tags):
                     grouping = .chosenTags(tags.map(\.id))
-                case .smartCollection, .videos:
+                case let .collection(collection) where collection.kind == .manual:
+                    grouping = .inOrder
+                case .collection, .videos:
                     grouping = .videoTags(untaggedName: String(localized: .libraryUntagged))
                 }
                 let videos = try await resolveVideos(in: [scope])
@@ -2032,7 +2161,7 @@ final class LibraryAccessCoordinator {
                     reportedCompletion = true
                     try await refreshTags(libraryID: LibraryRecord.primaryID)
                     try await refreshSidebarFilterCounts()
-                    try await refreshSmartCollections(libraryID: LibraryRecord.primaryID)
+                    try await refreshCollections(libraryID: LibraryRecord.primaryID)
                     onTagAssignmentsChanged?()
                 } catch {
                     AppLogger.database.error(
@@ -3705,20 +3834,13 @@ final class LibraryAccessCoordinator {
         onTagsChanged?(tags)
     }
 
-    private func refreshSmartCollections(libraryID: String) async throws {
-        smartCollections = try await database.fetchSmartCollections(libraryID: libraryID)
-        for index in smartCollections.indices {
-            let videos = try await database.fetchVideos(
-                libraryID: libraryID,
-                query: LibraryQueryRequest(
-                    baseFilter: .all,
-                    temporaryFilenameSearch: "",
-                    rule: smartCollections[index].rule
-                )
-            )
-            smartCollections[index].videoCount = videos.count
+    private func refreshCollections(libraryID: String) async throws {
+        collections = try await database.fetchCollections(libraryID: libraryID)
+        for index in collections.indices {
+            let videos = try await database.fetchVideos(libraryID: libraryID, query: collections[index].videoQuery)
+            collections[index].videoCount = videos.count
         }
-        onSmartCollectionsChanged?(smartCollections)
+        onCollectionsChanged?(collections)
     }
 
     private func mutateTags(
@@ -3836,7 +3958,7 @@ final class LibraryAccessCoordinator {
     private func refreshVisibleVideosNow() async throws {
         try await publishVisibleVideosNow()
         try await refreshSidebarFilterCounts()
-        try await refreshSmartCollections(libraryID: LibraryRecord.primaryID)
+        try await refreshCollections(libraryID: LibraryRecord.primaryID)
         try await refreshRecoveryCandidates()
     }
 

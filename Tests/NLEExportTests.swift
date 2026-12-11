@@ -134,6 +134,21 @@ final class NLEExportTests: XCTestCase {
         XCTAssertEqual(try XCTUnwrap(plan.clip(id: "sunset")).keywords, ["海边"])
     }
 
+    // A manual collection is a set someone put together; it arrives as one bin in its own order.
+    func testManualCollectionBecomesOneBinInItsOrder() throws {
+        let plan = makePlan(name: "第 3 集", grouping: .inOrder, relations: [
+            ("waves", "people"), ("plain", nil), ("sunset", "coast"),
+        ])
+
+        XCTAssertEqual(plan.name, "第 3 集")
+        XCTAssertEqual(plan.root.name, "第 3 集")
+        XCTAssertEqual(plan.root.bins, [])
+        XCTAssertEqual(plan.root.clipIDs, ["waves", "plain", "sunset"])
+        XCTAssertEqual(plan.clips.map(\.id), ["waves", "plain", "sunset"])
+        XCTAssertEqual(plan.tagBins, [], "No keyword collections either")
+        XCTAssertEqual(try XCTUnwrap(plan.clip(id: "sunset")).tagNames, ["海边"])
+    }
+
     func testSeveralTagsBecomeSiblingBinsAndNestedChoicesAreNotRepeated() throws {
         let plan = makePlan(rootTagIDs: ["people", "travel", "coast"], relations: [
             ("sunset", "coast"), ("family", "people"),
@@ -436,7 +451,7 @@ final class VideoResolutionTests: XCTestCase {
     }
 
     func testTagSmartCollectionAndExplicitVideosResolveAlike() async throws {
-        let collection = SmartCollectionRecord(
+        let collection = CollectionRecord(
             id: "trips",
             libraryID: LibraryRecord.primaryID,
             name: "旅行",
@@ -447,10 +462,10 @@ final class VideoResolutionTests: XCTestCase {
         )
 
         let byTag = try await resolve([.tags([trip])])
-        let bySmartCollection = try await resolve([.smartCollection(collection)])
+        let byCollection = try await resolve([.collection(collection)])
         let byVideos = try await resolve([.videos([local, cloud, drive, gone])])
 
-        XCTAssertEqual(bySmartCollection, byTag)
+        XCTAssertEqual(byCollection, byTag)
         XCTAssertEqual(byVideos, byTag)
     }
 

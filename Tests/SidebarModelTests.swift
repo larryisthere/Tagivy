@@ -18,9 +18,9 @@ final class SidebarModelTests: XCTestCase {
         var createdNames: [String] = []
         let sidebar = SidebarViewController(
             onFilterChanged: { _ in },
-            onSmartCollectionSelected: { _ in },
-            onRenameSmartCollection: { _, _ in },
-            onDeleteSmartCollection: { _ in },
+            onCollectionSelected: { _ in },
+            onRenameCollection: { _, _ in },
+            onDeleteCollection: { _ in },
             onScanResultsSelected: {},
             onCloseScanResults: {},
             onCreateTag: { name, _ in createdNames.append(name) },
@@ -110,7 +110,7 @@ final class SidebarModelTests: XCTestCase {
     }
 
     func testDeleteKeyDeletesOnlyASingleSelectedSmartCollection() {
-        let collection = SmartCollectionRecord(
+        let collection = CollectionRecord(
             id: "collection",
             libraryID: LibraryRecord.primaryID,
             name: "集合",
@@ -119,10 +119,10 @@ final class SidebarModelTests: XCTestCase {
             createdAt: Date(timeIntervalSince1970: 0),
             updatedAt: Date(timeIntervalSince1970: 0)
         )
-        let node = SmartCollectionNode(collection: collection)
+        let node = CollectionNode(collection: collection)
 
-        XCTAssertEqual(SidebarDeletion(selectedItems: [node], allTags: []), .smartCollection(collection))
-        XCTAssertNil(SidebarDeletion(selectedItems: [node, SmartCollectionNode(collection: collection)], allTags: []))
+        XCTAssertEqual(SidebarDeletion(selectedItems: [node], allTags: []), .collection(collection))
+        XCTAssertNil(SidebarDeletion(selectedItems: [node, CollectionNode(collection: collection)], allTags: []))
     }
 
     func testDeleteKeyDeletesNothingForBuiltInRowsOrMixedSelections() {
@@ -189,14 +189,14 @@ final class SidebarModelTests: XCTestCase {
 
         let targets = SidebarTargets(
             clicked: .tag(coast),
-            selection: [.tag(travel), .tag(coast), .tag(people), .smartCollection(favorites)],
+            selection: [.tag(travel), .tag(coast), .tag(people), .collection(favorites)],
             allTags: allTags
         )
 
         XCTAssertEqual(targets.tags.map(\.id), ["travel", "people"], "海边 is inside 旅行, which already includes its videos")
-        XCTAssertEqual(targets.smartCollections.map(\.id), ["favorites"])
+        XCTAssertEqual(targets.collections.map(\.id), ["favorites"])
         XCTAssertEqual(targets.items.count, 4)
-        XCTAssertEqual(targets.scopes, [.tags([travel, people]), .smartCollection(favorites)])
+        XCTAssertEqual(targets.scopes, [.tags([travel, people]), .collection(favorites)])
     }
 
     func testClickedRowOutsideSelectionTargetsOnlyThatRow() {
@@ -207,7 +207,7 @@ final class SidebarModelTests: XCTestCase {
         let targets = SidebarTargets(clicked: .tag(coast), selection: [.tag(travel), .tag(people)], allTags: [travel, coast, people])
 
         XCTAssertEqual(targets.tags.map(\.id), ["coast"])
-        XCTAssertEqual(targets.smartCollections, [])
+        XCTAssertEqual(targets.collections, [])
     }
 
     func testDraggedRowsActOnPreparedVideosRegardlessOfNestedRowsAndOrder() {
@@ -216,15 +216,15 @@ final class SidebarModelTests: XCTestCase {
         let favorites = makeSmartCollection(id: "favorites")
         let allTags = [travel, coast]
 
-        let prepared = SidebarTargets(items: [.tag(travel), .smartCollection(favorites)], allTags: allTags)
-        let dragged = SidebarTargets(items: [.smartCollection(favorites), .tag(coast), .tag(travel)], allTags: allTags)
+        let prepared = SidebarTargets(items: [.tag(travel), .collection(favorites)], allTags: allTags)
+        let dragged = SidebarTargets(items: [.collection(favorites), .tag(coast), .tag(travel)], allTags: allTags)
 
         XCTAssertTrue(prepared.actsOnSameVideos(as: dragged))
         XCTAssertFalse(prepared.actsOnSameVideos(as: SidebarTargets(items: [.tag(travel)], allTags: allTags)))
     }
 
-    private func makeSmartCollection(id: String) -> SmartCollectionRecord {
-        SmartCollectionRecord(
+    private func makeSmartCollection(id: String) -> CollectionRecord {
+        CollectionRecord(
             id: id,
             libraryID: LibraryRecord.primaryID,
             name: id,
@@ -247,6 +247,16 @@ final class SidebarModelTests: XCTestCase {
         context.rule = .standard
         XCTAssertFalse(context.hasUserAddedConditions)
         XCTAssertFalse(context.canSaveRuleAsSmartCollection)
+    }
+
+    func testInAManualCollectionItsOwnOrderIsNoSortAndNameOrderIsOne() {
+        var context = makeRuleBarContext(scopeTitle: "Selects")
+        context.defaultSort = .collectionOrder
+        context.rule.sort = .collectionOrder
+        XCTAssertFalse(context.hasUserAddedConditions)
+
+        context.rule.sort = .standard
+        XCTAssertTrue(context.hasUserAddedConditions)
     }
 
     func testRuleBarFilenameSearchCountsAsUserCondition() {
@@ -279,7 +289,7 @@ final class SidebarModelTests: XCTestCase {
             rule: .standard,
             presetSort: nil,
             tags: [makeTag(id: "tag", name: "标签")],
-            smartCollection: nil,
+            collection: nil,
             isDirty: false,
             canSaveAsSmartCollection: canSaveAsSmartCollection,
             grouping: .standard

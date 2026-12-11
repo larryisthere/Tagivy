@@ -4,7 +4,7 @@ import AppKit
 final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate, NSToolbarItemValidation {
     private enum NavigationTarget {
         case filter(LibraryFilter)
-        case smartCollection(SmartCollectionRecord)
+        case collection(CollectionRecord)
     }
 
     static let toolbarIdentifier = NSToolbar.Identifier("LibraryToolbar")
@@ -66,15 +66,15 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private let onCreateSmartCollection: (
         String,
         LibraryQueryRule,
-        @escaping (SmartCollectionRecord?) -> Void
+        @escaping (CollectionRecord?) -> Void
     ) -> Void
-    private let onUpdateSmartCollection: (
+    private let onUpdateCollection: (
         String,
         String?,
         LibraryQueryRule?,
-        @escaping (SmartCollectionRecord?) -> Void
+        @escaping (CollectionRecord?) -> Void
     ) -> Void
-    private let onDeleteSmartCollection: (String, @escaping (Bool) -> Void) -> Void
+    private let onDeleteCollection: (String, @escaping (Bool) -> Void) -> Void
     private let onEndVideoRemovalUndo: () -> Void
     private let onScanForNewVideos: () -> Void
     private let onChooseAdditionalScanFolders: () -> Void
@@ -97,16 +97,16 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     /// Videos whose removal is confirmed and not yet finished, with how many removals ask for each.
     private var videoIDsBeingRemoved: [String: Int] = [:]
     private var tags: [TagRecord] = []
-    private var smartCollections: [SmartCollectionRecord] = []
+    private var collections: [CollectionRecord] = []
     private var currentBaseFilter: LibraryFilter = .all
     private var temporaryFilenameSearch = ""
     private var currentRule = LibraryQueryRule.standard
     private var currentGrouping = VideoGroupingPreference.persisted()
     private var groupingBeforeRecent: VideoGroupingPreference?
-    private var selectedSmartCollection: SmartCollectionRecord?
+    private var selectedCollection: CollectionRecord?
     private var pendingNavigationTarget: NavigationTarget?
     private var isPresentingSmartCollectionAlert = false
-    private var dropsConditionsOfRemovedSmartCollection = false
+    private var dropsConditionsOfRemovedCollection = false
     private var pendingVideoRevealRequest: VideoRevealRequest?
     private var resetBrowsingStateForNextVideoUpdate = false
     private var filterQueryGenerations = FilterQueryGenerations()
@@ -158,15 +158,15 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         onCreateSmartCollection: @escaping (
             String,
             LibraryQueryRule,
-            @escaping (SmartCollectionRecord?) -> Void
+            @escaping (CollectionRecord?) -> Void
         ) -> Void,
-        onUpdateSmartCollection: @escaping (
+        onUpdateCollection: @escaping (
             String,
             String?,
             LibraryQueryRule?,
-            @escaping (SmartCollectionRecord?) -> Void
+            @escaping (CollectionRecord?) -> Void
         ) -> Void,
-        onDeleteSmartCollection: @escaping (String, @escaping (Bool) -> Void) -> Void,
+        onDeleteCollection: @escaping (String, @escaping (Bool) -> Void) -> Void,
         onCreateTag: @escaping (String, String?) -> Void,
         onRenameTag: @escaping (TagRecord, String) -> Void,
         onDeleteTags: @escaping ([TagRecord]) -> Void,
@@ -180,8 +180,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     ) {
         self.onQueryChanged = onQueryChanged
         self.onCreateSmartCollection = onCreateSmartCollection
-        self.onUpdateSmartCollection = onUpdateSmartCollection
-        self.onDeleteSmartCollection = onDeleteSmartCollection
+        self.onUpdateCollection = onUpdateCollection
+        self.onDeleteCollection = onDeleteCollection
         self.onEndVideoRemovalUndo = onEndVideoRemovalUndo
         self.onScanForNewVideos = onScanForNewVideos
         self.onChooseAdditionalScanFolders = onChooseAdditionalScanFolders
@@ -208,9 +208,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         inspectorViewController = inspector
         sidebarViewController = SidebarViewController(
             onFilterChanged: { _ in },
-            onSmartCollectionSelected: { _ in },
-            onRenameSmartCollection: { _, _ in },
-            onDeleteSmartCollection: { _ in },
+            onCollectionSelected: { _ in },
+            onRenameCollection: { _, _ in },
+            onDeleteCollection: { _ in },
             onScanResultsSelected: {},
             onCloseScanResults: {},
             onCreateTag: onCreateTag,
@@ -269,14 +269,16 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         sidebarViewController.setNavigationHandlers(
             filter: { [weak self] filter in self?.requestNavigation(to: .filter(filter)) },
-            smartCollection: { [weak self] collection in
-                self?.requestNavigation(to: .smartCollection(collection))
+            collection: { [weak self] collection in
+                self?.requestNavigation(to: collection.kind == .manual
+                    ? .filter(.collection(collection.id))
+                    : .collection(collection))
             },
-            renameSmartCollection: { [weak self] collection, name in
-                self?.renameSmartCollection(collection, to: name)
+            renameCollection: { [weak self] collection, name in
+                self?.renameCollection(collection, to: name)
             },
-            deleteSmartCollection: { [weak self] collection in
-                self?.presentDeleteSmartCollection(collection)
+            deleteCollection: { [weak self] collection in
+                self?.presentDeleteCollection(collection)
             },
             scanResults: { [weak self] in self?.showCurrentScanResults() },
             closeScanResults: { [weak self] in self?.onClearScanResults() }
@@ -292,6 +294,22 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         scanResultsViewController.onSelectionChanged = { [weak self] candidates in
             self?.inspectorViewController.setScannedCandidates(candidates)
+        }
+        sidebarViewController.onAddVideosToCollection = { [weak self] collection, videoIDs in
+            self?.onAddVideosToCollection(collection, videoIDs)
+        }
+        videoGridViewController.manualCollections = { [weak self] in self?.manualCollections ?? [] }
+        videoGridViewController.currentManualCollection = { [weak self] in self?.currentManualCollection }
+        videoGridViewController.onAddSelectionToCollection = { [weak self] collectionID in
+            guard let self else { return }
+            if let collectionID {
+                addSelectedVideos(toCollectionID: collectionID)
+            } else {
+                createCollection()
+            }
+        }
+        videoGridViewController.onRemoveSelectionFromCollection = { [weak self] in
+            self?.removeSelectedVideosFromCollection()
         }
         configureRuleBarCallbacks()
     }
@@ -462,7 +480,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         sidebarViewController.setFilterCounts(counts)
         inspectorViewController.refreshVideoCopies()
         updateToolbarState()
-        if !isShowingScanResults, selectedSmartCollection == nil,
+        if !isShowingScanResults, selectedCollection == nil,
            !isPresetVisible(currentBaseFilter) {
             // The preset emptied because of what was just done in it, such as removing its last videos,
             // so the result and its Undo stay offered in All Videos.
@@ -702,7 +720,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     var canSaveAsSmartCollection: Bool {
         guard canUseRuleCommands else { return false }
-        if selectedSmartCollection != nil { return smartCollectionIsDirty }
+        if selectedCollection != nil { return smartCollectionIsDirty }
         return ruleBarContext.canSaveRuleAsSmartCollection
     }
 
@@ -733,7 +751,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         transitionGrouping(to: .filter(filter))
         currentBaseFilter = filter
-        selectedSmartCollection = nil
+        selectedCollection = nil
         sidebarViewController.selectFilter(filter)
         updateContext(for: filter)
         updateInspectorBrowsingContext()
@@ -764,10 +782,10 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         updateWindowTitle()
     }
 
-    func setSmartCollections(_ collections: [SmartCollectionRecord]) {
-        smartCollections = collections
+    func setCollections(_ collections: [CollectionRecord]) {
+        self.collections = collections
         var needsQuery = false
-        if let selected = selectedSmartCollection {
+        if let selected = selectedCollection {
             if let updated = collections.first(where: { $0.id == selected.id }) {
                 // An undo can put back the saved rule; follow it unless the filter has unsaved edits.
                 if currentRule.normalized() == selected.rule.normalized(),
@@ -775,32 +793,43 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                     currentRule = updated.rule
                     needsQuery = true
                 }
-                selectedSmartCollection = updated
+                selectedCollection = updated
                 if updated.name != selected.name { setContextTitle(updated.name, tagID: nil) }
             } else {
                 // Gone, for example by undoing its creation: show All Videos; an undo keeps its conditions
                 // unsaved, a delete drops them.
-                if dropsConditionsOfRemovedSmartCollection {
+                if dropsConditionsOfRemovedCollection {
                     currentRule = .standard
                     setTemporaryFilenameSearch("", applyQuery: false)
                 }
-                dropsConditionsOfRemovedSmartCollection = false
-                selectedSmartCollection = nil
+                dropsConditionsOfRemovedCollection = false
+                selectedCollection = nil
                 currentBaseFilter = .all
                 updateContext(for: .all)
                 updateInspectorBrowsingContext()
                 needsQuery = true
             }
         }
-        sidebarViewController.setSmartCollections(collections)
-        if selectedSmartCollection == nil, needsQuery { sidebarViewController.selectFilter(.all) }
+        if case let .collection(collectionID) = currentBaseFilter, selectedCollection == nil {
+            if let shown = collections.first(where: { $0.id == collectionID }) {
+                if shown.name != contextTitle { setContextTitle(shown.name, tagID: nil) }
+            } else {
+                // Deleted, or its creation undone: show All Videos, as for a smart collection.
+                currentBaseFilter = .all
+                updateContext(for: .all)
+                updateInspectorBrowsingContext()
+                needsQuery = true
+            }
+        }
+        sidebarViewController.setCollections(collections)
+        if selectedCollection == nil, needsQuery { sidebarViewController.selectFilter(currentBaseFilter) }
         refreshRuleBar()
         if needsQuery { applyCurrentQuery() }
     }
 
     private var smartCollectionIsDirty: Bool {
-        guard let selectedSmartCollection else { return false }
-        return currentRule.normalized() != selectedSmartCollection.rule.normalized()
+        guard let selectedCollection else { return false }
+        return currentRule.normalized() != selectedCollection.rule.normalized()
     }
 
     private func configureRuleBarCallbacks() {
@@ -815,7 +844,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         ruleBarViewController.onClearRules = { [weak self] in
             guard let self else { return }
-            currentRule = .standard
+            currentRule = LibraryQueryRule(sort: defaultSort)
             setTemporaryFilenameSearch("", applyQuery: false)
             refreshRuleBar()
             applyCurrentQuery()
@@ -824,8 +853,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             self?.presentSaveSmartCollection()
         }
         ruleBarViewController.onRevert = { [weak self] in
-            guard let self, let selectedSmartCollection else { return }
-            currentRule = selectedSmartCollection.rule
+            guard let self, let selectedCollection else { return }
+            currentRule = selectedCollection.rule
             refreshRuleBar()
             applyCurrentQuery()
         }
@@ -845,13 +874,14 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     private func updateGridEmptyContent() {
         let rule = currentRule.normalized()
-        let hasConstraints = currentBaseFilter != .all || selectedSmartCollection != nil
-            || !temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        let narrowsResults = !temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !rule.conditions.isEmpty || !rule.requiredConditions.isEmpty
             || !rule.requiredTagIDs.isEmpty || !rule.filenameContains.isEmpty
+        let hasConstraints = currentBaseFilter != .all || selectedCollection != nil || narrowsResults
         videoGridViewController.setEmptyContent(
             .resolve(libraryAvailable: isLibraryAvailable, hasConstraints: hasConstraints,
-                     libraryCount: libraryVideoCount)
+                     libraryCount: libraryVideoCount,
+                     showsWholeManualCollection: currentManualCollection != nil && narrowsResults == false)
         )
     }
 
@@ -862,12 +892,13 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     private var ruleBarContext: LibraryRuleBarContext {
         LibraryRuleBarContext(
-            scopeTitle: selectedSmartCollection == nil ? currentScopeTitle : nil,
+            scopeTitle: selectedCollection == nil ? currentScopeTitle : nil,
             temporarySearch: temporaryFilenameSearch,
             rule: currentRule,
-            presetSort: selectedSmartCollection == nil ? currentBaseFilter.presetSort : nil,
+            presetSort: selectedCollection == nil ? currentBaseFilter.presetSort : nil,
+            defaultSort: defaultSort,
             tags: tags,
-            smartCollection: selectedSmartCollection,
+            collection: selectedCollection,
             isDirty: smartCollectionIsDirty,
             canSaveAsSmartCollection: canSaveCurrentContext,
             grouping: currentGrouping
@@ -875,8 +906,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     private var canSaveCurrentContext: Bool {
-        selectedSmartCollection != nil
-            || (currentBaseFilter != .unavailable && currentBaseFilter != .duplicates)
+        if selectedCollection != nil { return true }
+        switch currentBaseFilter {
+        case .unavailable, .duplicates, .collection: return false
+        case .all, .untagged, .recent, .tag, .tags: return true
+        }
     }
 
     private var currentScopeTitle: String? {
@@ -895,13 +929,32 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             String(localized: "library.unavailable", defaultValue: "Unavailable Videos")
         case .duplicates:
             String(localized: "library.duplicates", defaultValue: "Duplicate Videos")
+        case let .collection(collectionID):
+            collections.first(where: { $0.id == collectionID })?.name
+        }
+    }
+
+    /// Scan results shown over a collection leave its sort alone.
+    private var defaultSort: LibraryVideoSort {
+        guard selectedCollection == nil, case .collection = currentBaseFilter else { return .standard }
+        return .collectionOrder
+    }
+
+    /// Without a chosen sort, a manual collection shows its own order; that order means nothing elsewhere.
+    private func adaptSortToCurrentContext() {
+        if currentRule.sort == .standard || currentRule.sort.key == .collectionOrder {
+            currentRule.sort = defaultSort
         }
     }
 
     private func applyCurrentQuery(debounce: Bool = false) {
+        if defaultSort != .collectionOrder, currentRule.sort.key == .collectionOrder {
+            currentRule.sort = .standard
+            refreshRuleBar()
+        }
         onQueryChanged(
             LibraryQueryRequest(
-                baseFilter: selectedSmartCollection == nil ? currentBaseFilter : .all,
+                baseFilter: selectedCollection == nil ? currentBaseFilter : .all,
                 temporaryFilenameSearch: temporaryFilenameSearch,
                 rule: currentRule
             ),
@@ -954,9 +1007,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private func isSameNavigationTarget(_ target: NavigationTarget) -> Bool {
         switch target {
         case let .filter(filter):
-            return selectedSmartCollection == nil && currentBaseFilter == filter
-        case let .smartCollection(collection):
-            return selectedSmartCollection?.id == collection.id
+            return selectedCollection == nil && currentBaseFilter == filter
+        case let .collection(collection):
+            return selectedCollection?.id == collection.id
         }
     }
 
@@ -971,7 +1024,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         switch target {
         case let .filter(filter):
             isPendingVideoRevealTarget = pendingVideoRevealRequest?.destination == filter
-        case .smartCollection:
+        case .collection:
             isPendingVideoRevealTarget = false
         }
         if isPendingVideoRevealTarget {
@@ -983,19 +1036,20 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         switch target {
         case let .filter(filter):
-            if selectedSmartCollection != nil {
+            if selectedCollection != nil {
                 currentRule = .standard
             }
-            selectedSmartCollection = nil
+            selectedCollection = nil
             currentBaseFilter = filter
+            adaptSortToCurrentContext()
             sidebarViewController.selectFilter(filter)
             updateContext(for: filter, endsNotificationLifecycle: endsNotificationLifecycle)
-        case let .smartCollection(collection):
-            selectedSmartCollection = collection
+        case let .collection(collection):
+            selectedCollection = collection
             currentBaseFilter = .all
             currentRule = collection.rule
             setTemporaryFilenameSearch("", applyQuery: false)
-            sidebarViewController.selectSmartCollection(id: collection.id)
+            sidebarViewController.selectCollection(id: collection.id)
             setContextTitle(collection.name, tagID: nil)
         }
         updateInspectorBrowsingContext()
@@ -1011,7 +1065,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     var isBrowsingDuplicates: Bool {
-        selectedSmartCollection == nil && currentBaseFilter == .duplicates
+        selectedCollection == nil && currentBaseFilter == .duplicates
     }
 
     var onMergeDuplicates: (([String]) -> Void)? {
@@ -1020,7 +1074,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     private var isBrowsingRecent: Bool {
-        selectedSmartCollection == nil && currentBaseFilter == .recent
+        selectedCollection == nil && currentBaseFilter == .recent
     }
 
     private func transitionGrouping(to target: NavigationTarget) {
@@ -1028,7 +1082,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         switch target {
         case let .filter(filter):
             willBrowseRecent = filter == .recent
-        case .smartCollection:
+        case .collection:
             willBrowseRecent = false
         }
         guard willBrowseRecent != isBrowsingRecent else { return }
@@ -1049,15 +1103,15 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     private func updateInspectorBrowsingContext() {
         inspectorViewController.setBrowsingContext(
-            selectedSmartCollection == nil && currentBaseFilter == .unavailable
+            selectedCollection == nil && currentBaseFilter == .unavailable
                 ? .unavailable
                 : .library
         )
     }
 
     private func restoreCurrentSidebarSelection() {
-        if let selectedSmartCollection {
-            sidebarViewController.selectSmartCollection(id: selectedSmartCollection.id)
+        if let selectedCollection {
+            sidebarViewController.selectCollection(id: selectedCollection.id)
         } else {
             sidebarViewController.selectFilter(currentBaseFilter)
         }
@@ -1080,6 +1134,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             )
         case .duplicates:
             title = String(localized: "library.duplicates", defaultValue: "Duplicate Videos")
+        case let .collection(id):
+            title = collections.first(where: { $0.id == id })?.name
+                ?? String(localized: .libraryAllVideos)
         case let .tag(id):
             title = tags.first(where: { $0.id == id })?.name
                 ?? String(localized: "filter.deletedTag", defaultValue: "Deleted Tag")
@@ -1092,13 +1149,13 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     private func presentSmartCollectionLeaveConfirmation() {
         guard isPresentingSmartCollectionAlert == false,
-              let selectedSmartCollection,
+              let selectedCollection,
               let window = view.window else { return }
         isPresentingSmartCollectionAlert = true
         let alert = NSAlert()
         alert.messageText = String(
             localized: "smartCollection.leave.title",
-            defaultValue: "Save changes to “\(selectedSmartCollection.name)”?"
+            defaultValue: "Save changes to “\(selectedCollection.name)”?"
         )
         alert.informativeText = String(
             localized: "smartCollection.leave.detail",
@@ -1142,7 +1199,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     private func ruleForSavingCurrentContext() -> LibraryQueryRule {
         var rule = currentRule
-        if selectedSmartCollection == nil {
+        if selectedCollection == nil {
             switch currentBaseFilter {
             case let .tag(tagID):
                 rule.requiredTagIDs.append(tagID)
@@ -1152,7 +1209,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 rule.requiredConditions.append(.untagged)
             case .recent:
                 rule.requiredConditions.append(.addedWithinDays(30))
-            case .all, .unavailable, .duplicates:
+            case .all, .unavailable, .duplicates, .collection:
                 break
             }
         }
@@ -1179,7 +1236,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             defaultValue: "The current scope, filename search, filters, and sort order will be saved."
         )
         let field = NSTextField(string: suggestedName
-            ?? selectedSmartCollection.map {
+            ?? selectedCollection.map {
                 String(
                     localized: "smartCollection.copyName",
                     defaultValue: "\($0.name) Copy"
@@ -1193,16 +1250,16 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
             let name = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
-            let normalizedName = normalizedSmartCollectionName(name)
-            let duplicate = smartCollections.contains {
-                normalizedSmartCollectionName($0.name) == normalizedName
+            let normalizedName = normalizedCollectionName(name)
+            let duplicate = collections.contains {
+                normalizedCollectionName($0.name) == normalizedName
             }
             guard name.isEmpty == false, duplicate == false else {
                 let message = name.isEmpty
                     ? String(localized: "smartCollection.name.empty", defaultValue: "Enter a name.")
                     : String(
                         localized: "smartCollection.name.duplicate",
-                        defaultValue: "A smart collection with this name already exists."
+                        defaultValue: "A collection with this name already exists."
                     )
                 DispatchQueue.main.async { [weak self] in
                     self?.presentSaveSmartCollection(
@@ -1215,11 +1272,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             let savedRule = ruleForSavingCurrentContext()
             onCreateSmartCollection(name, savedRule) { [weak self] collection in
                 guard let self, let collection else { return }
-                selectedSmartCollection = collection
+                selectedCollection = collection
                 currentBaseFilter = .all
                 currentRule = collection.rule
                 setTemporaryFilenameSearch("", applyQuery: false)
-                sidebarViewController.selectSmartCollection(id: collection.id)
+                sidebarViewController.selectCollection(id: collection.id)
                 setContextTitle(collection.name, tagID: nil)
                 updateInspectorBrowsingContext()
                 refreshRuleBar()
@@ -1231,12 +1288,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private func updateCurrentSmartCollection(
         completion: ((Bool) -> Void)? = nil
     ) {
-        guard let selectedSmartCollection else {
+        guard let selectedCollection else {
             completion?(false)
             return
         }
-        onUpdateSmartCollection(
-            selectedSmartCollection.id,
+        onUpdateCollection(
+            selectedCollection.id,
             nil,
             currentRule
         ) { [weak self] collection in
@@ -1248,7 +1305,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 completion?(false)
                 return
             }
-            self.selectedSmartCollection = collection
+            self.selectedCollection = collection
             currentRule = collection.rule
             refreshRuleBar()
             applyCurrentQuery()
@@ -1256,18 +1313,18 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
 
-    private func renameSmartCollection(_ collection: SmartCollectionRecord, to name: String) {
-        onUpdateSmartCollection(collection.id, name, nil) { [weak self] updated in
+    private func renameCollection(_ collection: CollectionRecord, to name: String) {
+        onUpdateCollection(collection.id, name, nil) { [weak self] updated in
             guard let self, let updated else { return }
-            if selectedSmartCollection?.id == updated.id {
-                selectedSmartCollection = updated
+            if selectedCollection?.id == updated.id {
+                selectedCollection = updated
                 setContextTitle(updated.name, tagID: nil)
             }
             refreshRuleBar()
         }
     }
 
-    private func presentDeleteSmartCollection(_ collection: SmartCollectionRecord) {
+    private func presentDeleteCollection(_ collection: CollectionRecord) {
         guard let window = view.window else { return }
         let alert = NSAlert()
         alert.messageText = String(
@@ -1286,11 +1343,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         alert.addButton(withTitle: String(localized: .actionCancel))
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
-            if selectedSmartCollection?.id == collection.id {
-                dropsConditionsOfRemovedSmartCollection = true
+            if selectedCollection?.id == collection.id {
+                dropsConditionsOfRemovedCollection = true
             }
-            onDeleteSmartCollection(collection.id) { [weak self] _ in
-                self?.dropsConditionsOfRemovedSmartCollection = false
+            onDeleteCollection(collection.id) { [weak self] _ in
+                self?.dropsConditionsOfRemovedCollection = false
             }
         }
     }
@@ -1301,6 +1358,69 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     var canBeginCreatingRootTag: Bool {
         sidebarViewController.canBeginCreatingRootTag
+    }
+
+    // MARK: Manual collections
+
+    /// A new manual collection, its name then edited in the sidebar.
+    var onCreateManualCollection: (String, [String], @escaping (CollectionRecord?) -> Void) -> Void = { _, _, completion in
+        completion(nil)
+    }
+    var onAddVideosToCollection: (CollectionRecord, [String]) -> Void = { _, _ in }
+    var onRemoveVideosFromCollection: (CollectionRecord, [String]) -> Void = { _, _ in }
+
+    /// Manual collections in sidebar order, which videos can be added to.
+    var manualCollections: [CollectionRecord] {
+        collections.filter { $0.kind == .manual }
+    }
+
+    /// Adding to the collection being shown would change nothing.
+    var collectionsToAddSelectionTo: [CollectionRecord] {
+        manualCollections.filter { $0.id != currentManualCollection?.id }
+    }
+
+    var currentManualCollection: CollectionRecord? {
+        guard selectedCollection == nil, isShowingScanResults == false,
+              case let .collection(collectionID) = currentBaseFilter else { return nil }
+        return collections.first { $0.id == collectionID }
+    }
+
+    var canCreateCollection: Bool {
+        isLibraryAvailable && sidebarViewController.canBeginCreatingRootTag
+    }
+
+    /// New Collection, or New Collection with Selection while videos are selected.
+    var newCollectionTitle: String {
+        hasSelectedVideos
+            ? String(localized: "collection.newWithSelection", defaultValue: "New Collection with Selection")
+            : String(localized: "collection.new", defaultValue: "New Collection")
+    }
+
+    /// Creates a manual collection holding the selected videos, in grid order, and lets its name be typed.
+    func createCollection() {
+        guard canCreateCollection else { return }
+        let videoIDs = hasSelectedVideos ? videoGridViewController.selectedVideos().map(\.id) : []
+        let name = String(localized: "collection.defaultName", defaultValue: "Untitled Collection")
+        onCreateManualCollection(name, videoIDs) { [weak self] collection in
+            guard let self, let collection else { return }
+            if sidebarSplitViewItem?.isCollapsed == true { toggleSidebar() }
+            sidebarViewController.beginRenamingCollection(id: collection.id)
+        }
+    }
+
+    func addSelectedVideos(toCollectionID collectionID: String) {
+        guard hasSelectedVideos,
+              let collection = manualCollections.first(where: { $0.id == collectionID }) else { return }
+        onAddVideosToCollection(collection, videoGridViewController.selectedVideos().map(\.id))
+    }
+
+    var canRemoveSelectedVideosFromCollection: Bool {
+        currentManualCollection != nil && hasSelectedVideos
+    }
+
+    func removeSelectedVideosFromCollection() {
+        guard let collection = currentManualCollection, hasSelectedVideos else { return }
+        onRemoveVideosFromCollection(collection, videoGridViewController.selectedVideos().map(\.id))
     }
 
     func beginCreatingRootTag() {

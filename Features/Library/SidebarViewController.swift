@@ -7,22 +7,22 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private static let tagSortModeDefaultsKey = "sidebar.tagSortMode"
     private static let expandedTagIDsDefaultsKey = "sidebar.expandedTagIDs"
 
-    private static let smartCollectionPasteboardType = NSPasteboard.PasteboardType(
+    private static let collectionPasteboardType = NSPasteboard.PasteboardType(
         "com.larryisthere.tagivy.smart-collection-id"
     )
 
     private let outlineView = SidebarOutlineView()
     private let bottomAccessory = NSStackView()
     private var tags: [TagRecord] = []
-    private var smartCollections: [SmartCollectionRecord] = []
+    private var collections: [CollectionRecord] = []
     private var filterCounts = SidebarFilterCounts.zero
     private var scanResultCount: Int?
     private var scanResultsCloseEnabled = true
     private var groups: [SidebarGroupNode] = []
     private var onFilterChanged: (LibraryFilter) -> Void
-    private var onSmartCollectionSelected: (SmartCollectionRecord) -> Void
-    private var onRenameSmartCollection: (SmartCollectionRecord, String) -> Void
-    private var onDeleteSmartCollection: (SmartCollectionRecord) -> Void
+    private var onCollectionSelected: (CollectionRecord) -> Void
+    private var onRenameCollection: (CollectionRecord, String) -> Void
+    private var onDeleteCollection: (CollectionRecord) -> Void
     private var onScanResultsSelected: () -> Void
     private var onCloseScanResults: () -> Void
     private let onCreateTag: (String, String?) -> Void
@@ -60,6 +60,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
     var resolveVideosInScopes: @MainActor ([VideoScope]) async -> ResolvedVideos = { _ in .empty }
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
+    var onAddVideosToCollection: (CollectionRecord, [String]) -> Void = { _, _ in }
     /// Select All while the sidebar has focus selects the videos in the grid, as in Finder and Photos.
     var canSelectAllVideos: () -> Bool = { false }
     var onSelectAllVideos: () -> Void = {}
@@ -72,9 +73,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     init(
         onFilterChanged: @escaping (LibraryFilter) -> Void,
-        onSmartCollectionSelected: @escaping (SmartCollectionRecord) -> Void,
-        onRenameSmartCollection: @escaping (SmartCollectionRecord, String) -> Void,
-        onDeleteSmartCollection: @escaping (SmartCollectionRecord) -> Void,
+        onCollectionSelected: @escaping (CollectionRecord) -> Void,
+        onRenameCollection: @escaping (CollectionRecord, String) -> Void,
+        onDeleteCollection: @escaping (CollectionRecord) -> Void,
         onScanResultsSelected: @escaping () -> Void,
         onCloseScanResults: @escaping () -> Void,
         onCreateTag: @escaping (String, String?) -> Void,
@@ -86,9 +87,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         onAssignVideos: @escaping (TagRecord, [String]) -> Void
     ) {
         self.onFilterChanged = onFilterChanged
-        self.onSmartCollectionSelected = onSmartCollectionSelected
-        self.onRenameSmartCollection = onRenameSmartCollection
-        self.onDeleteSmartCollection = onDeleteSmartCollection
+        self.onCollectionSelected = onCollectionSelected
+        self.onRenameCollection = onRenameCollection
+        self.onDeleteCollection = onDeleteCollection
         self.onScanResultsSelected = onScanResultsSelected
         self.onCloseScanResults = onCloseScanResults
         self.onCreateTag = onCreateTag
@@ -200,10 +201,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         refreshOutline(restoringSelection: selection)
     }
 
-    func setSmartCollections(_ collections: [SmartCollectionRecord]) {
+    func setCollections(_ collections: [CollectionRecord]) {
         let selection = selectedItemKeys()
-        smartCollections = collections
-        if case let .smartCollection(collectionID) = inlineRenameTarget,
+        self.collections = collections
+        if case let .collection(collectionID) = inlineRenameTarget,
            collections.contains(where: { $0.id == collectionID }) == false {
             clearInlineRenameState()
         }
@@ -307,6 +308,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func selectFilter(_ filter: LibraryFilter) {
         loadViewIfNeeded()
+        if case let .collection(collectionID) = filter {
+            selectCollection(id: collectionID)
+            return
+        }
         guard let row = (0..<outlineView.numberOfRows).first(where: { row in
             (outlineView.item(atRow: row) as? SidebarFilterNode)?.filter == filter
         }) else { return }
@@ -315,10 +320,10 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         isRestoringSelection = false
     }
 
-    func selectSmartCollection(id: String) {
+    func selectCollection(id: String) {
         loadViewIfNeeded()
         guard let row = (0..<outlineView.numberOfRows).first(where: { row in
-            (outlineView.item(atRow: row) as? SmartCollectionNode)?.collection.id == id
+            (outlineView.item(atRow: row) as? CollectionNode)?.collection.id == id
         }) else { return }
         isRestoringSelection = true
         outlineView.selectRowIndexes(IndexSet(integer: row), byExtendingSelection: false)
@@ -327,16 +332,16 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func setNavigationHandlers(
         filter: @escaping (LibraryFilter) -> Void,
-        smartCollection: @escaping (SmartCollectionRecord) -> Void,
-        renameSmartCollection: @escaping (SmartCollectionRecord, String) -> Void,
-        deleteSmartCollection: @escaping (SmartCollectionRecord) -> Void,
+        collection: @escaping (CollectionRecord) -> Void,
+        renameCollection: @escaping (CollectionRecord, String) -> Void,
+        deleteCollection: @escaping (CollectionRecord) -> Void,
         scanResults: @escaping () -> Void,
         closeScanResults: @escaping () -> Void
     ) {
         onFilterChanged = filter
-        onSmartCollectionSelected = smartCollection
-        onRenameSmartCollection = renameSmartCollection
-        onDeleteSmartCollection = deleteSmartCollection
+        onCollectionSelected = collection
+        onRenameCollection = renameCollection
+        onDeleteCollection = deleteCollection
         onScanResultsSelected = scanResults
         onCloseScanResults = closeScanResults
     }
@@ -370,7 +375,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func outlineView(_ outlineView: NSOutlineView, shouldSelectItem item: Any) -> Bool {
         item is SidebarFilterNode
-            || item is SmartCollectionNode
+            || item is CollectionNode
             || item is TagNode
             || item is ScanResultsNode
     }
@@ -386,7 +391,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         ) { [outlineView] row in
             switch outlineView.item(atRow: row) {
             case is TagNode: .tag
-            case is SidebarFilterNode, is SmartCollectionNode, is ScanResultsNode: .other
+            case is SidebarFilterNode, is CollectionNode, is ScanResultsNode: .other
             default: nil
             }
         }
@@ -398,8 +403,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         item: Any
     ) -> Bool {
         if item is SidebarDraftTagNode { return true }
-        if let smartCollection = item as? SmartCollectionNode {
-            return inlineRenameTarget == .smartCollection(smartCollection.collection.id)
+        if let collection = item as? CollectionNode {
+            return inlineRenameTarget == .collection(collection.collection.id)
         }
         if let tag = item as? TagNode { return inlineRenameTarget == .tag(tag.tag.id) }
         return false
@@ -418,8 +423,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             onScanResultsSelected()
             return
         }
-        if let smartCollection = selectedItems.compactMap({ $0 as? SmartCollectionNode }).first {
-            onSmartCollectionSelected(smartCollection.collection)
+        if let collection = selectedItems.compactMap({ $0 as? CollectionNode }).first {
+            onCollectionSelected(collection.collection)
             return
         }
         let selectedTags = selectedItems.compactMap { ($0 as? TagNode)?.tag }
@@ -496,14 +501,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         cell.imageView?.isHidden = false
         cell.imageView?.imageAlignment = .alignCenter
         cell.imageView?.contentTintColor = .secondaryLabelColor
-        cell.smartCollectionActionButton.isHidden = true
-        cell.smartCollectionActionButton.identifier = nil
-        cell.smartCollectionActionButton.target = nil
-        cell.smartCollectionActionButton.action = nil
+        cell.collectionActionButton.isHidden = true
+        cell.collectionActionButton.identifier = nil
+        cell.collectionActionButton.target = nil
+        cell.collectionActionButton.action = nil
         cell.setAccessibilityHelp(nil)
         let showsActionButton: Bool
-        if let smartCollection = item as? SmartCollectionNode {
-            showsActionButton = inlineRenameTarget != .smartCollection(smartCollection.collection.id)
+        if let collection = item as? CollectionNode {
+            showsActionButton = inlineRenameTarget != .collection(collection.collection.id)
         } else {
             showsActionButton = false
         }
@@ -535,9 +540,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                     defaultValue: "Keyboard shortcut: \(shortcutHint)"
                 ))
             }
-        } else if let smartCollection = item as? SmartCollectionNode {
-            let name = smartCollection.collection.name
-            if inlineRenameTarget == .smartCollection(smartCollection.collection.id) {
+        } else if let collection = item as? CollectionNode {
+            let name = collection.collection.name
+            if inlineRenameTarget == .collection(collection.collection.id) {
                 cell.textField?.identifier = SidebarInlineTextField.renameIdentifier
                 cell.textField?.stringValue = inlineRenameName ?? name
                 configureInlineRenameField(cell.textField, action: #selector(commitInlineRename(_:)))
@@ -545,16 +550,16 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
                 cell.textField?.stringValue = name
             }
             cell.imageView?.image = sidebarSymbol(
-                named: "line.3.horizontal.decrease.circle",
+                named: collection.collection.kind == .manual ? "rectangle.stack" : "line.3.horizontal.decrease.circle",
                 description: name
             )
-            if inlineRenameTarget != .smartCollection(smartCollection.collection.id) {
-                cell.smartCollectionActionButton.isHidden = false
-                cell.smartCollectionActionButton.identifier = NSUserInterfaceItemIdentifier(
-                    smartCollection.collection.id
+            if inlineRenameTarget != .collection(collection.collection.id) {
+                cell.collectionActionButton.isHidden = false
+                cell.collectionActionButton.identifier = NSUserInterfaceItemIdentifier(
+                    collection.collection.id
                 )
-                cell.smartCollectionActionButton.target = self
-                cell.smartCollectionActionButton.action = #selector(showSmartCollectionActions(_:))
+                cell.collectionActionButton.target = self
+                cell.collectionActionButton.action = #selector(showCollectionActions(_:))
             }
         } else if let tag = item as? TagNode {
             let name = tag.tag.name
@@ -602,8 +607,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             }
             return String(filter.videoCount)
         }
-        if let smartCollection = item as? SmartCollectionNode {
-            return smartCollection.collection.videoCount.map(String.init)
+        if let collection = item as? CollectionNode {
+            return collection.collection.videoCount.map(String.init)
         }
         if let tag = item as? TagNode {
             return String(tag.tag.videoCount)
@@ -625,8 +630,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
         let pasteboardItem = NSPasteboardItem()
         switch target {
-        case let .smartCollection(collection):
-            pasteboardItem.setString(collection.id, forType: Self.smartCollectionPasteboardType)
+        case let .collection(collection):
+            pasteboardItem.setString(collection.id, forType: Self.collectionPasteboardType)
         case .tag:
             let draggedTags = targetItems(forClickedRow: outlineView.row(forItem: item)).tags
             pasteboardItem.setString(draggedTags.map(\.id).joined(separator: "\n"), forType: Self.tagPasteboardType)
@@ -702,13 +707,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private func targetItem(for item: Any?) -> SidebarTargetItem? {
         if let tag = item as? TagNode { return .tag(tag.tag) }
-        if let smartCollection = item as? SmartCollectionNode { return .smartCollection(smartCollection.collection) }
+        if let collection = item as? CollectionNode { return .collection(collection.collection) }
         return nil
     }
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
         if info.draggingPasteboard.availableType(from: [Self.videoPasteboardType]) != nil,
-           item is TagNode,
+           item is TagNode || (item as? CollectionNode)?.collection.kind == .manual,
            index == NSOutlineViewDropOnItemIndex {
             return .copy
         }
@@ -729,6 +734,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
            index == NSOutlineViewDropOnItemIndex,
            let rawVideoIDs = info.draggingPasteboard.string(forType: Self.videoPasteboardType) {
             onAssignVideos(target.tag, rawVideoIDs.split(separator: "\n").map(String.init))
+            return true
+        }
+        if let target = (item as? CollectionNode)?.collection,
+           target.kind == .manual,
+           index == NSOutlineViewDropOnItemIndex,
+           let rawVideoIDs = info.draggingPasteboard.string(forType: Self.videoPasteboardType) {
+            onAddVideosToCollection(target, rawVideoIDs.split(separator: "\n").map(String.init))
             return true
         }
         guard let rawTagIDs = info.draggingPasteboard.string(forType: Self.tagPasteboardType) else { return false }
@@ -786,8 +798,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     @objc private func beginInlineRenameFromDoubleClick(_ sender: NSOutlineView) {
         guard sender.clickedRow >= 0 else { return }
-        if let collection = (sender.item(atRow: sender.clickedRow) as? SmartCollectionNode)?.collection {
-            beginRenamingSmartCollection(collection)
+        if let collection = (sender.item(atRow: sender.clickedRow) as? CollectionNode)?.collection {
+            beginRenamingCollection(collection)
         } else if let tag = (sender.item(atRow: sender.clickedRow) as? TagNode)?.tag {
             beginRenamingTag(tag)
         }
@@ -795,28 +807,28 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     func menuNeedsUpdate(_ menu: NSMenu) {
         menu.removeAllItems()
-        if let smartCollection = clickedSmartCollection() {
+        if let collection = clickedCollection() {
             let renameItem = NSMenuItem(
                 title: String(localized: "smartCollection.rename.action", defaultValue: "Rename"),
-                action: #selector(renameSmartCollection(_:)),
+                action: #selector(renameCollection(_:)),
                 keyEquivalent: ""
             )
             renameItem.target = self
-            renameItem.representedObject = smartCollection
+            renameItem.representedObject = collection
             let deleteItem = NSMenuItem(
                 title: String(localized: "smartCollection.delete.action", defaultValue: "Delete"),
-                action: #selector(deleteSmartCollection(_:)),
+                action: #selector(deleteCollection(_:)),
                 keyEquivalent: ""
             )
             deleteItem.target = self
-            deleteItem.representedObject = smartCollection
+            deleteItem.representedObject = collection
             menu.addItem(renameItem)
             menu.addItem(.separator())
             menu.addItem(deleteItem)
             menu.addItem(.separator())
             menu.addItem(exportToEditorItem(
-                .smartCollection(smartCollection),
-                hasVideos: smartCollection.videoCount != 0
+                .collection(collection),
+                hasVideos: collection.videoCount != 0
             ))
             return
         }
@@ -983,14 +995,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             ))
         }
         groups.append(library)
-        if smartCollections.isEmpty == false {
+        if collections.isEmpty == false {
             groups.append(SidebarGroupNode(
-                kind: .smartCollections,
-                title: String(
-                    localized: "smartCollection.group",
-                    defaultValue: "Smart Collections"
-                ),
-                children: smartCollections.map(SmartCollectionNode.init)
+                kind: .collections,
+                title: String(localized: "collection.group", defaultValue: "Collections"),
+                children: collections.map(CollectionNode.init)
             ))
         }
         groups.append(
@@ -1243,8 +1252,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         onCreateTag(cleanName, nil)
     }
 
-    private func beginRenamingSmartCollection(_ collection: SmartCollectionRecord) {
-        beginInlineRename(.smartCollection(collection.id), currentName: collection.name)
+    /// Puts a collection's name in an editing field, as right after creating it.
+    func beginRenamingCollection(id: String) {
+        guard let collection = collections.first(where: { $0.id == id }) else { return }
+        beginRenamingCollection(collection)
+    }
+
+    private func beginRenamingCollection(_ collection: CollectionRecord) {
+        beginInlineRename(.collection(collection.id), currentName: collection.name)
     }
 
     private func beginRenamingTag(_ tag: TagRecord) {
@@ -1298,25 +1313,25 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         }
 
         switch target {
-        case let .smartCollection(collectionID):
-            guard let collection = smartCollections.first(where: { $0.id == collectionID }) else {
+        case let .collection(collectionID):
+            guard let collection = collections.first(where: { $0.id == collectionID }) else {
                 finishInlineRename(target)
                 return
             }
-            let normalizedName = normalizedSmartCollectionName(cleanName)
-            let hasDuplicateName = smartCollections.contains { candidate in
+            let normalizedName = normalizedCollectionName(cleanName)
+            let hasDuplicateName = collections.contains { candidate in
                 candidate.id != collection.id
-                    && normalizedSmartCollectionName(candidate.name) == normalizedName
+                    && normalizedCollectionName(candidate.name) == normalizedName
             }
             guard hasDuplicateName == false else {
                 keepInlineRenameActive(message: String(
                     localized: "smartCollection.name.duplicate",
-                    defaultValue: "A smart collection with this name already exists."
+                    defaultValue: "A collection with this name already exists."
                 ))
                 return
             }
             finishInlineRename(target)
-            if cleanName != collection.name { onRenameSmartCollection(collection, cleanName) }
+            if cleanName != collection.name { onRenameCollection(collection, cleanName) }
 
         case let .tag(tagID):
             guard let tag = tags.first(where: { $0.id == tagID }) else {
@@ -1342,7 +1357,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
 
     private func emptyNameMessage(for target: SidebarInlineRenameTarget) -> String {
         switch target {
-        case .smartCollection:
+        case .collection:
             String(localized: "smartCollection.name.empty", defaultValue: "Enter a name.")
         case .tag:
             String(localized: .tagValidationEmpty)
@@ -1424,8 +1439,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private func row(for target: SidebarInlineRenameTarget) -> Int? {
         (0..<outlineView.numberOfRows).first { row in
             switch target {
-            case let .smartCollection(collectionID):
-                (outlineView.item(atRow: row) as? SmartCollectionNode)?.collection.id == collectionID
+            case let .collection(collectionID):
+                (outlineView.item(atRow: row) as? CollectionNode)?.collection.id == collectionID
             case let .tag(tagID):
                 (outlineView.item(atRow: row) as? TagNode)?.tag.id == tagID
             }
@@ -1481,8 +1496,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
     private func selectionKey(for item: Any?) -> SidebarSelectionKey? {
         if item is ScanResultsNode { return .scanResults }
-        if let smartCollection = item as? SmartCollectionNode {
-            return .smartCollection(smartCollection.collection.id)
+        if let collection = item as? CollectionNode {
+            return .collection(collection.collection.id)
         }
         if let tag = item as? TagNode {
             return .tag(tag.tag.id)
@@ -1494,7 +1509,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         case .recent: .recent
         case .unavailable: .unavailable
         case .duplicates: .duplicates
-        case .tag, .tags: nil
+        case .tag, .tags, .collection: nil
         }
     }
     private func selectedTag() -> TagRecord? {
@@ -1505,9 +1520,9 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard outlineView.clickedRow >= 0 else { return nil }
         return (outlineView.item(atRow: outlineView.clickedRow) as? TagNode)?.tag
     }
-    private func clickedSmartCollection() -> SmartCollectionRecord? {
+    private func clickedCollection() -> CollectionRecord? {
         guard outlineView.clickedRow >= 0 else { return nil }
-        return (outlineView.item(atRow: outlineView.clickedRow) as? SmartCollectionNode)?.collection
+        return (outlineView.item(atRow: outlineView.clickedRow) as? CollectionNode)?.collection
     }
     private var canCreateRootTagFromContextMenu: Bool {
         guard outlineView.clickedRow >= 0 else { return true }
@@ -1529,17 +1544,17 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     @objc private func createRootTag() {
         beginCreatingRootTag()
     }
-    @objc private func renameSmartCollection(_ sender: NSMenuItem) {
-        guard let collection = sender.representedObject as? SmartCollectionRecord else { return }
-        beginRenamingSmartCollection(collection)
+    @objc private func renameCollection(_ sender: NSMenuItem) {
+        guard let collection = sender.representedObject as? CollectionRecord else { return }
+        beginRenamingCollection(collection)
     }
-    @objc private func showSmartCollectionActions(_ sender: NSButton) {
+    @objc private func showCollectionActions(_ sender: NSButton) {
         guard let id = sender.identifier?.rawValue,
-              let collection = smartCollections.first(where: { $0.id == id }) else { return }
+              let collection = collections.first(where: { $0.id == id }) else { return }
         let menu = NSMenu()
         let rename = NSMenuItem(
             title: String(localized: "smartCollection.rename.action", defaultValue: "Rename"),
-            action: #selector(renameSmartCollection(_:)),
+            action: #selector(renameCollection(_:)),
             keyEquivalent: ""
         )
         rename.target = self
@@ -1547,23 +1562,23 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         menu.addItem(rename)
         let delete = NSMenuItem(
             title: String(localized: "smartCollection.delete.action", defaultValue: "Delete"),
-            action: #selector(deleteSmartCollection(_:)),
+            action: #selector(deleteCollection(_:)),
             keyEquivalent: ""
         )
         delete.target = self
         delete.representedObject = collection
         menu.addItem(delete)
         menu.addItem(.separator())
-        menu.addItem(exportToEditorItem(.smartCollection(collection), hasVideos: collection.videoCount != 0))
+        menu.addItem(exportToEditorItem(.collection(collection), hasVideos: collection.videoCount != 0))
         menu.popUp(
             positioning: nil,
             at: NSPoint(x: 0, y: sender.bounds.height + 4),
             in: sender
         )
     }
-    @objc private func deleteSmartCollection(_ sender: NSMenuItem) {
-        guard let collection = sender.representedObject as? SmartCollectionRecord else { return }
-        onDeleteSmartCollection(collection)
+    @objc private func deleteCollection(_ sender: NSMenuItem) {
+        guard let collection = sender.representedObject as? CollectionRecord else { return }
+        onDeleteCollection(collection)
     }
     @objc private func renameTag(_ sender: NSMenuItem) {
         guard let context = sender.representedObject as? TagActionContext,
@@ -1591,7 +1606,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
               let deletion = SidebarDeletion(selectedItems: selectedOutlineItems(), allTags: tags) else { return false }
         switch deletion {
         case .tags(let tags): onDeleteTags(tags)
-        case .smartCollection(let collection): onDeleteSmartCollection(collection)
+        case .collection(let collection): onDeleteCollection(collection)
         }
         return true
     }
@@ -1600,8 +1615,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         guard inlineRenameTarget == nil, pendingRootTagDraft == nil,
               outlineView.selectedRowIndexes.count == 1,
               let item = outlineView.item(atRow: outlineView.selectedRow) else { return false }
-        if let collection = (item as? SmartCollectionNode)?.collection {
-            beginRenamingSmartCollection(collection)
+        if let collection = (item as? CollectionNode)?.collection {
+            beginRenamingCollection(collection)
             return true
         }
         if let tag = (item as? TagNode)?.tag {
@@ -1686,13 +1701,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         let imageView = NSImageView(); imageView.translatesAutoresizingMaskIntoConstraints = false; imageView.imageScaling = .scaleProportionallyDown
         let textField = SidebarInlineTextField(); textField.translatesAutoresizingMaskIntoConstraints = false; textField.lineBreakMode = .byTruncatingTail
         textField.isEditable = false; textField.isSelectable = false; textField.isBordered = false; textField.drawsBackground = false
-        cell.addSubview(imageView); cell.addSubview(textField); cell.addSubview(cell.smartCollectionActionButton)
+        cell.addSubview(imageView); cell.addSubview(textField); cell.addSubview(cell.collectionActionButton)
         cell.imageView = imageView; cell.textField = textField
-        let actionButtonTrailingConstraint = cell.smartCollectionActionButton.trailingAnchor.constraint(
+        let actionButtonTrailingConstraint = cell.collectionActionButton.trailingAnchor.constraint(
             equalTo: cell.trailingAnchor,
             constant: -SidebarTagGroupCellView.trailingInset
         )
-        let actionButtonWidthConstraint = cell.smartCollectionActionButton.widthAnchor.constraint(equalToConstant: 0)
+        let actionButtonWidthConstraint = cell.collectionActionButton.widthAnchor.constraint(equalToConstant: 0)
         cell.actionButtonTrailingConstraint = actionButtonTrailingConstraint
         cell.actionButtonWidthConstraint = actionButtonWidthConstraint
         NSLayoutConstraint.activate([
@@ -1703,13 +1718,13 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             textField.leadingAnchor.constraint(equalTo: imageView.trailingAnchor, constant: 8),
             textField.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             textField.trailingAnchor.constraint(
-                lessThanOrEqualTo: cell.smartCollectionActionButton.leadingAnchor,
+                lessThanOrEqualTo: cell.collectionActionButton.leadingAnchor,
                 constant: -4
             ),
             actionButtonTrailingConstraint,
-            cell.smartCollectionActionButton.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
+            cell.collectionActionButton.centerYAnchor.constraint(equalTo: cell.centerYAnchor),
             actionButtonWidthConstraint,
-            cell.smartCollectionActionButton.heightAnchor.constraint(equalToConstant: 22),
+            cell.collectionActionButton.heightAnchor.constraint(equalToConstant: 22),
         ])
         return cell
     }
@@ -1722,12 +1737,12 @@ private enum SidebarSelectionKey: Hashable {
     case recent
     case unavailable
     case duplicates
-    case smartCollection(String)
+    case collection(String)
     case tag(String)
 }
 
 private enum SidebarInlineRenameTarget: Equatable {
-    case smartCollection(String)
+    case collection(String)
     case tag(String)
 }
 
@@ -1775,10 +1790,10 @@ private final class SidebarItemCellView: NSTableCellView {
     fileprivate var actionButtonTrailingConstraint: NSLayoutConstraint?
     fileprivate var actionButtonWidthConstraint: NSLayoutConstraint?
 
-    let smartCollectionActionButton: NSButton = {
+    let collectionActionButton: NSButton = {
         let description = String(
-            localized: "smartCollection.actions",
-            defaultValue: "Smart collection actions"
+            localized: "collection.actions",
+            defaultValue: "Collection actions"
         )
         let image = NSImage(
             systemSymbolName: "ellipsis",
