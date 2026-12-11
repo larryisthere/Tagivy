@@ -113,6 +113,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private weak var scanToolbarButton: NSButton?
     private weak var zoomSlider: NSSlider?
     private weak var aspectRatioGridButton: NSButton?
+    private weak var aspectRatioGridMenuItem: NSMenuItem?
     private(set) var toolbarShortcutHints: [ToolbarShortcutHint] = []
     private weak var zoomOutButton: NSButton?
     private weak var zoomInButton: NSButton?
@@ -1496,6 +1497,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         item.label = label
         item.paletteLabel = label
         item.view = button
+        // In the overflow menu the item shows whether the mode is on, as the View menu does.
+        let menuItem = NSMenuItem(title: label, action: #selector(toggleAspectRatioGridFromToolbar(_:)), keyEquivalent: "")
+        menuItem.target = self
+        menuItem.state = button.state
+        item.menuFormRepresentation = menuItem
+        aspectRatioGridMenuItem = menuItem
         hintShortcut(of: #selector(MainMenuActions.toggleAspectRatioGrid), default: "⌥⌘0", on: item, button)
         return item
     }
@@ -1808,9 +1815,10 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     func toggleAspectRatioGrid() {
         videoGridViewController.toggleAspectRatioGrid()
         aspectRatioGridButton?.state = showsAspectRatioGrid ? .on : .off
+        aspectRatioGridMenuItem?.state = showsAspectRatioGrid ? .on : .off
     }
 
-    @objc private func toggleAspectRatioGridFromToolbar(_ sender: NSButton) {
+    @objc private func toggleAspectRatioGridFromToolbar(_ sender: Any?) {
         toggleAspectRatioGrid()
     }
     var canExpandAllGroups: Bool { videoGridViewController.canExpandAllGroups }

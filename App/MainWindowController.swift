@@ -31,12 +31,12 @@ final class MainWindowController: NSWindowController {
 
     /// The library window opens where the user left it, at the size they left it; only the first
     /// launch centers it. AppKit saves the frame under the autosave name as the window moves.
-    func placeWindow() {
+    func placeWindow(autosaveName: String = MainWindowController.frameAutosaveName) {
         guard let window else { return }
-        if window.setFrameUsingName(Self.frameAutosaveName) == false {
+        if window.setFrameUsingName(autosaveName) == false {
             window.center()
         }
-        window.setFrameAutosaveName(Self.frameAutosaveName)
+        window.setFrameAutosaveName(autosaveName)
     }
 
     /// Window → Float on Top keeps the library window above other apps' windows.

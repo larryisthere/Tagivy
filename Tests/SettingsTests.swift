@@ -79,22 +79,22 @@ final class SettingsTests: XCTestCase {
     }
 
     func testMainWindowReopensWithTheFrameItWasLeftAt() throws {
-        let key = "NSWindow Frame \(MainWindowController.frameAutosaveName)"
-        let previous = UserDefaults.standard.object(forKey: key)
-        defer { UserDefaults.standard.set(previous, forKey: key) }
+        // A name of its own, so the app's saved window frame is never touched.
+        let autosaveName = "MainWindowTest-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(autosaveName)") }
         let screenFrame = try XCTUnwrap(NSScreen.main?.visibleFrame, "Needs a display, as the app does")
         let leftAt = NSRect(x: screenFrame.minX + 40, y: screenFrame.minY + 30, width: 960, height: 600)
 
         let first = MainWindowController()
-        first.placeWindow()
+        first.placeWindow(autosaveName: autosaveName)
         try XCTUnwrap(first.window).setFrame(leftAt, display: false)
-        try XCTUnwrap(first.window).saveFrame(usingName: MainWindowController.frameAutosaveName)
+        try XCTUnwrap(first.window).saveFrame(usingName: autosaveName)
         first.window?.setFrameAutosaveName("")
 
         let relaunched = MainWindowController()
-        relaunched.placeWindow()
+        relaunched.placeWindow(autosaveName: autosaveName)
         XCTAssertEqual(relaunched.window?.frame, leftAt)
-        XCTAssertEqual(relaunched.window?.frameAutosaveName, MainWindowController.frameAutosaveName)
+        XCTAssertEqual(relaunched.window?.frameAutosaveName, autosaveName)
         relaunched.window?.setFrameAutosaveName("")
     }
 }

@@ -146,6 +146,8 @@ struct VideoFileDiscovery: VideoFileDiscovering {
                 values = try fileURL.resourceValues(forKeys: Set(keys))
             } catch {
                 enumerationStatus.recordFailure()
+                // It may be a package; nothing inside an unreadable item is imported.
+                enumerator.skipDescendants()
                 continue
             }
 
