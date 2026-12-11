@@ -108,6 +108,8 @@ end
 # A beta keeps its number for small fixes published within hours of it: the new build gets its
 # own tag (v1.0.19-beta.8-build.37) next to the beta's first tag, so published tags never move.
 def beta_tags(beta)
+  @beta_tags ||= {}
+  @beta_tags[beta] ||= begin
   version = release_build_settings["MARKETING_VERSION"]
   base = "v#{version}-beta.#{beta}"
   sh("git -C #{shell_escape(REPO_ROOT)} fetch --quiet --tags origin 2>/dev/null || true", log: false)
@@ -116,6 +118,7 @@ def beta_tags(beta)
     log: false
   ).split
   tags.sort_by { |tag| tag[/-build\.(\d+)\z/, 1].to_i }
+  end
 end
 
 def build_at_tag(tag)
@@ -192,8 +195,8 @@ def validate_app!(app_path, allow_development_signing:)
   end
 end
 
-# Release notes: the whole CHANGELOG section for a release; for Beta N > 1, only the entries added
-# since Beta N-1 of the same version (read from that beta's tag).
+# Release notes: the whole CHANGELOG section for a release; for a beta, only the entries added since
+# the previous published build (read from its tag).
 def release_notes_file!(output_directory, beta: nil)
   version = release_build_settings["MARKETING_VERSION"]
   section = ReleaseNotes.section(File.read(File.join(REPO_ROOT, "CHANGELOG.md")), version)
@@ -444,7 +447,7 @@ def publish_appcast!(zip_path, tag, title, beta)
   item = Appcast::Item.new(
     title: title,
     build: Integer(settings["CURRENT_PROJECT_VERSION"]),
-    display_version: beta ? "#{settings['MARKETING_VERSION']} Beta #{beta}" : settings["MARKETING_VERSION"],
+    display_version: title.delete_prefix("#{DISPLAY_NAME} "),
     beta: !beta.nil?,
     minimum_system_version: settings["MACOSX_DEPLOYMENT_TARGET"],
     download_url: "https://github.com/#{repository}/releases/download/#{tag}/#{File.basename(zip_path)}",

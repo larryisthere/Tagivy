@@ -92,6 +92,7 @@ bundle exec fastlane mac github_release beta:1
 ```
 
 - tag 为 `v<版本>-beta.<序号>`，标题为 `Tagivy <版本> Beta <序号>`，安装包名为 `Tagivy-<版本>-beta.<序号>-<构建号>-macOS-universal.zip`。
+- 同一 Beta 序号发布后的小修补只升构建号，再运行同一条命令：tag 为 `v<版本>-beta.<序号>-build.<构建号>`，标题为 `Tagivy <版本> Beta <序号> (Build <构建号>)`，更新说明只列上一个构建之后新增的 CHANGELOG 条目。已发布的 tag 不移动。
 - Release 标记为 GitHub Pre-release，不会成为 `releases/latest`，README 的下载链接仍指向正式版。
 - App 内的版本号保持纯数字（`MARKETING_VERSION`），`CHANGELOG.md` 同样需要 `## [<版本>]` 区块；可以从功能分支发布，只要提交已推到 GitHub。
 - 产物保存在 `.build/releases/<版本>-<构建号>/github-beta.<序号>/`，上传失败后用 `bundle exec fastlane mac github_publish beta:<序号>` 重试。
