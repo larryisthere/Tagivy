@@ -1548,10 +1548,11 @@ actor DatabaseStore {
             conditions.append("""
                 videos.content_fingerprint IN (
                     SELECT content_fingerprint FROM videos AS others
-                    WHERE others.library_id = videos.library_id AND others.content_fingerprint IS NOT NULL
+                    WHERE others.library_id = ? AND others.content_fingerprint IS NOT NULL
                     GROUP BY content_fingerprint HAVING COUNT(*) > 1
                 )
                 """)
+            bindings.append(.text(libraryID))
         case .untagged:
             conditions.append(
                 "NOT EXISTS (SELECT 1 FROM video_tags WHERE video_tags.video_id = videos.id)"
@@ -2976,9 +2977,11 @@ actor DatabaseStore {
             bindText(location.relativePath, to: 3, in: dropCopy)
             guard sqlite3_step(dropCopy) == SQLITE_DONE else { throw DatabaseError.statementFailed }
         }
-        if let primary = snapshot.survivor.locations.first(where: \.isPrimary) {
+        if let primary = snapshot.survivor.locations.first(where: \.isPrimary),
+           try locationExists(videoID: survivor.id, sourceID: primary.sourceID, relativePath: primary.relativePath) {
             try markPrimaryLocation(videoID: survivor.id, sourceID: primary.sourceID, relativePath: primary.relativePath)
         }
+        try repairMissingPrimaryLocations()
 
         let clearTags = try prepare("DELETE FROM video_tags WHERE video_id = ?")
         defer { sqlite3_finalize(clearTags) }

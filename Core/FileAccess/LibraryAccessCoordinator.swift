@@ -4133,10 +4133,16 @@ extension LibraryAccessCoordinator {
     }
 
     private func undoDuplicateMerges(_ snapshots: [VideoMergeSnapshot]) {
+        guard recoveryTask == nil else {
+            installDuplicateMergeUndo(snapshots)
+            return
+        }
         let previousTask = tagMutationTask
+        let previousImportTask = importTask
         pendingTagMutationCount += 1
         tagMutationTask = Task { [weak self] in
             _ = await previousTask?.value
+            _ = await previousImportTask?.value
             guard let self else { return }
             defer { pendingTagMutationCount -= 1 }
             do {
@@ -4176,7 +4182,10 @@ extension LibraryAccessCoordinator {
     private func cleanupDiscardedMerges(_ snapshots: [VideoMergeSnapshot]) {
         let database = self.database
         let mediaService = self.mediaService
-        let thumbnailIDs = Set(snapshots.flatMap { $0.merged.videos.compactMap(\.thumbnailID) })
+        // The kept record may have given up its own unfinished thumbnail for another's.
+        let thumbnailIDs = Set(snapshots.flatMap {
+            ($0.merged.videos + $0.survivor.videos).compactMap(\.thumbnailID)
+        })
         let previousCleanupTask = artifactCleanupTask
         artifactCleanupTask = Task {
             _ = await previousCleanupTask?.value

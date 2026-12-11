@@ -295,7 +295,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             coordinator.removeCopy(copy, completion: completion)
         }
         libraryViewController.onMergeDuplicates = { [weak self] videoIDs in
-            self?.libraryAccessCoordinator?.mergeDuplicateVideos(containing: videoIDs)
+            guard let self, lockCoordinator.state == .unlocked,
+                  libraryViewController.canMergeAllDuplicateVideos else { return }
+            libraryAccessCoordinator?.mergeDuplicateVideos(containing: videoIDs)
         }
         libraryViewController.videoCodecTags = { [weak self] in
             await self?.libraryAccessCoordinator?.videoCodecTags() ?? []

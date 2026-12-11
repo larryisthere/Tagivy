@@ -572,7 +572,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         updateCollectionLayoutForGrouping()
     }
 
-    /// One section per content, in the order the videos come, named after its first video.
+    /// One section per content, in the order the videos come, named after its first video. A search
+    /// can leave one video of a group; it still shows, so every listed video can be seen.
     private static func duplicateSections(_ videos: [VideoRecord]) -> [GroupSection] {
         var order: [Data] = []
         var members: [Data: [VideoRecord]] = [:]
@@ -582,7 +583,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             members[fingerprint, default: []].append(video)
         }
         return order.compactMap { fingerprint in
-            guard let group = members[fingerprint], group.count > 1 else { return nil }
+            guard let group = members[fingerprint] else { return nil }
             return GroupSection(
                 id: "duplicates." + fingerprint.map { String(format: "%02x", $0) }.joined(),
                 title: group[0].filename,
