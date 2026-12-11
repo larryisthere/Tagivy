@@ -201,11 +201,16 @@ struct SyntheticLibrary {
             paths.append(relativePath)
         }
 
-        let bookmark = (try? mediaRoot.bookmarkData(
+        let bookmark: Data
+        if let scoped = try? mediaRoot.bookmarkData(
             options: [.withSecurityScope, .securityScopeAllowOnlyReadAccess],
             includingResourceValuesForKeys: nil,
             relativeTo: nil
-        )) ?? (try mediaRoot.bookmarkData())
+        ) {
+            bookmark = scoped
+        } else {
+            bookmark = try mediaRoot.bookmarkData()
+        }
         let store = try DatabaseStore(databaseURL: databaseURL)
         try await store.saveLibrary(LibraryRecord(
             id: LibraryRecord.primaryID, name: "Footage", rootBookmarkData: Data(),
