@@ -791,6 +791,7 @@ final class LibraryAccessCoordinator {
                 }
                 if sourceURLs.isEmpty == false { scheduleMaintenance() }
             } catch {
+                await sweepThumbnailCache()
                 let sqliteCode = await database.lastSQLiteResultCode()
                 AppLogger.library.error(
                     "Library restore failed: phase=\(self.restorePhase, privacy: .public), error=\(String(describing: type(of: error)), privacy: .public), code=\((error as NSError).code, privacy: .public), sqlite=\(sqliteCode, privacy: .public)"
@@ -3257,10 +3258,10 @@ final class LibraryAccessCoordinator {
         activeSourceIDs: Set<String>,
         authorizedSourceIDs: Set<String>,
         sourceDisplayNames: [String: String]
-    ) -> (offlineSourceNames: [String: String], accessLostSourceNames: [String: String]) {
+    ) -> PresumedVideoAccess {
         let mounts = MountedVolumeNames()
         let mountedVolumeIdentifiers = mountedVolumeIdentifiers()
-        var presentVideoIDs = Set<String>()
+        var fileURLs: [String: URL] = [:]
         var offline: [String: String] = [:]
         var accessLost: [String: String] = [:]
         for location in locations {
@@ -3279,17 +3280,22 @@ final class LibraryAccessCoordinator {
                 location, rootURL: sourceURLs[location.sourceID],
                 mountedVolumeIdentifiers: mountedVolumeIdentifiers, mounts: mounts
             )
-            if activeSourceIDs.contains(location.sourceID), volumeIsOffline == false {
-                presentVideoIDs.insert(location.videoID)
+            let components = location.relativePath.split(separator: "/")
+            if activeSourceIDs.contains(location.sourceID), volumeIsOffline == false,
+               let root = sourceURLs[location.sourceID], components.contains("..") == false {
+                if fileURLs[location.videoID] == nil {
+                    fileURLs[location.videoID] = appending(components, to: root)
+                }
             } else if volumeIsOffline {
                 offline[location.videoID] = offline[location.videoID] ?? name
             } else if authorizedSourceIDs.contains(location.sourceID) {
                 accessLost[location.videoID] = accessLost[location.videoID] ?? name
             }
         }
-        return (
-            offline.filter { presentVideoIDs.contains($0.key) == false },
-            accessLost.filter { presentVideoIDs.contains($0.key) == false && offline[$0.key] == nil }
+        return PresumedVideoAccess(
+            fileURLs: fileURLs,
+            offlineSourceNames: offline.filter { fileURLs[$0.key] == nil },
+            accessLostSourceNames: accessLost.filter { fileURLs[$0.key] == nil && offline[$0.key] == nil }
         )
     }
 
@@ -3893,13 +3899,21 @@ final class LibraryAccessCoordinator {
     /// whether each folder's access was restored and whether its drive is connected.
     private func presumeVideoAccessFromSources() async throws {
         let locations = try await database.fetchVideoLocations()
-        let presumed = Self.presumeVideoAccess(
-            locations: locations,
-            sourceURLs: knownSourceURLs,
-            activeSourceIDs: Set(resources.keys),
-            authorizedSourceIDs: Set(sourceBookmarks.keys),
-            sourceDisplayNames: sourceDisplayNames
-        )
+        let sourceURLs = knownSourceURLs
+        let activeSourceIDs = Set(resources.keys)
+        let authorizedSourceIDs = Set(sourceBookmarks.keys)
+        let displayNames = sourceDisplayNames
+        let presumed = await Task.detached(priority: .userInitiated) {
+            Self.presumeVideoAccess(
+                locations: locations,
+                sourceURLs: sourceURLs,
+                activeSourceIDs: activeSourceIDs,
+                authorizedSourceIDs: authorizedSourceIDs,
+                sourceDisplayNames: displayNames
+            )
+        }.value
+        // Opening, revealing and sharper thumbnails work while the files are being checked.
+        resolvedVideoURLs = presumed.fileURLs
         offlineSourceNameByVideoID = presumed.offlineSourceNames
         accessLostSourceNameByVideoID = presumed.accessLostSourceNames
     }
@@ -3912,12 +3926,21 @@ final class LibraryAccessCoordinator {
         let sweep = Task { [database] in
             _ = await previousCleanupTask?.value
             do {
+                let sweepStart = Date()
                 let referencedThumbnailIDs = try await database.fetchReferencedThumbnailIDs()
-                try await mediaService.removeUnreferencedThumbnails(retaining: referencedThumbnailIDs)
-                try await mediaService.pruneCache()
+                try await mediaService.removeUnreferencedThumbnails(
+                    retaining: referencedThumbnailIDs, writtenBefore: sweepStart
+                )
             } catch {
                 AppLogger.library.error(
                     "Startup thumbnail cleanup failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+            }
+            do {
+                try await mediaService.pruneCache()
+            } catch {
+                AppLogger.library.error(
+                    "Startup thumbnail cache trim failed with category: \(String(describing: type(of: error)), privacy: .public)"
                 )
             }
         }
@@ -4117,8 +4140,14 @@ struct DeferredMediaVideos {
     }
 }
 
-/// The Trash that holds items of each folder, looked up once per folder: asking the system for the
-/// Trash of every file costs about a quarter of a millisecond, seconds across a large library.
+/// What launch shows before any file is read: videos in connected folders on mounted drives at
+/// their recorded place, the rest offline or without access.
+struct PresumedVideoAccess: Sendable {
+    let fileURLs: [String: URL]
+    let offlineSourceNames: [String: String]
+    let accessLostSourceNames: [String: String]
+}
+
 /// Whether each volume under /Volumes is mounted, checked once per volume name.
 final class MountedVolumeNames {
     private var mountedByName: [String: Bool] = [:]
@@ -4133,6 +4162,8 @@ final class MountedVolumeNames {
     }
 }
 
+/// The Trash that holds items of each folder, looked up once per folder: asking the system for the
+/// Trash of every file costs about a tenth of a millisecond, seconds across a large library.
 final class TrashDirectories {
     private var directoryByParentPath: [String: URL?] = [:]
     private var folderIsInTrash: [URL: Bool] = [:]

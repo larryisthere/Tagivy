@@ -194,7 +194,10 @@ actor MediaProcessingService {
     /// The videos of a whole library that need processing, reading the thumbnail cache once
     /// rather than checking a file for each video.
     func videosNeedingProcessing(_ videos: [VideoRecord]) -> [VideoRecord] {
-        let cachedFiles = Set((try? FileManager.default.contentsOfDirectory(atPath: thumbnailDirectory.path)) ?? [])
+        guard let listing = try? FileManager.default.contentsOfDirectory(atPath: thumbnailDirectory.path) else {
+            return videos.filter { needsProcessing($0) }
+        }
+        let cachedFiles = Set(listing)
         return videos.filter { video in
             Self.needsProcessing(video) { cachedFiles.contains(thumbnailURL(for: $0).lastPathComponent) }
         }
@@ -757,8 +760,11 @@ actor MediaProcessingService {
         }
     }
 
+    /// Removes cached files of thumbnails not in `identifiers`. Files written from `writtenBefore`
+    /// on are kept: they can belong to a video whose processing has not been saved yet.
     func removeUnreferencedThumbnails(
         retaining identifiers: Set<String>,
+        writtenBefore cutoff: Date? = nil,
         fileManager: FileManager = .default
     ) throws {
         let urls = try fileManager.contentsOfDirectory(
@@ -768,6 +774,9 @@ actor MediaProcessingService {
         )
         for url in urls where url.pathExtension.lowercased() == "jpg" {
             guard identifiers.contains(SkimmingFrames.thumbnailID(ofCacheFile: url)) == false else { continue }
+            if let cutoff,
+               let written = try? url.resourceValues(forKeys: [.contentModificationDateKey]).contentModificationDate,
+               written >= cutoff { continue }
             try fileManager.removeItem(at: url)
         }
     }

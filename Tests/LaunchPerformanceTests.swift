@@ -51,6 +51,10 @@ final class LaunchPerformanceTests: XCTestCase {
             authorizedSourceIDs: ["open", "denied", "drive"],
             sourceDisplayNames: ["open": "Footage", "denied": "Locked", "drive": "Drive"]
         )
+        XCTAssertEqual(presumed.fileURLs, [
+            "here": URL(fileURLWithPath: "/Users/editor/Footage/here.mov"),
+            "both": URL(fileURLWithPath: "/Users/editor/Footage/both.mov"),
+        ])
         XCTAssertEqual(presumed.offlineSourceNames, ["unplugged": "Drive"])
         XCTAssertEqual(presumed.accessLostSourceNames, ["locked": "Locked"])
     }
@@ -81,6 +85,27 @@ final class LaunchPerformanceTests: XCTestCase {
             XCTAssertEqual(probe.isPlaceholder(at: file), VideoCloudReadiness.isPlaceholder(at: file))
             XCTAssertFalse(probe.isPlaceholder(at: file))
         }
+    }
+
+    func testLaunchCacheSweepKeepsThumbnailsWrittenWhileItRuns() async throws {
+        let cache = FileManager.default.temporaryDirectory
+            .appendingPathComponent("TagivySweep-\(UUID().uuidString)", isDirectory: true)
+        defer { try? FileManager.default.removeItem(at: cache) }
+        let service = try MediaProcessingService(cacheDirectory: cache)
+        let stale = service.thumbnailURL(for: "stale")
+        let fresh = service.thumbnailURL(for: "fresh")
+        let kept = service.thumbnailURL(for: "kept")
+        for url in [stale, fresh, kept] { try Data([0xFF]).write(to: url) }
+        let sweepStart = Date()
+        try FileManager.default.setAttributes([.modificationDate: sweepStart.addingTimeInterval(-60)], ofItemAtPath: stale.path)
+        try FileManager.default.setAttributes([.modificationDate: sweepStart.addingTimeInterval(-60)], ofItemAtPath: kept.path)
+        try FileManager.default.setAttributes([.modificationDate: sweepStart.addingTimeInterval(1)], ofItemAtPath: fresh.path)
+
+        try await service.removeUnreferencedThumbnails(retaining: ["kept"], writtenBefore: sweepStart)
+
+        XCTAssertFalse(FileManager.default.fileExists(atPath: stale.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: fresh.path))
+        XCTAssertTrue(FileManager.default.fileExists(atPath: kept.path))
     }
 
     func testOnlyVideosThatNeedProcessingAreQueuedAtLaunch() async throws {
