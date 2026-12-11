@@ -40,6 +40,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     private var isRestoringExpansion = false
     /// Reloading the outline ends any inline editing; that is not the user finishing the name.
     private var isReloadingOutline = false
+    private var hasDeferredOutlineRefresh = false
     private var pendingRootTagDraft: SidebarDraftTagNode?
     private var isResolvingRootTagDraft = false
     private var inlineRenameTarget: SidebarInlineRenameTarget?
@@ -195,14 +196,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
            tags.contains(where: { $0.id == tagID }) == false {
             clearInlineRenameState()
         }
-        loadViewIfNeeded()
-        let previousCounts = visibleTrailingTexts()
-        rebuildNodes()
-        let scrollOrigin = outlineView.enclosingScrollView?.contentView.bounds.origin
-        reloadOutline()
-        restoreSelection(selection)
-        restoreScrollOrigin(scrollOrigin)
-        showTrailingTexts(rollingFrom: previousCounts)
+        refreshOutline(restoringSelection: selection)
     }
 
     func setSmartCollections(_ collections: [SmartCollectionRecord]) {
@@ -212,42 +206,56 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
            collections.contains(where: { $0.id == collectionID }) == false {
             clearInlineRenameState()
         }
-        loadViewIfNeeded()
-        let previousCounts = visibleTrailingTexts()
-        rebuildNodes()
-        let scrollOrigin = outlineView.enclosingScrollView?.contentView.bounds.origin
-        reloadOutline()
-        restoreSelection(selection)
-        restoreScrollOrigin(scrollOrigin)
-        showTrailingTexts(rollingFrom: previousCounts)
+        refreshOutline(restoringSelection: selection)
     }
 
     func setFilterCounts(_ counts: SidebarFilterCounts) {
         guard counts != filterCounts else { return }
         let selection = selectedItemKeys()
         filterCounts = counts
-        loadViewIfNeeded()
-        let previousCounts = visibleTrailingTexts()
-        rebuildNodes()
-        isRestoringSelection = true
-        defer { isRestoringSelection = false }
-        let scrollOrigin = outlineView.enclosingScrollView?.contentView.bounds.origin
-        reloadOutline()
-        restoreSelection(selection)
-        restoreScrollOrigin(scrollOrigin)
-        showTrailingTexts(rollingFrom: previousCounts)
+        refreshOutline(restoringSelection: selection, quietly: true)
     }
 
     func setScanResultCount(_ count: Int?) {
         guard scanResultCount != count else { return }
         let selection = selectedItemKeys()
         scanResultCount = count
-        rebuildNodes()
+        refreshOutline(restoringSelection: selection, rollsCounts: false)
+    }
+
+    /// Library updates (counts changing as an import is processed, tags or collections changing
+    /// elsewhere) rebuild the sidebar. Reloading the outline ends the field editor, so while a tag
+    /// or collection name is being typed the rebuild waits until that name is resolved; otherwise
+    /// each processed clip would pull focus back and reselect the text being typed.
+    private func refreshOutline(
+        restoringSelection selection: Set<SidebarSelectionKey>,
+        quietly: Bool = false,
+        rollsCounts: Bool = true
+    ) {
         loadViewIfNeeded()
+        guard isEditingInlineName == false else {
+            hasDeferredOutlineRefresh = true
+            return
+        }
+        hasDeferredOutlineRefresh = false
+        let previousCounts = rollsCounts ? visibleTrailingTexts() : nil
+        rebuildNodes()
+        isRestoringSelection = quietly
+        defer { isRestoringSelection = false }
         let scrollOrigin = outlineView.enclosingScrollView?.contentView.bounds.origin
         reloadOutline()
         restoreSelection(selection)
         restoreScrollOrigin(scrollOrigin)
+        if let previousCounts { showTrailingTexts(rollingFrom: previousCounts) }
+    }
+
+    private var isEditingInlineName: Bool {
+        pendingRootTagDraft != nil || inlineRenameTarget != nil
+    }
+
+    private func refreshOutlineIfDeferred() {
+        guard hasDeferredOutlineRefresh, isEditingInlineName == false else { return }
+        refreshOutline(restoringSelection: selectedItemKeys())
     }
 
     func selectScanResults() {
@@ -1207,6 +1215,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         view.window?.makeFirstResponder(outlineView)
         let selection = selectedItemKeys()
         pendingRootTagDraft = nil
+        hasDeferredOutlineRefresh = false
         rebuildNodes()
         reloadOutline()
         restoreSelection(selection)
@@ -1358,6 +1367,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         if let row = row(for: target) {
             outlineView.reloadItem(outlineView.item(atRow: row), reloadChildren: false)
         }
+        refreshOutlineIfDeferred()
     }
 
     private func clearInlineRenameState() {
