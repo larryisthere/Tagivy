@@ -177,6 +177,8 @@ final class InspectorViewController: NSViewController {
     var onRemoveCopy: ((VideoCopy, @escaping (Bool) -> Void) -> Void)?
     private var videoCopiesCache: (key: String, copies: [VideoCopy])?
     private var videoCopiesLoadingKey: String?
+    /// Changes when files may have come or gone, so copy statuses are checked again.
+    private var videoCopiesRevision = 0
     private var videoCopiesTask: Task<Void, Never>?
     /// The copies the rows on screen show, which their menus act on.
     private var shownVideoCopies: [VideoCopy] = []
@@ -539,20 +541,30 @@ final class InspectorViewController: NSViewController {
     /// The copies of a video with more than one, or nil while they load; Details redraws once they arrive.
     private func videoCopies(for video: VideoRecord) -> [VideoCopy]? {
         guard video.copyCount > 1, let loadVideoCopies else { return nil }
-        let key = "\(video.id)|\(video.copyCount)|\(video.relativePath)|\(video.availability)"
+        let key = "\(video.id)|\(video.copyCount)|\(video.relativePath)|\(video.availability)|\(videoCopiesRevision)"
+        // Until the new statuses arrive, the same video keeps showing its list instead of flickering.
+        let shownWhileLoading = videoCopiesCache.flatMap { $0.key.hasPrefix("\(video.id)|") ? $0.copies : nil }
         if let cached = videoCopiesCache, cached.key == key { return cached.copies }
-        guard videoCopiesLoadingKey != key else { return nil }
+        guard videoCopiesLoadingKey != key else { return shownWhileLoading }
         videoCopiesLoadingKey = key
         videoCopiesTask?.cancel()
         videoCopiesTask = Task { [weak self] in
             let copies = await loadVideoCopies(video)
             guard let self, !Task.isCancelled else { return }
             videoCopiesLoadingKey = nil
+            let changed = videoCopiesCache?.copies != copies
             videoCopiesCache = (key, copies)
-            guard copies.count > 1, selectedVideo?.id == video.id, mode == .details else { return }
+            guard changed, copies.count > 1, selectedVideo?.id == video.id, mode == .details else { return }
             renderSelection()
         }
-        return nil
+        return shownWhileLoading
+    }
+
+    /// Checks the shown video's copies again, such as after a drive is connected.
+    func refreshVideoCopies() {
+        videoCopiesRevision += 1
+        guard let video = selectedVideo, mode == .details else { return }
+        _ = videoCopies(for: video)
     }
 
     /// Each copy's path, whether it is the primary one or can't be opened, and its actions.

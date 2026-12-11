@@ -460,6 +460,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         updateGridEmptyContent()
         sidebarFilterCounts = counts
         sidebarViewController.setFilterCounts(counts)
+        inspectorViewController.refreshVideoCopies()
         updateToolbarState()
         if !isShowingScanResults, selectedSmartCollection == nil,
            !isPresetVisible(currentBaseFilter) {
