@@ -116,7 +116,7 @@ enum VideoRelinkAssessment: Equatable, Sendable {
 }
 
 actor DatabaseStore {
-    static let currentSchemaVersion = 16
+    static let currentSchemaVersion = 17
 
     private let connection: SQLiteConnection
     private var isPrepared = false
@@ -2905,7 +2905,7 @@ actor DatabaseStore {
             """
             INSERT OR IGNORE INTO collection_videos (collection_id, video_id, position, added_at)
             SELECT ?, ?, ?, ?
-            WHERE EXISTS (SELECT 1 FROM collections WHERE id = ?)
+            WHERE EXISTS (SELECT 1 FROM smart_collections WHERE id = ?)
               AND EXISTS (SELECT 1 FROM videos WHERE id = ?)
             """
         )
@@ -3518,7 +3518,7 @@ actor DatabaseStore {
         let statement = try prepare(
             """
             SELECT id, library_id, name, rule_json, sort_order, created_at, updated_at, kind
-            FROM collections
+            FROM smart_collections
             WHERE library_id = ?
             ORDER BY sort_order, name COLLATE NOCASE
             """
@@ -3558,7 +3558,7 @@ actor DatabaseStore {
         guard cleanName.isEmpty == false else { throw DatabaseError.statementFailed }
         let statement = try prepare(
             """
-            INSERT INTO collections (
+            INSERT INTO smart_collections (
                 id, library_id, name, normalized_name, rule_json,
                 sort_order, created_at, updated_at, kind
             )
@@ -3587,7 +3587,7 @@ actor DatabaseStore {
 
     func deleteCollection(id: String) throws {
         try prepareIfNeeded()
-        let statement = try prepare("DELETE FROM collections WHERE id = ?")
+        let statement = try prepare("DELETE FROM smart_collections WHERE id = ?")
         defer { sqlite3_finalize(statement) }
         bindText(id, to: 1, in: statement)
         guard sqlite3_step(statement) == SQLITE_DONE else {
@@ -4222,15 +4222,24 @@ actor DatabaseStore {
     }
 
     private func applyMigration(_ version: Int) throws {
+        if version == 17 {
+            // Test builds of version 16 renamed the table, which the released app cannot read.
+            if try scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'collections'") > 0 {
+                try execute("""
+                DROP INDEX IF EXISTS collections_sort_idx;
+                ALTER TABLE collections RENAME TO smart_collections;
+                CREATE INDEX smart_collections_sort_idx ON smart_collections(library_id, sort_order);
+                """)
+            }
+            return
+        }
         if version == 16 {
             // Smart collections and the collections people fill by hand share one list and one set of names.
+            // The table keeps its name, so an earlier app still opens the library and its smart collections.
             try execute("""
-            ALTER TABLE smart_collections RENAME TO collections;
-            ALTER TABLE collections ADD COLUMN kind TEXT NOT NULL DEFAULT 'smart';
-            DROP INDEX smart_collections_sort_idx;
-            CREATE INDEX collections_sort_idx ON collections(library_id, sort_order);
+            ALTER TABLE smart_collections ADD COLUMN kind TEXT NOT NULL DEFAULT 'smart';
             CREATE TABLE collection_videos (
-                collection_id TEXT NOT NULL REFERENCES collections(id) ON DELETE CASCADE,
+                collection_id TEXT NOT NULL REFERENCES smart_collections(id) ON DELETE CASCADE,
                 video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
                 position REAL NOT NULL,
                 added_at REAL NOT NULL,

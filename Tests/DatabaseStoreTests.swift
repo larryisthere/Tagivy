@@ -1837,10 +1837,7 @@ final class DatabaseStoreTests: XCTestCase {
             ALTER TABLE video_locations DROP COLUMN modification_date;
             ALTER TABLE video_locations DROP COLUMN is_primary;
             DROP TABLE collection_videos;
-            DROP INDEX collections_sort_idx;
-            ALTER TABLE collections DROP COLUMN kind;
-            ALTER TABLE collections RENAME TO smart_collections;
-            CREATE INDEX smart_collections_sort_idx ON smart_collections(library_id, sort_order);
+            ALTER TABLE smart_collections DROP COLUMN kind;
             DELETE FROM schema_migrations WHERE version >= 15;
             """)
 
@@ -2017,14 +2014,11 @@ final class DatabaseStoreTests: XCTestCase {
         var smart = makeManualCollection("Interviews", id: "smart")
         smart.kind = .smart
         try await store.saveCollection(smart, memberships: [])
-        // Back to a version 15 library: smart collections in their own table.
+        // Back to a version 15 library: smart collections only.
         try executeSQL(at: fixture.databaseURL, sql: """
             DROP TABLE collection_videos;
-            DROP INDEX collections_sort_idx;
-            ALTER TABLE collections DROP COLUMN kind;
-            ALTER TABLE collections RENAME TO smart_collections;
-            CREATE INDEX smart_collections_sort_idx ON smart_collections(library_id, sort_order);
-            DELETE FROM schema_migrations WHERE version = 16;
+            ALTER TABLE smart_collections DROP COLUMN kind;
+            DELETE FROM schema_migrations WHERE version >= 16;
             """)
 
         let migrated = try DatabaseStore(databaseURL: fixture.databaseURL)
@@ -2032,6 +2026,51 @@ final class DatabaseStoreTests: XCTestCase {
 
         XCTAssertEqual(collections.map(\.name), ["Interviews"])
         XCTAssertEqual(collections.map(\.kind), [.smart])
+    }
+
+    func testTheReleasedAppStillReadsAndAddsSmartCollectionsInAnUpgradedLibrary() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveCollection(makeManualCollection("Selects", id: "manual"), memberships: [])
+
+        // The statements 1.0.19 runs: it knows only smart_collections and its columns then.
+        try executeSQL(at: fixture.databaseURL, sql: """
+            INSERT INTO smart_collections (id, library_id, name, normalized_name, rule_json, sort_order, created_at, updated_at)
+            SELECT 'older', library_id, 'Older', 'older', rule_json, 5, 0, 0 FROM smart_collections WHERE id = 'manual';
+            """)
+        let collections = try await store.fetchCollections(libraryID: LibraryRecord.primaryID)
+
+        XCTAssertEqual(Dictionary(uniqueKeysWithValues: collections.map { ($0.id, $0.kind) }),
+                       ["manual": .manual, "older": .smart])
+    }
+
+    func testTestBuildsThatRenamedTheCollectionsTableGetItsNameBack() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let ids = try await importSeparately(["A/1.mp4"], into: store)
+        let collection = makeManualCollection("Selects")
+        try await store.saveCollection(collection, memberships: [])
+        _ = try await store.addVideos(ids, toCollection: collection.id)
+        try executeSQL(at: fixture.databaseURL, sql: """
+            DROP INDEX smart_collections_sort_idx;
+            ALTER TABLE smart_collections RENAME TO collections;
+            CREATE INDEX collections_sort_idx ON collections(library_id, sort_order);
+            DELETE FROM schema_migrations WHERE version = 17;
+            """)
+
+        let migrated = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let collections = try await migrated.fetchCollections(libraryID: LibraryRecord.primaryID)
+        let members = try await videoIDs(inCollection: collection.id, in: migrated)
+        try await migrated.deleteCollection(id: collection.id)
+        let afterDelete = try await migrated.fetchCollectionMemberships(collectionID: collection.id)
+
+        XCTAssertEqual(collections.map(\.name), ["Selects"])
+        XCTAssertEqual(members, ids)
+        XCTAssertEqual(afterDelete, [], "Memberships still follow their collection")
     }
 
     private func makeManualCollection(_ name: String, id: String = UUID().uuidString) -> CollectionRecord {
