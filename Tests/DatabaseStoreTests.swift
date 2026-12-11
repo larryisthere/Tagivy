@@ -2230,13 +2230,13 @@ final class DatabaseStoreTests: XCTestCase {
         let initial = try await members(collection.id)
         XCTAssertEqual(initial, [ids[1], ids[0]])
 
-        var added: [String]?
+        var added: CollectionAddition?
         coordinator.addVideos([ids[2]], toCollection: collection.id) { added = $0 }
-        try await settle { added == [ids[2]] }
-        var addedAgain: [String]?
+        try await settle { added == .added([ids[2]]) }
+        var addedAgain: CollectionAddition?
         coordinator.addVideos([ids[2], ids[0]], toCollection: collection.id) { addedAgain = $0 }
         try await settle { addedAgain != nil }
-        XCTAssertEqual(addedAgain, [], "Videos already in it change nothing, so the earlier add stays undoable")
+        XCTAssertEqual(addedAgain, .alreadyIn, "Videos already in it change nothing, so the earlier add stays undoable")
         coordinator.undoLastMutation()
         try await settle { try await members(collection.id) == [ids[1], ids[0]] }
 

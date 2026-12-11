@@ -224,6 +224,22 @@ private enum LastUndoMutation {
 }
 
 /// What undoing a collection change writes back.
+enum CollectionAddition: Equatable {
+    case added([String])
+    case alreadyIn
+    case failed
+}
+
+private enum CollectionChange {
+    case changed(CollectionRestore)
+    case unchanged
+    case failed
+
+    var didChange: Bool {
+        if case .changed = self { true } else { false }
+    }
+}
+
 private enum CollectionRestore: Sendable {
     case remove(id: String)
     /// A collection as it was; a deleted manual collection comes back with its videos.
@@ -1613,12 +1629,12 @@ final class LibraryAccessCoordinator {
         mutateCollection { database in
             try await database.saveCollection(record)
             return .remove(id: record.id)
-        } completion: { [weak self] restore in
-            completion(restore != nil ? self?.collections.first(where: { $0.id == record.id }) : nil)
+        } completion: { [weak self] outcome in
+            completion(outcome.didChange ? self?.collections.first(where: { $0.id == record.id }) : nil)
         }
     }
 
-    /// A new manual collection holding these videos, in this order, named `name` or, when taken, `name 2` and so on.
+    /// A new manual collection holding these videos, in this order.
     func createManualCollection(
         name: String,
         videoIDs: [String],
@@ -1647,24 +1663,26 @@ final class LibraryAccessCoordinator {
             named.name = CollectionNaming.uniqueName(name, existing: existing)
             try await database.saveCollection(named, memberships: memberships)
             return .remove(id: record.id)
-        } completion: { [weak self] restore in
-            completion(restore != nil ? self?.collections.first(where: { $0.id == record.id }) : nil)
+        } completion: { [weak self] outcome in
+            completion(outcome.didChange ? self?.collections.first(where: { $0.id == record.id }) : nil)
         }
     }
 
     /// Adds videos at the end of a manual collection; videos already in it stay where they are.
-    /// Completes with the videos it added.
-    func addVideos(_ videoIDs: [String], toCollection collectionID: String, completion: @escaping ([String]) -> Void = { _ in }) {
+    func addVideos(_ videoIDs: [String], toCollection collectionID: String, completion: @escaping (CollectionAddition) -> Void = { _ in }) {
         guard collections.contains(where: { $0.id == collectionID && $0.kind == .manual }), videoIDs.isEmpty == false else {
-            completion([])
+            completion(.failed)
             return
         }
         mutateCollection { database in
             let added = try await database.addVideos(videoIDs, toCollection: collectionID)
             return added.isEmpty ? nil : .removeVideos(collectionID: collectionID, videoIDs: added)
-        } completion: { restore in
-            guard case let .removeVideos(_, added) = restore else { return completion([]) }
-            completion(added)
+        } completion: { outcome in
+            switch outcome {
+            case let .changed(.removeVideos(_, added)): completion(.added(added))
+            case .unchanged: completion(.alreadyIn)
+            case .changed, .failed: completion(.failed)
+            }
         }
     }
 
@@ -1677,8 +1695,8 @@ final class LibraryAccessCoordinator {
         mutateCollection { database in
             let removed = try await database.removeVideos(videoIDs, fromCollection: collectionID)
             return removed.isEmpty ? nil : .restoreMemberships(removed)
-        } completion: { restore in
-            completion(restore != nil)
+        } completion: { outcome in
+            completion(outcome.didChange)
         }
     }
 
@@ -1700,19 +1718,22 @@ final class LibraryAccessCoordinator {
         mutateCollection { database in
             try await database.saveCollection(updated)
             return .save(previous, memberships: [])
-        } completion: { [weak self] restore in
-            completion(restore != nil ? self?.collections.first(where: { $0.id == id }) : nil)
+        } completion: { [weak self] outcome in
+            completion(outcome.didChange ? self?.collections.first(where: { $0.id == id }) : nil)
         }
     }
 
     func deleteCollection(id: String, completion: @escaping (Bool) -> Void) {
-        let previous = collections.first(where: { $0.id == id })
+        guard let previous = collections.first(where: { $0.id == id }) else {
+            completion(false)
+            return
+        }
         mutateCollection { database in
             let memberships = try await database.fetchCollectionMemberships(collectionID: id)
             try await database.deleteCollection(id: id)
-            return previous.map { CollectionRestore.save($0, memberships: memberships) }
-        } completion: { restore in
-            completion(restore != nil)
+            return .save(previous, memberships: memberships)
+        } completion: { outcome in
+            completion(outcome.didChange)
         }
     }
 
@@ -1721,7 +1742,7 @@ final class LibraryAccessCoordinator {
     /// writes back, or nil when it changed nothing.
     private func mutateCollection(
         operation: @escaping @Sendable (DatabaseStore) async throws -> CollectionRestore?,
-        completion: @escaping (CollectionRestore?) -> Void
+        completion: @escaping (CollectionChange) -> Void
     ) {
         let database = self.database
         let previousTask = collectionTask
@@ -1729,7 +1750,7 @@ final class LibraryAccessCoordinator {
         collectionTask = Task { [weak self] in
             _ = await previousTask?.value
             guard let self else {
-                completion(nil)
+                completion(.failed)
                 return
             }
             defer { pendingCollectionMutationCount -= 1 }
@@ -1741,12 +1762,12 @@ final class LibraryAccessCoordinator {
                     "Collection change failed with category: \(String(describing: type(of: error)), privacy: .public)"
                 )
                 onOperationError?(String(localized: .errorDatabaseOperation))
-                completion(nil)
+                completion(.failed)
                 return
             }
             // Nothing changed, so an earlier change keeps its undo.
             guard let restore else {
-                completion(nil)
+                completion(.unchanged)
                 return
             }
             invalidateUndoHistory()
@@ -1763,7 +1784,7 @@ final class LibraryAccessCoordinator {
                 )
                 onOperationError?(String(localized: .errorDatabaseOperation))
             }
-            completion(restore)
+            completion(.changed(restore))
         }
     }
 

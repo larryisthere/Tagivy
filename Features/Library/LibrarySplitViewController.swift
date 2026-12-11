@@ -934,8 +934,10 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
 
+    /// Scan results shown over a collection leave its sort alone.
     private var defaultSort: LibraryVideoSort {
-        currentManualCollection == nil ? .standard : .collectionOrder
+        guard selectedCollection == nil, case .collection = currentBaseFilter else { return .standard }
+        return .collectionOrder
     }
 
     /// Without a chosen sort, a manual collection shows its own order; that order means nothing elsewhere.
@@ -946,7 +948,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     private func applyCurrentQuery(debounce: Bool = false) {
-        if currentManualCollection == nil, currentRule.sort.key == .collectionOrder {
+        if defaultSort != .collectionOrder, currentRule.sort.key == .collectionOrder {
             currentRule.sort = .standard
             refreshRuleBar()
         }

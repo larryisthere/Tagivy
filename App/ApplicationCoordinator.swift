@@ -1120,13 +1120,19 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     }
 
     private func addVideos(_ videoIDs: [String], to collection: CollectionRecord) {
-        libraryAccessCoordinator?.addVideos(videoIDs, toCollection: collection.id) { [weak self] added in
+        libraryAccessCoordinator?.addVideos(videoIDs, toCollection: collection.id) { [weak self] outcome in
             guard let self, lockCoordinator.state == .unlocked,
                   let window = windowController.window else { return }
-            let title = switch added.count {
-            case 0: String(localized: "collection.alreadyIn", defaultValue: "Already in “\(collection.name)”")
-            case 1: String(localized: "collection.added.single", defaultValue: "Added to “\(collection.name)”")
-            default: String(localized: "collection.added.multiple", defaultValue: "Added \(added.count) videos to “\(collection.name)”")
+            let title: String
+            switch outcome {
+            case let .added(added) where added.count == 1:
+                title = String(localized: "collection.added.single", defaultValue: "Added to “\(collection.name)”")
+            case let .added(added):
+                title = String(localized: "collection.added.multiple", defaultValue: "Added \(added.count) videos to “\(collection.name)”")
+            case .alreadyIn:
+                title = String(localized: "collection.alreadyIn", defaultValue: "Already in “\(collection.name)”")
+            case .failed:
+                return
             }
             _ = TransientNotice.show(in: window, title: title)
         }

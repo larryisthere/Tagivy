@@ -5,7 +5,6 @@ struct LibraryRuleBarContext {
     let temporarySearch: String
     var rule: LibraryQueryRule
     let presetSort: LibraryVideoSort?
-    /// The order shown while no sort is chosen: a manual collection keeps its own.
     var defaultSort: LibraryVideoSort = .standard
     let tags: [TagRecord]
     let collection: CollectionRecord?
