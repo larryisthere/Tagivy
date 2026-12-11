@@ -13,6 +13,18 @@ final class GridReflowTests: XCTestCase {
         XCTAssertEqual(GridRowLayout.slotHeight(slotWidth: 160, aspects: []), 160)
     }
 
+    @MainActor
+    func testSquareGridWithoutNamesSpacesRowsLikeColumns() {
+        XCTAssertEqual(
+            VideoGridViewController.lineSpacing(showsFileNames: false),
+            VideoGridViewController.interitemSpacing
+        )
+        XCTAssertGreaterThan(
+            VideoGridViewController.lineSpacing(showsFileNames: true),
+            VideoGridViewController.interitemSpacing
+        )
+    }
+
     func testColumnCountFitsItemsWithSpacingBetweenThem() {
         XCTAssertEqual(GridReflow.columnCount(availableWidth: 1000, itemWidth: 180, interitemSpacing: 16), 5)
         XCTAssertEqual(GridReflow.columnCount(availableWidth: 4 * 180 + 3 * 16, itemWidth: 180, interitemSpacing: 16), 4)
