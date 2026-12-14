@@ -10,6 +10,10 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - File > Find Duplicate Videos looks for videos whose files have exactly the same content, whatever their names, and lists them under Duplicate Videos in the sidebar, one group per video. Merge in a group's title, or File > Merge All Duplicates, keeps one video with every tag of the group and its files as copies; the file names and files themselves aren't changed. Edit > Undo splits merged videos back as they were. Videos whose files Tagivy hasn't read yet, such as ones only on a disconnected drive, aren't compared; the result says how many.
 - Collections: File > New Collection (Command-N) makes a collection of the selected videos, or an empty one, and lets you name it in the sidebar. Add videos by dragging them onto a collection or with Add to Collection in the Video menu or the grid's shortcut menu. A collection keeps the order videos were added in, shown as Collection Order until you choose another sort. In a collection, Delete takes the selected videos out of it and Command-Delete still removes them from Tagivy; Edit > Undo puts them back in their places. A video stays in its collections when its file can't be found, and merging duplicates keeps every collection the merged videos were in. Exporting a collection to Premiere Pro, DaVinci Resolve, Final Cut Pro, or JianYing makes one bin with its videos in collection order. Collections and smart collections share the sidebar's Collections section and one set of names. In earlier versions of Tagivy, a collection shows as a smart collection that lists every video.
 
+### Changed
+
+- Large libraries open much faster. Tagivy shows your videos as soon as the library is read and checks their files in the background, updating any that went missing or offline. With about 8,000 videos the grid now appears in a fraction of a second instead of about ten seconds, and the check itself takes a few seconds instead of ten, longer on an external drive.
+
 ## [1.0.19] - 2026-12-14
 
 ### Added
