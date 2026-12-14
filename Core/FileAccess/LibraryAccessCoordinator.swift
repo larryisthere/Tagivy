@@ -4100,6 +4100,7 @@ extension LibraryAccessCoordinator {
         activeSourceIDs: Set<String>
     ) -> [VideoCopy] {
         let mountedVolumes = mountedVolumeIdentifiers()
+        let mounts = MountedVolumeNames()
         var shownPaths = Set<String>()
         var copies: [VideoCopy] = []
         for location in locations {
@@ -4116,7 +4117,7 @@ extension LibraryAccessCoordinator {
             } else if let volumeIdentifier = location.volumeIdentifier {
                 isOffline = mountedVolumes.contains(volumeIdentifier) == false
             } else {
-                isOffline = (path.map { URL(fileURLWithPath: $0) } ?? rootURL).map(isOnUnmountedExternalVolume) ?? false
+                isOffline = (path.map { URL(fileURLWithPath: $0) } ?? rootURL).map { isOnUnmountedExternalVolume($0, mounts: mounts) } ?? false
             }
             let status: VideoCopy.Status
             if isOffline {
