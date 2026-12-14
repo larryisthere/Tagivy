@@ -2,7 +2,9 @@
 
 This file records user-visible changes across Tagivy and earlier FileFacet releases.
 
-## [1.0.19] - Unreleased
+## [Unreleased]
+
+## [1.0.19] - 2026-12-14
 
 ### Added
 
@@ -16,12 +18,12 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Details shows the camera a video was shot with, and where: a Location section with a map of the spot and its coordinates; click the map to open it in Maps. They appear for videos whose files record them, such as iPhone videos, and for Canon XF clips, whose camera is read from the clip's XML file. Tagivy reads them from the file when Details opens and doesn't store or change them. The map is loaded from Apple Maps.
 - Tagivy is available in Japanese. It follows the language set for Tagivy, or for your Mac, in System Settings > General > Language & Region.
 - Details sections can all be collapsed or expanded at once with the button next to the file name, or by Option-clicking a section's title. The copy button next to the file name shows a checkmark after copying.
-- View > Aspect Ratio Grid shows each video whole in its thumbnail, as in Photos, so landscape and portrait videos keep their shape. Choose it again to go back to square thumbnails. Tagivy remembers the choice.
+- View > Aspect Ratio Grid (Option-Command-0), also a button in the toolbar next to the thumbnail size controls, shows each video whole in its thumbnail, as in Photos, so landscape and portrait videos keep their shape. Each row is as tall as its tallest video, so rows of landscape videos fit without empty space above and below each picture; a row with a portrait video stays square. Choose it again to go back to square thumbnails. Tagivy remembers the choice.
 - Filters and smart filters can match videos by orientation: landscape, portrait, or square. Orientation is how the video plays, so an iPhone video shot upright is portrait.
 - Pinch on the trackpad to zoom the video grid in or out, a column at a time.
 - View > Focus Next Pane (Control-Tab) and Focus Previous Pane (Control-Shift-Tab) move the keyboard focus between the sidebar, the video grid, and the Tags inspector's search field, even while you're typing in a text field. Hidden panes are skipped.
 - Drag from empty space in the video grid to select the videos inside a rectangle. Videos show as selected while the rectangle passes over them. Hold Shift or Command to add to the selection.
-- Skimming: move the pointer across a thumbnail in the video grid to see the video at that point, as in Final Cut Pro. A thin bar along the bottom of the thumbnail shows how far into the video you are, and moving away shows the thumbnail again. Skimming is silent and only reads the video. The frames are made the first time you rest the pointer on a video and are kept in the thumbnail cache, so Settings > General counts them and Clear… removes them. Videos on a disconnected drive or still in iCloud show their thumbnail as before. Turn it off or on with View > Skimming; Tagivy remembers the choice, and you can give it a shortcut in Settings > Shortcuts.
+- Skimming: move the pointer across a thumbnail in the video grid to see the video at that point, as in Final Cut Pro. A thin bar along the bottom of the thumbnail shows how far into the video you are, and moving away shows the thumbnail again. Skimming is silent and only reads the video. While a video's frames are still being made, such as for an MXF clip, it shows the nearest frame that's ready. The frames are made the first time you rest the pointer on a video and are kept in the thumbnail cache, so Settings > General counts them and Clear… removes them. Videos on a disconnected drive or still in iCloud show their thumbnail as before. Turn it off or on with View > Skimming; Tagivy remembers the choice, and you can give it a shortcut in Settings > Shortcuts.
 - Filters and smart filters can match videos by codec and by frame rate. Codec offers the codecs of the videos in your library, such as HEVC / H.265 or Apple ProRes 422. Frame rate takes a minimum and a maximum, like duration, with stops at common rates from 24 to 240 fps; each rate also covers its NTSC counterpart, so 30 fps finds 29.97 fps videos and 24 fps finds 23.976 fps ones. Videos whose codec or frame rate isn't known, such as ones Tagivy can't read yet, don't match. Smart filters that use these conditions don't open in earlier versions of Tagivy.
 - Videos can be grouped by orientation, codec, or frame rate. Orientation groups are always landscape, portrait, then square; codec groups are named as in Details and ordered A to Z or Z to A; frame rate groups fold NTSC rates into the rate they stand for, such as 29.97 fps into 30 fps, and put 120 fps and above together. Grouping by resolution uses the same tiers as the resolution filter: 720p or lower, 1080p, 1440p, 4K, and 8K. Videos whose value isn't known are grouped last. Each kind of grouping remembers its own order, as Finder does for each column: codecs start A to Z, the others newest or largest first.
 - View > Expand All Groups and Collapse All Groups open or close every group in the grid, and so does Option-clicking a group's title; both commands are also in a group title's shortcut menu.
@@ -37,20 +39,17 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Thumbnail zoom changes the grid one column at a time, as in Photos: the − and + buttons, the slider between them, and View > Zoom In (Command-+) and Zoom Out (Command-−) each add or remove a column, and the thumbnails always fill the row. Resizing the window keeps the number of columns and resizes the thumbnails, using fewer columns only when thumbnails would get too small. With few columns, large thumbnails are redrawn sharper from the video while they are shown; Tagivy keeps these in memory only, so the thumbnail cache on disk doesn't grow. Actual Size (Command-0) returns to as many columns as fit at the default size. The zoom you chose earlier becomes the matching number of columns.
 - The ⌘1–⌘4 hints in the sidebar appear only while you hold Command by itself.
 - When app lock is on, the lock screen works like the Passwords app: while Tagivy is in front, touch the sensor to unlock, with no dialog to click through first. Use Password… turns the screen into a field for your Mac login password, and Escape goes back to Touch ID. When Touch ID can't be used, such as with the lid closed, the password field appears right away.
-- Thumbnails in the grid are square, as in Photos: each video fills its square, so rows of landscape and portrait videos line up. A small mark next to the duration shows portrait videos.
+- Thumbnails in the grid are square, as in Photos: each video fills its square, so rows of landscape and portrait videos line up.
 - Zooming the thumbnails animates as in Photos: thumbnails grow or shrink in place, and the selected video, or the one nearest the middle, stays where it is on screen.
 - Thumbnails sit directly on the window, as in Photos, without a gray card behind each one. A selected video has a ring in the accent color around its thumbnail and a highlighted name; the video under the pointer has a light gray ring. In Aspect Ratio Grid, each video is centered in its square and the ring follows its shape.
 - Removed videos shrink away as soon as you confirm, and the videos around them close the gap. Removing videos and undoing a removal no longer take seconds in large libraries.
 - View > Show File Names turns off the names under the thumbnails, leaving only the pictures so more rows fit. Turn it on again to show them. Tagivy remembers the choice.
 - The duration shows in the bottom-right corner of each thumbnail, as in Photos, instead of a line under the name; a small mark next to it shows portrait videos in square thumbnails. While you skim, it shows the time of the frame you're looking at, and fades back so the frame stays clear.
-- Thumbnails in the video grid sit closer together, with a tighter selection ring and name, so more videos fit in the window.
-- In Aspect Ratio Grid, each row is as tall as its tallest video, so rows of landscape videos no longer leave empty space above and below each picture and more of them fit in the window. A row with a portrait video stays square.
-- Aspect Ratio Grid has a button in the toolbar, next to the thumbnail size controls, and a shortcut: Option-Command-0.
-- Pointing at a video in the grid no longer shows its name in a tooltip over the thumbnail, which covered it while skimming. A name that's cut short under its thumbnail shows in full when you point at the name.
+- Pointing at a video in the grid no longer shows its name in a tooltip over the thumbnail, which covered the picture. A name that's cut short under its thumbnail shows in full when you point at the name.
 - Results of a single action, such as removing videos or relinking a video, appear as a notice at the bottom of the window instead of a banner above the grid. After removing videos, the notice has an Undo button, and Edit > Undo still works after it closes. Notices slide up as they appear and down as they close.
 - A finished or cancelled import shows its result as a notice at the bottom of the window instead of a banner you close by hand; View in the notice shows the imported videos. The banner above the grid appears only while an import is in progress or when it fails.
 - The Tagivy window opens at the size and position you left it, instead of centered at a default size.
-- Toolbar buttons show their keyboard shortcut in the tooltip, such as Aspect Ratio Grid (Option-Command-0), and follow shortcuts you change in Settings > Shortcuts. The Aspect Ratio Grid button sits on its own next to the thumbnail size controls, and in a narrow window both move into the toolbar's overflow menu first.
+- Toolbar buttons show their keyboard shortcut in the tooltip, such as Aspect Ratio Grid (Option-Command-0), and follow shortcuts you change in Settings > Shortcuts. In a narrow window, the thumbnail size controls and the Aspect Ratio Grid button move into the toolbar's overflow menu first.
 - In the Tags inspector's compact layout, Up and Down Arrow move to the tag on the line above or below; Left and Right Arrow still move to the previous or next tag.
 
 ### Fixed
@@ -59,13 +58,8 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - Home, End, Page Up, and Page Down scroll the video grid.
 - New Tag (Shift-Command-N) in the sidebar stays open, with what you've typed, while videos are being imported and Tagivy is still adding their thumbnails and media information.
 - Naming a new tag or renaming a tag or smart collection in the sidebar no longer jumps back and selects what you've typed each time an imported video finishes processing.
-- In Settings > Shortcuts, the note on the Tags group sits next to its title instead of being cut off at the edge.
 - Collapsed groups in the grid sit directly one under another, without empty space between them.
 - After View shows the videos you just imported, commands such as Remove from Library (Command-Delete) act on them right away.
-- Removing the last videos in Untagged or Unavailable Videos keeps the notice and its Undo button when Tagivy switches to All Videos because that list is now empty.
-- Skimming a video whose frames are still being made, such as an MXF clip, shows the nearest frame that's ready instead of flashing back to the thumbnail.
-- New Tag, from the File menu, the + button in the sidebar, or Shift-Command-N, waits for you to type the tag's name again instead of closing right away.
-- In Settings > Shortcuts, the list fits the window, so the button that restores a changed shortcut is always in view and the list no longer scrolls sideways.
 
 ## [1.0.18] - 2026-11-28
 
