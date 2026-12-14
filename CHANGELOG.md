@@ -4,6 +4,10 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ## [Unreleased]
 
+### Added
+
+- A video can have more than one copy, such as the same clip on your Mac and on a backup drive. Details shows the copy Tagivy opens first as the video's path, and lists the other copies below it with whether each is there, on a disconnected drive, or can't be found. Each copy's menu shows it in Finder, makes it the one Tagivy opens first, or removes it from Tagivy without touching the file. If the first copy is gone or its drive isn't connected, Tagivy opens another copy. The grid marks videos that have more than one copy. Libraries updated to this version don't open in earlier versions of Tagivy.
+
 ## [1.0.19] - 2026-12-14
 
 ### Added
