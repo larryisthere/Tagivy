@@ -4,6 +4,10 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ## [Unreleased]
 
+### Changed
+
+- Large libraries open much faster. Tagivy shows your videos as soon as the library is read and checks their files in the background, updating any that went missing or offline. With about 8,000 videos the grid now appears in a fraction of a second instead of about ten seconds, and the check itself takes a few seconds instead of ten, longer on an external drive.
+
 ## [1.0.19] - 2026-12-14
 
 ### Added
