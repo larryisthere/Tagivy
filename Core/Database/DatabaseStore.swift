@@ -116,7 +116,7 @@ enum VideoRelinkAssessment: Equatable, Sendable {
 }
 
 actor DatabaseStore {
-    static let currentSchemaVersion = 15
+    static let currentSchemaVersion = 17
 
     private let connection: SQLiteConnection
     private var isPrepared = false
@@ -1537,7 +1537,7 @@ actor DatabaseStore {
         var bindings: [LibraryQueryBinding] = [.text(libraryID)]
 
         conditions.append(
-            query.baseFilter == .unavailable || query.baseFilter == .duplicates
+            query.baseFilter.listsMissingVideos
                 ? "videos.availability_status IN ('available', 'missing')"
                 : "videos.availability_status = 'available'"
         )
@@ -1566,6 +1566,11 @@ actor DatabaseStore {
             conditions.append(contentsOf: tagIDs.map {
                 tagMatchPredicate(tagID: $0, bindings: &bindings)
             })
+        case let .collection(collectionID):
+            conditions.append(
+                "EXISTS (SELECT 1 FROM collection_videos WHERE collection_videos.collection_id = ? AND collection_videos.video_id = videos.id)"
+            )
+            bindings.append(.text(collectionID))
         }
 
         let temporarySearch = query.temporaryFilenameSearch
@@ -1604,7 +1609,15 @@ actor DatabaseStore {
         let effectiveSort = query.baseFilter.presetSort ?? rule.sort
         let sortColumn: String
         switch effectiveSort.key {
-        case .filename: sortColumn = "videos.filename COLLATE NOCASE"
+        case .filename:
+            sortColumn = "videos.filename COLLATE NOCASE"
+        case .collectionOrder:
+            if case let .collection(collectionID) = query.baseFilter {
+                sortColumn = "(SELECT position FROM collection_videos WHERE collection_videos.collection_id = ? AND collection_videos.video_id = videos.id)"
+                bindings.append(.text(collectionID))
+            } else {
+                sortColumn = "videos.filename COLLATE NOCASE"
+            }
         case .added: sortColumn = "videos.first_indexed_at"
         case .created: sortColumn = "videos.creation_date"
         case .modified: sortColumn = "videos.modification_date"
@@ -1613,7 +1626,7 @@ actor DatabaseStore {
         case .resolution: sortColumn = ResolutionTier.sql
         }
         let sortDirection = effectiveSort.direction == .ascending ? "ASC" : "DESC"
-        let nullOrdering = effectiveSort.key == .filename ? "" : "\(sortColumn) IS NULL, "
+        let nullOrdering = [.filename, .collectionOrder].contains(effectiveSort.key) ? "" : "\(sortColumn) IS NULL, "
         let availabilityOrdering = query.baseFilter == .unavailable
             ? "CASE videos.availability_status WHEN 'missing' THEN 0 ELSE 1 END, "
             : ""
@@ -2544,7 +2557,7 @@ actor DatabaseStore {
         try prepareIfNeeded()
         let uniqueIDs = Array(Set(ids))
         guard uniqueIDs.isEmpty == false else {
-            return VideoRemovalSnapshot(videos: [], locations: [], tagRelations: [])
+            return VideoRemovalSnapshot(videos: [], locations: [], tagRelations: [], collectionMemberships: [])
         }
 
         try execute("BEGIN IMMEDIATE")
@@ -2662,7 +2675,16 @@ actor DatabaseStore {
             ))
         }
         sqlite3_finalize(tagStatement)
-        return VideoRemovalSnapshot(videos: videos, locations: locations, tagRelations: tagRelations)
+        let memberships = try collectionMemberships(
+            where: "video_id IN (SELECT id FROM pending_video_removal_ids)",
+            binding: nil
+        )
+        return VideoRemovalSnapshot(
+            videos: videos,
+            locations: locations,
+            tagRelations: tagRelations,
+            collectionMemberships: memberships
+        )
     }
 
     /// Fills `pending_video_removal_ids` with these IDs. Runs inside the caller's transaction.
@@ -2737,7 +2759,171 @@ actor DatabaseStore {
                 throw DatabaseError.statementFailed
             }
         }
+        try insertCollectionMemberships(snapshot.collectionMemberships.compactMap { membership in
+            restoredVideoIDs[membership.videoID].map {
+                CollectionMembership(
+                    collectionID: membership.collectionID,
+                    videoID: $0,
+                    position: membership.position,
+                    addedAt: membership.addedAt
+                )
+            }
+        })
         return restoredVideoIDs
+    }
+
+    // MARK: Manual collections
+
+    /// The videos in a manual collection, in its order.
+    func fetchCollectionMemberships(collectionID: String) throws -> [CollectionMembership] {
+        try prepareIfNeeded()
+        return try collectionMemberships(where: "collection_id = ?", binding: collectionID)
+    }
+
+    /// Adds videos at the end of a manual collection, in the order given, leaving out any already in it.
+    /// Returns the IDs it added.
+    func addVideos(_ videoIDs: [String], toCollection collectionID: String, now: Date = Date()) throws -> [String] {
+        try prepareIfNeeded()
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let lastPosition = try prepare(
+                "SELECT COALESCE(MAX(position), -1) FROM collection_videos WHERE collection_id = ?"
+            )
+            bindText(collectionID, to: 1, in: lastPosition)
+            guard sqlite3_step(lastPosition) == SQLITE_ROW else {
+                sqlite3_finalize(lastPosition)
+                throw DatabaseError.statementFailed
+            }
+            var position = sqlite3_column_double(lastPosition, 0)
+            sqlite3_finalize(lastPosition)
+
+            let existing = try Set(collectionMemberships(where: "collection_id = ?", binding: collectionID).map(\.videoID))
+            var seen = existing
+            var added: [CollectionMembership] = []
+            for videoID in videoIDs where seen.insert(videoID).inserted {
+                position += 1
+                added.append(CollectionMembership(
+                    collectionID: collectionID,
+                    videoID: videoID,
+                    position: position,
+                    addedAt: now
+                ))
+            }
+            let inserted = try insertCollectionMemberships(added)
+            try execute("COMMIT")
+            return inserted.map(\.videoID)
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Takes videos out of a manual collection and returns where they were, so they can be put back.
+    func removeVideos(_ videoIDs: [String], fromCollection collectionID: String) throws -> [CollectionMembership] {
+        try prepareIfNeeded()
+        let requested = Set(videoIDs)
+        try execute("BEGIN IMMEDIATE")
+        do {
+            let removed = try collectionMemberships(where: "collection_id = ?", binding: collectionID)
+                .filter { requested.contains($0.videoID) }
+            let delete = try prepare("DELETE FROM collection_videos WHERE collection_id = ? AND video_id = ?")
+            defer { sqlite3_finalize(delete) }
+            for membership in removed {
+                sqlite3_reset(delete)
+                sqlite3_clear_bindings(delete)
+                bindText(collectionID, to: 1, in: delete)
+                bindText(membership.videoID, to: 2, in: delete)
+                guard sqlite3_step(delete) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+            }
+            try execute("COMMIT")
+            return removed
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Puts collection entries back where they were. Entries for videos or collections that no longer
+    /// exist, and videos already in the collection, are left out.
+    func restoreCollectionMemberships(_ memberships: [CollectionMembership]) throws {
+        try prepareIfNeeded()
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try insertCollectionMemberships(memberships)
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Saves a collection together with its videos, as one change.
+    func saveCollection(_ record: CollectionRecord, memberships: [CollectionMembership]) throws {
+        try prepareIfNeeded()
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try saveCollection(record)
+            try insertCollectionMemberships(memberships)
+            try execute("COMMIT")
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    private func collectionMemberships(where predicate: String, binding: String?) throws -> [CollectionMembership] {
+        let statement = try prepare(
+            """
+            SELECT collection_id, video_id, position, added_at
+            FROM collection_videos
+            WHERE \(predicate)
+            ORDER BY collection_id, position
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        if let binding { bindText(binding, to: 1, in: statement) }
+        var memberships: [CollectionMembership] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let collectionID = text(at: 0, in: statement),
+                  let videoID = text(at: 1, in: statement) else { throw DatabaseError.statementFailed }
+            memberships.append(CollectionMembership(
+                collectionID: collectionID,
+                videoID: videoID,
+                position: sqlite3_column_double(statement, 2),
+                addedAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 3))
+            ))
+        }
+        return memberships
+    }
+
+    /// Runs inside the caller's transaction.
+    /// Returns the memberships that went in: a video or collection that no longer exists is skipped.
+    @discardableResult
+    private func insertCollectionMemberships(_ memberships: [CollectionMembership]) throws -> [CollectionMembership] {
+        guard memberships.isEmpty == false else { return [] }
+        let statement = try prepare(
+            """
+            INSERT OR IGNORE INTO collection_videos (collection_id, video_id, position, added_at)
+            SELECT ?, ?, ?, ?
+            WHERE EXISTS (SELECT 1 FROM smart_collections WHERE id = ?)
+              AND EXISTS (SELECT 1 FROM videos WHERE id = ?)
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        var inserted: [CollectionMembership] = []
+        for membership in memberships {
+            sqlite3_reset(statement)
+            sqlite3_clear_bindings(statement)
+            bindText(membership.collectionID, to: 1, in: statement)
+            bindText(membership.videoID, to: 2, in: statement)
+            sqlite3_bind_double(statement, 3, membership.position)
+            sqlite3_bind_double(statement, 4, membership.addedAt.timeIntervalSince1970)
+            bindText(membership.collectionID, to: 5, in: statement)
+            bindText(membership.videoID, to: 6, in: statement)
+            guard sqlite3_step(statement) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+            if sqlite3_changes(connection.handle) > 0 { inserted.append(membership) }
+        }
+        return inserted
     }
 
     // MARK: Duplicates
@@ -2875,6 +3061,26 @@ actor DatabaseStore {
         bindText(survivorID, to: 1, in: tags)
         guard sqlite3_step(tags) == SQLITE_DONE else { throw DatabaseError.statementFailed }
 
+        // The kept record takes the others' places in manual collections; where several were in one
+        // collection, it keeps the earliest place.
+        for membership in merged.collectionMemberships {
+            let place = try prepare(
+                """
+                INSERT INTO collection_videos (collection_id, video_id, position, added_at)
+                VALUES (?, ?, ?, ?)
+                ON CONFLICT(collection_id, video_id) DO UPDATE SET
+                    position = MIN(position, excluded.position),
+                    added_at = MIN(added_at, excluded.added_at)
+                """
+            )
+            defer { sqlite3_finalize(place) }
+            bindText(membership.collectionID, to: 1, in: place)
+            bindText(survivorID, to: 2, in: place)
+            sqlite3_bind_double(place, 3, membership.position)
+            sqlite3_bind_double(place, 4, membership.addedAt.timeIntervalSince1970)
+            guard sqlite3_step(place) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+        }
+
         let copies = try prepare(
             """
             UPDATE video_locations SET video_id = ?, is_primary = 0
@@ -2987,6 +3193,11 @@ actor DatabaseStore {
         defer { sqlite3_finalize(clearTags) }
         bindText(survivor.id, to: 1, in: clearTags)
         guard sqlite3_step(clearTags) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+        let clearPlaces = try prepare("DELETE FROM collection_videos WHERE video_id = ?")
+        defer { sqlite3_finalize(clearPlaces) }
+        bindText(survivor.id, to: 1, in: clearPlaces)
+        guard sqlite3_step(clearPlaces) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+        try insertCollectionMemberships(snapshot.survivor.collectionMemberships)
         let addTag = try prepare(
             "INSERT OR IGNORE INTO video_tags (video_id, tag_id, created_at) VALUES (?, ?, ?)"
         )
@@ -3302,11 +3513,11 @@ actor DatabaseStore {
         return tags
     }
 
-    func fetchSmartCollections(libraryID: String) throws -> [SmartCollectionRecord] {
+    func fetchCollections(libraryID: String) throws -> [CollectionRecord] {
         try prepareIfNeeded()
         let statement = try prepare(
             """
-            SELECT id, library_id, name, rule_json, sort_order, created_at, updated_at
+            SELECT id, library_id, name, rule_json, sort_order, created_at, updated_at, kind
             FROM smart_collections
             WHERE library_id = ?
             ORDER BY sort_order, name COLLATE NOCASE
@@ -3315,21 +3526,23 @@ actor DatabaseStore {
         defer { sqlite3_finalize(statement) }
         bindText(libraryID, to: 1, in: statement)
 
-        var records: [SmartCollectionRecord] = []
+        var records: [CollectionRecord] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             guard
                 let id = text(at: 0, in: statement),
                 let storedLibraryID = text(at: 1, in: statement),
                 let name = text(at: 2, in: statement),
                 let ruleJSON = text(at: 3, in: statement),
-                let rule = decodedLibraryQueryRule(ruleJSON)
+                let rule = decodedLibraryQueryRule(ruleJSON),
+                let kind = text(at: 7, in: statement).flatMap(CollectionKind.init(rawValue:))
             else {
                 throw DatabaseError.statementFailed
             }
-            records.append(SmartCollectionRecord(
+            records.append(CollectionRecord(
                 id: id,
                 libraryID: storedLibraryID,
                 name: name,
+                kind: kind,
                 rule: rule,
                 sortOrder: Int(sqlite3_column_int64(statement, 4)),
                 createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 5)),
@@ -3339,7 +3552,7 @@ actor DatabaseStore {
         return records
     }
 
-    func saveSmartCollection(_ record: SmartCollectionRecord) throws {
+    func saveCollection(_ record: CollectionRecord) throws {
         try prepareIfNeeded()
         let cleanName = record.name.trimmingCharacters(in: .whitespacesAndNewlines)
         guard cleanName.isEmpty == false else { throw DatabaseError.statementFailed }
@@ -3347,9 +3560,9 @@ actor DatabaseStore {
             """
             INSERT INTO smart_collections (
                 id, library_id, name, normalized_name, rule_json,
-                sort_order, created_at, updated_at
+                sort_order, created_at, updated_at, kind
             )
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
             ON CONFLICT(id) DO UPDATE SET
                 name = excluded.name,
                 normalized_name = excluded.normalized_name,
@@ -3366,12 +3579,13 @@ actor DatabaseStore {
         sqlite3_bind_int64(statement, 6, Int64(record.sortOrder))
         sqlite3_bind_double(statement, 7, record.createdAt.timeIntervalSince1970)
         sqlite3_bind_double(statement, 8, record.updatedAt.timeIntervalSince1970)
+        bindText(record.kind.rawValue, to: 9, in: statement)
         guard sqlite3_step(statement) == SQLITE_DONE else {
             throw DatabaseError.statementFailed
         }
     }
 
-    func deleteSmartCollection(id: String) throws {
+    func deleteCollection(id: String) throws {
         try prepareIfNeeded()
         let statement = try prepare("DELETE FROM smart_collections WHERE id = ?")
         defer { sqlite3_finalize(statement) }
@@ -4008,6 +4222,33 @@ actor DatabaseStore {
     }
 
     private func applyMigration(_ version: Int) throws {
+        if version == 17 {
+            // Test builds of version 16 renamed the table, which the released app cannot read.
+            if try scalarInt("SELECT COUNT(*) FROM sqlite_master WHERE type = 'table' AND name = 'collections'") > 0 {
+                try execute("""
+                DROP INDEX IF EXISTS collections_sort_idx;
+                ALTER TABLE collections RENAME TO smart_collections;
+                CREATE INDEX IF NOT EXISTS smart_collections_sort_idx ON smart_collections(library_id, sort_order);
+                """)
+            }
+            return
+        }
+        if version == 16 {
+            // Smart collections and the collections people fill by hand share one list and one set of names.
+            // The table keeps its name, so an earlier app still opens the library and its smart collections.
+            try execute("""
+            ALTER TABLE smart_collections ADD COLUMN kind TEXT NOT NULL DEFAULT 'smart';
+            CREATE TABLE collection_videos (
+                collection_id TEXT NOT NULL REFERENCES smart_collections(id) ON DELETE CASCADE,
+                video_id TEXT NOT NULL REFERENCES videos(id) ON DELETE CASCADE,
+                position REAL NOT NULL,
+                added_at REAL NOT NULL,
+                PRIMARY KEY (collection_id, video_id)
+            );
+            CREATE INDEX collection_videos_video_idx ON collection_videos(video_id);
+            """)
+            return
+        }
         if version == 15 {
             // Each location is a copy with its own file identity; the video's media facts come from
             // its primary copy. Existing locations all reach the one file their video recorded.

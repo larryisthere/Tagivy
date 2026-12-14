@@ -129,6 +129,8 @@ enum NLEExportGrouping: Equatable, Sendable {
     case chosenTags([String])
     /// Bins for every top-level tag the videos carry, plus one bin for videos without tags.
     case videoTags(untaggedName: String)
+    /// One bin of the videos in the order given, for a set someone put together by hand: a manual collection.
+    case inOrder
 }
 
 enum NLEExportPlanBuilder {
@@ -185,6 +187,8 @@ enum NLEExportPlanBuilder {
             ids.filter { tagsByID[$0] != nil }
         case .videoTags:
             Array(Set(videos.flatMap { tagIDsByVideo[$0.record.id] ?? [] }.map(topLevel)))
+        case .inOrder:
+            []
         }
         // A chosen tag inside another chosen tag already appears in that tag's bin.
         let rootIDs = requestedRoots
@@ -261,11 +265,14 @@ enum NLEExportPlanBuilder {
             let untaggedBins = untagged.isEmpty ? [] : [NLEExportBin(name: untaggedName, bins: [], clipIDs: untagged)]
             root = NLEExportBin(name: name, bins: tagBins + untaggedBins, clipIDs: [])
             rootIsTag = false
+        case .inOrder:
+            root = NLEExportBin(name: name, bins: [], clipIDs: clips.map(\.id))
+            rootIsTag = false
         }
         let exportName = switch grouping {
         case .chosenTags where tagPaths.count == 1:
             tagPaths[0].path.compactMap { tagsByID[$0]?.name }.joined(separator: tagPathSeparator)
-        case .chosenTags, .videoTags:
+        case .chosenTags, .videoTags, .inOrder:
             name
         }
         return NLEExportPlan(

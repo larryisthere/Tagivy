@@ -38,6 +38,8 @@ enum LibraryFilter: Equatable, Sendable {
     case duplicates
     case tag(String)
     case tags([String])
+    /// The videos someone put in a collection, by its ID.
+    case collection(String)
 
     static let recentlyAddedInterval: TimeInterval = 30 * 24 * 60 * 60
 }
@@ -64,7 +66,7 @@ struct SidebarFilterCounts: Equatable, Sendable {
 enum SidebarGroupKind {
     case scanResults
     case library
-    case smartCollections
+    case collections
     case tags
 }
 
@@ -100,7 +102,7 @@ final class SidebarFilterNode {
         case .recent: ShortcutHints.text(for: #selector(MainMenuActions.showRecentVideos), default: "⌘2")
         case .untagged: ShortcutHints.text(for: #selector(MainMenuActions.showUntaggedVideos), default: "⌘3")
         case .unavailable: ShortcutHints.text(for: #selector(MainMenuActions.showUnavailableVideos), default: "⌘4")
-        case .duplicates, .tag, .tags: nil
+        case .duplicates, .tag, .tags, .collection: nil
         }
     }
 
@@ -124,10 +126,10 @@ final class SidebarDraftTagNode {
     var name = ""
 }
 
-final class SmartCollectionNode {
-    let collection: SmartCollectionRecord
+final class CollectionNode {
+    let collection: CollectionRecord
 
-    init(collection: SmartCollectionRecord) {
+    init(collection: CollectionRecord) {
         self.collection = collection
     }
 }
@@ -145,11 +147,11 @@ final class TagNode {
 /// so they are not listed again) or a single smart collection. Any other selection deletes nothing.
 enum SidebarDeletion: Equatable {
     case tags([TagRecord])
-    case smartCollection(SmartCollectionRecord)
+    case collection(CollectionRecord)
 
     init?(selectedItems: [Any], allTags: [TagRecord]) {
-        if selectedItems.count == 1, let node = selectedItems.first as? SmartCollectionNode {
-            self = .smartCollection(node.collection)
+        if selectedItems.count == 1, let node = selectedItems.first as? CollectionNode {
+            self = .collection(node.collection)
             return
         }
         let selectedTags = selectedItems.compactMap { ($0 as? TagNode)?.tag }
@@ -191,7 +193,7 @@ enum CountRoll: Equatable {
 /// A tag or smart collection row in the sidebar that a drag or the context menu can act on.
 enum SidebarTargetItem: Equatable {
     case tag(TagRecord)
-    case smartCollection(SmartCollectionRecord)
+    case collection(CollectionRecord)
 }
 
 /// The tags and smart collections a drag or context menu acts on.
@@ -200,7 +202,7 @@ struct SidebarTargets: Equatable {
     let items: [SidebarTargetItem]
     /// Tags whose ancestor is also a target are left out; the ancestor already includes their videos.
     let tags: [TagRecord]
-    let smartCollections: [SmartCollectionRecord]
+    let collections: [CollectionRecord]
 
     /// A clicked row inside the selection acts on the whole selection; otherwise only on the clicked row.
     init(clicked: SidebarTargetItem, selection: [SidebarTargetItem], allTags: [TagRecord]) {
@@ -209,32 +211,32 @@ struct SidebarTargets: Equatable {
 
     init(items: [SidebarTargetItem], allTags: [TagRecord]) {
         var tags: [TagRecord] = []
-        var smartCollections: [SmartCollectionRecord] = []
+        var collections: [CollectionRecord] = []
         for item in items {
             switch item {
             case let .tag(tag) where tags.contains(where: { $0.id == tag.id }) == false:
                 tags.append(tag)
-            case let .smartCollection(collection)
-                where smartCollections.contains(where: { $0.id == collection.id }) == false:
-                smartCollections.append(collection)
+            case let .collection(collection)
+                where collections.contains(where: { $0.id == collection.id }) == false:
+                collections.append(collection)
             default:
                 break
             }
         }
         self.items = items
         self.tags = Self.topLevelTags(from: tags, allTags: allTags)
-        self.smartCollections = smartCollections
+        self.collections = collections
     }
 
-    var isEmpty: Bool { tags.isEmpty && smartCollections.isEmpty }
+    var isEmpty: Bool { tags.isEmpty && collections.isEmpty }
 
     func actsOnSameVideos(as other: SidebarTargets) -> Bool {
         Set(tags.map(\.id)) == Set(other.tags.map(\.id))
-            && Set(smartCollections.map(\.id)) == Set(other.smartCollections.map(\.id))
+            && Set(collections.map(\.id)) == Set(other.collections.map(\.id))
     }
 
     var scopes: [VideoScope] {
-        (tags.isEmpty ? [] : [.tags(tags)]) + smartCollections.map { .smartCollection($0) }
+        (tags.isEmpty ? [] : [.tags(tags)]) + collections.map { .collection($0) }
     }
 
     static func topLevelTags(from candidates: [TagRecord], allTags: [TagRecord]) -> [TagRecord] {

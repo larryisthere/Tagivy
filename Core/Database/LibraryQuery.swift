@@ -225,6 +225,7 @@ enum LibraryVideoSortKey: String, Codable, CaseIterable, Sendable {
     case duration
     case fileSize
     case resolution
+    case collectionOrder
 }
 
 enum LibraryVideoSortDirection: String, Codable, CaseIterable, Sendable {
@@ -238,13 +239,22 @@ struct LibraryVideoSort: Codable, Equatable, Sendable {
 
     static let standard = LibraryVideoSort(key: .filename, direction: .ascending)
     static let recentlyAdded = LibraryVideoSort(key: .added, direction: .descending)
+    static let collectionOrder = LibraryVideoSort(key: .collectionOrder, direction: .ascending)
 }
 
 extension LibraryFilter {
+    /// A video someone put in a collection stays there, and visible, after the library loses its file.
+    var listsMissingVideos: Bool {
+        switch self {
+        case .unavailable, .duplicates, .collection: true
+        case .all, .untagged, .recent, .tag, .tags: false
+        }
+    }
+
     var presetSort: LibraryVideoSort? {
         switch self {
         case .recent: .recentlyAdded
-        case .all, .untagged, .unavailable, .duplicates, .tag, .tags: nil
+        case .all, .untagged, .unavailable, .duplicates, .tag, .tags, .collection: nil
         }
     }
 }
@@ -368,10 +378,19 @@ struct LibraryQueryRequest: Equatable, Sendable {
     let rule: LibraryQueryRule
 }
 
-struct SmartCollectionRecord: Codable, Equatable, Identifiable, Sendable {
+enum CollectionKind: String, Codable, Sendable {
+    /// Videos someone put in it, in the order they put them.
+    case manual
+    /// Videos that match its saved rule.
+    case smart
+}
+
+struct CollectionRecord: Codable, Equatable, Identifiable, Sendable {
     let id: String
     let libraryID: String
     var name: String
+    var kind: CollectionKind = .smart
+    /// Only a smart collection's rule picks its videos.
     var rule: LibraryQueryRule
     let sortOrder: Int
     let createdAt: Date
@@ -379,7 +398,18 @@ struct SmartCollectionRecord: Codable, Equatable, Identifiable, Sendable {
     var videoCount: Int? = nil
 }
 
-func normalizedSmartCollectionName(_ name: String) -> String {
+enum CollectionNaming {
+    /// The name itself when no collection has it, otherwise the name followed by the first free number.
+    static func uniqueName(_ name: String, existing: [String]) -> String {
+        let taken = Set(existing.map(normalizedCollectionName))
+        guard taken.contains(normalizedCollectionName(name)) else { return name }
+        var number = 2
+        while taken.contains(normalizedCollectionName("\(name) \(number)")) { number += 1 }
+        return "\(name) \(number)"
+    }
+}
+
+func normalizedCollectionName(_ name: String) -> String {
     name.folding(options: [.caseInsensitive, .diacriticInsensitive], locale: .current)
         .trimmingCharacters(in: .whitespacesAndNewlines)
 }

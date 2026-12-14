@@ -31,6 +31,7 @@ final class MainMenuTests: XCTestCase {
             (#selector(MainMenuActions.importVideos), Shortcut("i", [.command, .shift])),
             (#selector(MainMenuActions.scanForNewVideos), Shortcut("r", [.command])),
             (#selector(MainMenuActions.createRootTag), Shortcut("n", [.command, .shift])),
+            (#selector(MainMenuActions.newCollection), Shortcut("n", [.command])),
             (#selector(MainMenuActions.saveAsSmartCollection), Shortcut("s", [.command])),
             (#selector(NSWindow.performClose(_:)), Shortcut("w", [.command])),
 
@@ -175,8 +176,8 @@ final class MainMenuTests: XCTestCase {
             offlineSourceName: { _ in nil },
             onQueryChanged: { _, _, _ in },
             onCreateSmartCollection: { _, _, completion in completion(nil) },
-            onUpdateSmartCollection: { _, _, _, completion in completion(nil) },
-            onDeleteSmartCollection: { _, completion in completion(false) },
+            onUpdateCollection: { _, _, _, completion in completion(nil) },
+            onDeleteCollection: { _, completion in completion(false) },
             onCreateTag: { _, _ in },
             onRenameTag: { _, _ in },
             onDeleteTags: { _ in },
