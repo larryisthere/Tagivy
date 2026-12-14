@@ -3,6 +3,15 @@
   <channel>
     <title>Tagivy</title>
     <item>
+      <title>Tagivy 1.0.19</title>
+      <pubDate>Mon, 14 Dec 2026 08:31:52 -0000</pubDate>
+      <sparkle:version>38</sparkle:version>
+      <sparkle:shortVersionString>1.0.19</sparkle:shortVersionString>
+      <sparkle:minimumSystemVersion>14.0</sparkle:minimumSystemVersion>
+      <sparkle:fullReleaseNotesLink>https://github.com/larryisthere/Tagivy/releases/tag/v1.0.19</sparkle:fullReleaseNotesLink>
+      <enclosure url='https://github.com/larryisthere/Tagivy/releases/download/v1.0.19/Tagivy-1.0.19-38-macOS-universal.zip' length='7464561' type='application/octet-stream' sparkle:edSignature='9bRP9HLT68tmBVlwMssnbHKumJqXXNGQd6BeI604zhbUMlMtQJdxKDiFjJTr2QmHS+A7Gm1mbzYBNyj6RkvUAg=='/>
+    </item>
+    <item>
       <title>Tagivy 1.0.19 Beta 8 (Build 37)</title>
       <pubDate>Fri, 11 Dec 2026 13:28:48 -0000</pubDate>
       <sparkle:version>37</sparkle:version>
