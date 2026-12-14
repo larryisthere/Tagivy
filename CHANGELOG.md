@@ -9,6 +9,10 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 - A video can have more than one copy, such as the same clip on your Mac and on a backup drive. Details shows the copy Tagivy opens first as the video's path, and lists the other copies below it with whether each is there, on a disconnected drive, or can't be found. Each copy's menu shows it in Finder, makes it the one Tagivy opens first, or removes it from Tagivy without touching the file. If the first copy is gone or its drive isn't connected, Tagivy opens another copy. The grid marks videos that have more than one copy. Libraries updated to this version don't open in earlier versions of Tagivy.
 - File > Find Duplicate Videos looks for videos whose files have exactly the same content, whatever their names, and lists them under Duplicate Videos in the sidebar, one group per video. Merge in a group's title, or File > Merge All Duplicates, keeps one video with every tag of the group and its files as copies; the file names and files themselves aren't changed. Edit > Undo splits merged videos back as they were. Videos whose files Tagivy hasn't read yet, such as ones only on a disconnected drive, aren't compared; the result says how many.
 
+### Changed
+
+- Large libraries open much faster. Tagivy shows your videos as soon as the library is read and checks their files in the background, updating any that went missing or offline. With about 8,000 videos the grid now appears in a fraction of a second instead of about ten seconds, and the check itself takes a few seconds instead of ten, longer on an external drive.
+
 ## [1.0.19] - 2026-12-14
 
 ### Added
