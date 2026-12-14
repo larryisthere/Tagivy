@@ -237,6 +237,42 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(updated?.thumbnailStatus, .completed)
     }
 
+    func testUnreadMXFStaysInLibraryAndIsFoundForRetry() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let records = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: [
+                makeDiscoveredVideo(path: "Card/CLIP0001.MXF", size: 10),
+                makeDiscoveredVideo(path: "Card/CLIP0002.MXF", size: 11),
+                makeDiscoveredVideo(path: "broken.mp4", size: 12),
+            ]
+        )
+        let unread = MediaProcessingResult(
+            duration: nil, width: nil, height: nil, thumbnailID: nil,
+            metadataStatus: .failed, thumbnailStatus: .failed,
+            mediaSourceInfo: MediaSourceInfo(containerFormat: "MXF")
+        )
+        for record in records where record.filename != "CLIP0002.MXF" {
+            _ = try await store.updateMediaInfo(videoID: record.id, result: unread)
+        }
+        let readable = try XCTUnwrap(records.first { $0.filename == "CLIP0002.MXF" })
+        _ = try await store.updateMediaInfo(videoID: readable.id, result: MediaProcessingResult(
+            duration: 4, width: 1920, height: 1080, thumbnailID: "thumb",
+            metadataStatus: .completed, thumbnailStatus: .completed
+        ))
+
+        let retry = try await store.fetchVideosWithUnreadMedia(libraryID: LibraryRecord.primaryID, fileExtensions: ["mxf"])
+
+        XCTAssertEqual(retry.map(\.filename), ["CLIP0001.MXF"])
+        XCTAssertEqual(retry.first?.availability, .available)
+        XCTAssertEqual(retry.first?.mediaSourceInfo?.containerFormat, "MXF")
+        let library = try await store.fetchVideos(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(library.count, 3)
+    }
+
     func testHierarchicalTagsRejectDuplicatesAndCyclesAndCountDescendants() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }
@@ -322,6 +358,51 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(colors[firstID], .some(nil))
         XCTAssertEqual(colors[secondID], "blue")
         XCTAssertEqual(colors[keptID], "green")
+    }
+
+    func testRecentlyAssignedTagsComeNewestFirstAndSurviveUndo() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let videos = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: [
+                makeDiscoveredVideo(path: "A.mp4", size: 10),
+                makeDiscoveredVideo(path: "B.mp4", size: 20),
+            ]
+        )
+        let oldID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Old", parentID: nil)
+        let newID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "New", parentID: nil)
+        let reusedID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Reused", parentID: nil)
+        _ = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Unused", parentID: nil)
+        let empty = try await store.captureTagState(libraryID: LibraryRecord.primaryID)
+        func assigned(_ tagID: String, _ videoIndex: Int, at seconds: TimeInterval) -> VideoTagRelation {
+            VideoTagRelation(videoID: videos[videoIndex].id, tagID: tagID, createdAt: Date(timeIntervalSince1970: seconds))
+        }
+        // Reused was first assigned long ago, then again to another video most recently.
+        try await store.restoreTagState(TagStateSnapshot(
+            libraryID: empty.libraryID,
+            tags: empty.tags,
+            relations: [
+                assigned(reusedID, 0, at: 100),
+                assigned(oldID, 0, at: 200),
+                assigned(newID, 1, at: 300),
+                assigned(reusedID, 1, at: 400),
+            ],
+            finderMappings: empty.finderMappings
+        ))
+        var recent = try await store.recentlyAssignedTagIDs(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(recent, [reusedID, newID, oldID])
+
+        let snapshot = try await store.captureTagState(libraryID: LibraryRecord.primaryID)
+        try await store.setTagAssignment(tagID: oldID, videoIDs: [videos[1].id], enabled: true)
+        recent = try await store.recentlyAssignedTagIDs(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(recent.first, oldID)
+
+        try await store.restoreTagState(snapshot)
+        recent = try await store.recentlyAssignedTagIDs(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(recent, [reusedID, newID, oldID])
     }
 
     func testMergingSeveralTagsMovesTheirVideosAndChildrenAndUndoBringsThemBack() async throws {
@@ -597,6 +678,155 @@ final class DatabaseStoreTests: XCTestCase {
             "Short.mp4", "Mid.mp4", "Long.mp4", "Epic.mp4", "PortraitHD.mp4", "Portrait4K.mp4",
             "Scope4K.mp4", "ScopeHD.mp4", "DCI4K.mp4",
         ])
+    }
+
+    func testOrientationMatchesShownDimensionsAndSkipsUnknownOnes() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let samples: [(name: String, dimensions: String)] = [
+            ("Wide.mp4", "width = 1920, height = 1080"),
+            ("Phone.mp4", "width = 1080, height = 1920"),
+            ("Square.mp4", "width = 1080, height = 1080"),
+            ("Unknown.mp4", "width = NULL, height = NULL"),
+        ]
+        _ = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: samples.map { makeDiscoveredVideo(path: $0.name, size: 100) }
+        )
+        for sample in samples {
+            try executeSQL(
+                at: fixture.databaseURL,
+                sql: "UPDATE videos SET \(sample.dimensions) WHERE filename = '\(sample.name)'"
+            )
+        }
+        func matches(_ orientation: VideoOrientation) async throws -> Set<String> {
+            let videos = try await store.fetchVideos(
+                libraryID: LibraryRecord.primaryID,
+                query: LibraryQueryRequest(
+                    baseFilter: .all,
+                    temporaryFilenameSearch: "",
+                    rule: LibraryQueryRule(conditions: [.orientation(orientation)])
+                ),
+                now: Date()
+            )
+            return Set(videos.map(\.filename))
+        }
+
+        let landscape = try await matches(.landscape)
+        let portrait = try await matches(.portrait)
+        let square = try await matches(.square)
+        XCTAssertEqual(landscape, ["Wide.mp4"])
+        XCTAssertEqual(portrait, ["Phone.mp4"])
+        XCTAssertEqual(square, ["Square.mp4"])
+    }
+
+    func testCodecMatchesEveryTagOfTheCodecAndSkipsVideosWithoutOne() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let samples: [(name: String, mediaInfo: String)] = [
+            ("Phone.mov", #"'{"videoCodecTag":"hvc1","frameRate":30}'"#),
+            ("Drone.mp4", #"'{"videoCodecTag":"hev1"}'"#),
+            ("Camera.mp4", #"'{"videoCodecTag":"avc1"}'"#),
+            ("Edit.mov", #"'{"videoCodecTag":"apch"}'"#),
+            ("Odd.mkv", #"'{"videoCodecTag":"xyz1"}'"#),
+            ("Unread.mxf", "NULL"),
+            ("NoVideoTrack.mp4", "'{}'"),
+            ("Damaged.mp4", "'not json'"),
+        ]
+        _ = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: samples.map { makeDiscoveredVideo(path: $0.name, size: 100) }
+        )
+        for sample in samples {
+            try executeSQL(
+                at: fixture.databaseURL,
+                sql: "UPDATE videos SET media_source_info = \(sample.mediaInfo) WHERE filename = '\(sample.name)'"
+            )
+        }
+        func matches(_ condition: LibraryFilterCondition) async throws -> Set<String> {
+            let videos = try await store.fetchVideos(
+                libraryID: LibraryRecord.primaryID,
+                query: LibraryQueryRequest(
+                    baseFilter: .all,
+                    temporaryFilenameSearch: "",
+                    rule: LibraryQueryRule(conditions: [condition])
+                ),
+                now: Date()
+            )
+            return Set(videos.map(\.filename))
+        }
+
+        let hevc = try await matches(.videoCodec("hvc1"))
+        let hevcBySecondTag = try await matches(.videoCodec("hev1"))
+        let h264 = try await matches(.videoCodec("avc1"))
+        let proRes = try await matches(.videoCodec("apch"))
+        let unnamed = try await matches(.videoCodec("xyz1"))
+        let codecs = try await store.fetchVideoCodecTags(libraryID: LibraryRecord.primaryID)
+        XCTAssertEqual(hevc, ["Phone.mov", "Drone.mp4"])
+        XCTAssertEqual(hevcBySecondTag, ["Phone.mov", "Drone.mp4"])
+        XCTAssertEqual(h264, ["Camera.mp4"])
+        XCTAssertEqual(proRes, ["Edit.mov"])
+        XCTAssertEqual(unnamed, ["Odd.mkv"])
+        // One entry per codec, in the order of their names.
+        XCTAssertEqual(codecs, ["apch", "avc1", "hvc1", "xyz1"])
+    }
+
+    func testFrameRateRangeCoversNTSCRatesAndSkipsUnknownOnes() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let samples: [(name: String, mediaInfo: String)] = [
+            ("Film.mov", #"'{"frameRate":23.976}'"#),
+            ("Cinema.mov", #"'{"frameRate":24}'"#),
+            ("PAL.mov", #"'{"frameRate":25}'"#),
+            ("NTSC.mov", #"'{"frameRate":29.97}'"#),
+            ("PhoneVFR.mov", #"'{"frameRate":30.02}'"#),
+            ("Sports.mov", #"'{"frameRate":59.94}'"#),
+            ("SlowMo.mov", #"'{"frameRate":240}'"#),
+            ("Unread.mxf", "NULL"),
+            ("NoVideoTrack.mp4", "'{}'"),
+        ]
+        _ = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: samples.map { makeDiscoveredVideo(path: $0.name, size: 100) }
+        )
+        for sample in samples {
+            try executeSQL(
+                at: fixture.databaseURL,
+                sql: "UPDATE videos SET media_source_info = \(sample.mediaInfo) WHERE filename = '\(sample.name)'"
+            )
+        }
+        func matches(_ condition: LibraryFilterCondition) async throws -> Set<String> {
+            let videos = try await store.fetchVideos(
+                libraryID: LibraryRecord.primaryID,
+                query: LibraryQueryRequest(
+                    baseFilter: .all,
+                    temporaryFilenameSearch: "",
+                    rule: LibraryQueryRule(conditions: [condition])
+                ),
+                now: Date()
+            )
+            return Set(videos.map(\.filename))
+        }
+
+        let exactly24 = try await matches(.frameRateRange(min: 24, max: 24))
+        let exactly30 = try await matches(.frameRateRange(min: 30, max: 30))
+        let atLeast60 = try await matches(.frameRateRange(min: 60, max: nil))
+        let atMost25 = try await matches(.frameRateRange(min: nil, max: 25))
+        let between25And30 = try await matches(.frameRateRange(min: 25, max: 30))
+        let typedNTSC = try await matches(.frameRateRange(min: 29.97, max: 29.97))
+        XCTAssertEqual(exactly24, ["Film.mov", "Cinema.mov"])
+        XCTAssertEqual(exactly30, ["NTSC.mov", "PhoneVFR.mov"])
+        XCTAssertEqual(atLeast60, ["Sports.mov", "SlowMo.mov"])
+        XCTAssertEqual(atMost25, ["Film.mov", "Cinema.mov", "PAL.mov"])
+        XCTAssertEqual(between25And30, ["PAL.mov", "NTSC.mov", "PhoneVFR.mov"])
+        // Typing the NTSC rate finds the same videos as the rate it stands for.
+        XCTAssertEqual(typedNTSC, exactly30)
     }
 
     func testDurationRangeMatchesDurationsAsTheyAreShownInWholeSeconds() async throws {

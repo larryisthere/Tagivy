@@ -107,8 +107,10 @@ final class TagCapsuleButton: NSButton {
     private static let font = NSFont.systemFont(ofSize: 12)
 
     let tagRecord: TagRecord
-    /// Moves keyboard focus to the previous (-1) or next (+1) capsule.
+    /// Left and Right move keyboard focus to the previous (-1) or next (+1) capsule.
     var onMoveFocus: ((TagCapsuleButton, Int) -> Void)?
+    /// Up (-1) and Down (+1) move keyboard focus to the line above or below.
+    var onMoveFocusVertically: ((TagCapsuleButton, Int) -> Void)?
 
     init(tag: TagRecord, target: AnyObject?, action: Selector?) {
         tagRecord = tag
@@ -200,12 +202,35 @@ final class TagCapsuleButton: NSButton {
 
     override func keyDown(with event: NSEvent) {
         switch event.specialKey {
-        case .leftArrow?, .upArrow?:
+        case .leftArrow?:
             onMoveFocus?(self, -1)
-        case .rightArrow?, .downArrow?:
+        case .rightArrow?:
             onMoveFocus?(self, 1)
+        case .upArrow?:
+            onMoveFocusVertically?(self, -1)
+        case .downArrow?:
+            onMoveFocusVertically?(self, 1)
         default:
             super.keyDown(with: event)
         }
+    }
+}
+
+/// Up and Down among capsules that wrap into lines, like moving between rows of a grid.
+enum TagCapsuleNavigation {
+    /// The capsule on the nearest line above (`direction` -1) or below (+1) the one at `index`,
+    /// the one closest to it horizontally; nil on the first or last line. `frames` share one
+    /// coordinate space whose y grows downward, as the inspector lays them out.
+    static func verticalTarget(from index: Int, direction: Int, frames: [CGRect]) -> Int? {
+        guard frames.indices.contains(index) else { return nil }
+        let current = frames[index]
+        let candidates = frames.indices.filter { candidate in
+            direction < 0 ? frames[candidate].midY < current.minY : frames[candidate].midY > current.maxY
+        }
+        let lineMidYs = candidates.map { frames[$0].midY }
+        guard let lineMidY = direction < 0 ? lineMidYs.max() : lineMidYs.min() else { return nil }
+        return candidates
+            .filter { abs(frames[$0].midY - lineMidY) < current.height / 2 }
+            .min { abs(frames[$0].midX - current.midX) < abs(frames[$1].midX - current.midX) }
     }
 }

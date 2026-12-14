@@ -37,7 +37,7 @@ final class SettingsTests: XCTestCase {
         let defaults = UserDefaults(suiteName: "SettingsTests-\(UUID().uuidString)")!
 
         let first = makeSettings(defaults: defaults)
-        XCTAssertEqual(first.selectedPane, .importOptions)
+        XCTAssertEqual(first.selectedPane, .general)
 
         _ = first.view
         first.selectedTabViewItemIndex = SettingsPane.allCases.firstIndex(of: .updates)!
@@ -46,8 +46,8 @@ final class SettingsTests: XCTestCase {
     }
 
     func testUnknownSavedPaneFallsBackToTheFirst() {
-        XCTAssertEqual(SettingsPane.initial(saved: "about", in: SettingsPane.allCases), .importOptions)
-        XCTAssertEqual(SettingsPane.initial(saved: nil, in: SettingsPane.allCases), .importOptions)
+        XCTAssertEqual(SettingsPane.initial(saved: "about", in: SettingsPane.allCases), .general)
+        XCTAssertEqual(SettingsPane.initial(saved: nil, in: SettingsPane.allCases), .general)
     }
 
     private func makeSettings(defaults: UserDefaults) -> SettingsTabViewController {
@@ -63,5 +63,38 @@ final class SettingsTests: XCTestCase {
 
     func testWindowsOfferNoTabBar() {
         XCTAssertFalse(NSWindow.allowsAutomaticWindowTabbing)
+        XCTAssertEqual(MainWindowController().window?.tabbingMode, .disallowed)
+    }
+
+    func testFloatOnTopRaisesTheMainWindowLevelAndBack() throws {
+        let controller = MainWindowController()
+        let window = try XCTUnwrap(controller.window)
+        XCTAssertFalse(controller.floatsOnTop)
+
+        controller.floatsOnTop = true
+        XCTAssertEqual(window.level, .floating)
+
+        controller.floatsOnTop = false
+        XCTAssertEqual(window.level, .normal)
+    }
+
+    func testMainWindowReopensWithTheFrameItWasLeftAt() throws {
+        // A name of its own, so the app's saved window frame is never touched.
+        let autosaveName = "MainWindowTest-\(UUID().uuidString)"
+        defer { UserDefaults.standard.removeObject(forKey: "NSWindow Frame \(autosaveName)") }
+        let screenFrame = try XCTUnwrap(NSScreen.main?.visibleFrame, "Needs a display, as the app does")
+        let leftAt = NSRect(x: screenFrame.minX + 40, y: screenFrame.minY + 30, width: 960, height: 600)
+
+        let first = MainWindowController()
+        first.placeWindow(autosaveName: autosaveName)
+        try XCTUnwrap(first.window).setFrame(leftAt, display: false)
+        try XCTUnwrap(first.window).saveFrame(usingName: autosaveName)
+        first.window?.setFrameAutosaveName("")
+
+        let relaunched = MainWindowController()
+        relaunched.placeWindow(autosaveName: autosaveName)
+        XCTAssertEqual(relaunched.window?.frame, leftAt)
+        XCTAssertEqual(relaunched.window?.frameAutosaveName, autosaveName)
+        relaunched.window?.setFrameAutosaveName("")
     }
 }

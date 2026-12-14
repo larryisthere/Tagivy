@@ -1,4 +1,6 @@
 import AppKit
+import Combine
+import MapKit
 
 enum InspectorBrowsingContext: Equatable {
     case library
@@ -8,7 +10,7 @@ enum InspectorBrowsingContext: Equatable {
 
 @MainActor
 final class InspectorViewController: NSViewController {
-    private enum Mode {
+    enum Mode: Equatable {
         case tags
         case resolve
         case details
@@ -18,9 +20,13 @@ final class InspectorViewController: NSViewController {
         case file
         case video
         case audio
+        case capture
+        case location
 
         var title: String {
             switch self {
+            case .capture: String(localized: "detail.section.capture", defaultValue: "Capture")
+            case .location: String(localized: "detail.location", defaultValue: "Location")
             case .file: String(localized: .detailSectionFile)
             case .video: String(localized: .detailSectionVideo)
             case .audio: String(localized: .detailSectionAudio)
@@ -37,7 +43,8 @@ final class InspectorViewController: NSViewController {
     private let scrollDocument = InspectorScrollDocumentView()
     private let contentStack = NSStackView()
     private lazy var contentWidth = contentStack.widthAnchor.constraint(equalToConstant: 1)
-    private lazy var sectionControl: NSSegmentedControl = {
+    /// Tags, Details and, for Unavailable Videos, Resolve.
+    private(set) lazy var sectionControl: NSSegmentedControl = {
         let control = NSSegmentedControl(
             labels: [
                 String(localized: .inspectorTags),
@@ -58,6 +65,7 @@ final class InspectorViewController: NSViewController {
         field.target = self
         field.action = #selector(searchTags(_:))
         field.sendsSearchStringImmediately = true
+        field.delegate = self
         return field
     }()
     private lazy var tagLayoutControl: NSSegmentedControl = {
@@ -105,14 +113,63 @@ final class InspectorViewController: NSViewController {
     /// Tags the selected videos have come first. The order is set when a selection's states load,
     /// and clicks within that selection leave rows where they are, so a row never moves under the pointer.
     private var tagOrderIDs: [String] = []
+    /// The recently assigned tags at the head of that order, shown under Recently Used.
+    private var recentTagIDs: Set<String> = []
     private var isShowingTagList = false
     private var tagListWasOnScreen = false
     private var tagSearchText = ""
     private var newTagPopover: NSPopover?
     private var collapsedDetailSections: Set<DetailSection> = []
+    /// The sections Details shows for the current video, in order.
+    private var renderedDetailSections: [DetailSection] = []
+    private let detailDisclosureButton: NSButton = {
+        let button = NSButton(title: "", target: nil, action: nil)
+        button.isBordered = false
+        button.imagePosition = .imageOnly
+        button.contentTintColor = .secondaryLabelColor
+        return button
+    }()
     private var browsingContext: InspectorBrowsingContext = .library
     private var relinkingVideoID: String?
     var onVideoRemoved: ((Int) -> Void)?
+    var onShowFormatsSettings: (() -> Void)?
+    /// Reads where and with what the video was shot; nil when the file can't be read now.
+    var loadCaptureInfo: ((VideoRecord) async -> VideoCaptureInfo?)?
+    /// The library's tags, the most recently assigned first.
+    var loadRecentlyAssignedTagIDs: (() async -> [String])?
+    private var captureInfoCache: [String: VideoCaptureInfo] = [:]
+    private var captureInfoLoadingKey: String?
+    private var captureInfoUnreadableKey: String?
+    private var captureInfoTask: Task<Void, Never>?
+    private var mapCoordinate: CaptureCoordinate?
+    private var copyFeedbackGeneration = 0
+    private weak var copyButtonOnScreen: NSButton?
+    /// The video whose file name was just copied, and until when its copy button shows a checkmark,
+    /// kept across redraws of Details.
+    private var copyFeedback: (videoID: String, until: Date)?
+    /// One map, reused for each video, so Details doesn't load a new map on every redraw.
+    private lazy var locationMapView: LocationMapView = {
+        let map = LocationMapView()
+        map.isZoomEnabled = false
+        map.isScrollEnabled = false
+        map.isRotateEnabled = false
+        map.isPitchEnabled = false
+        map.showsCompass = false
+        map.showsZoomControls = false
+        map.wantsLayer = true
+        map.layer?.cornerRadius = 6
+        map.layer?.masksToBounds = true
+        map.toolTip = String(localized: "detail.showInMaps", defaultValue: "Show in Maps")
+        map.setAccessibilityLabel(String(localized: "detail.showInMaps", defaultValue: "Show in Maps"))
+        map.addGestureRecognizer(NSClickGestureRecognizer(target: self, action: #selector(showLocationInMaps)))
+        map.onPress = { [weak self] in self?.showLocationInMaps() }
+        map.heightAnchor.constraint(equalToConstant: 140).isActive = true
+        return map
+    }()
+    /// A field Tagivy couldn't read. One the video's media just doesn't have is a dash, as in Finder's
+    /// Get Info; the full sentence is for a video whose media couldn't be read at all.
+    private var unknownFieldValue = "—"
+    private var formatExtensionSubscription: AnyCancellable?
     var selectedVideoIDs: [String] { selectedVideos.map(\.id) }
 
     init(
@@ -130,6 +187,15 @@ final class InspectorViewController: NSViewController {
         self.onRelinkVideo = onRelinkVideo
         self.onRemoveVideos = onRemoveVideos
         super.init(nibName: nil, bundle: nil)
+        // Installing a format extension changes whether Details asks for one.
+        formatExtensionSubscription = FormatExtensionMonitor.shared.$state
+            .map(\.readableFileExtensions)
+            .removeDuplicates()
+            .dropFirst()
+            .sink { [weak self] _ in
+                guard let self, isViewLoaded else { return }
+                renderSelection()
+            }
     }
 
     @available(*, unavailable)
@@ -194,16 +260,20 @@ final class InspectorViewController: NSViewController {
         selectedVideos = videos
         selectedVideo = videos.count == 1 ? videos[0] : nil
         if selectionChanged {
-            closeNewTagPopover()
+            captureInfoUnreadableKey = nil
         }
         // Clicking another video deselects the old one before selecting the new one. Hold the tag list
         // through that momentary empty selection; show the empty state only if it is still empty after.
-        if videos.isEmpty, isShowingTagList, browsingContext != .scanResults, mode == .tags {
+        // The New Tag popover closes by itself when the user clicks elsewhere, so only a selection that
+        // stays empty closes it here; library refreshes during imports must not.
+        if videos.isEmpty {
+            let holdsTagList = isShowingTagList && browsingContext != .scanResults && mode == .tags
             DispatchQueue.main.async { [weak self] in
                 guard let self, self.selectedVideos.isEmpty else { return }
-                self.renderSelection()
+                self.closeNewTagPopover()
+                if holdsTagList { self.renderSelection() }
             }
-            return
+            if holdsTagList { return }
         }
         // The tag list does not depend on which videos are selected; only the check marks do.
         if keepsTagListAcrossSelection {
@@ -233,13 +303,11 @@ final class InspectorViewController: NSViewController {
         browsingContext = context
         closeNewTagPopover()
         sectionControl.isHidden = context == .scanResults
-        sectionControl.setLabel(
-            context == .unavailable
-                ? String(localized: "inspector.resolve", defaultValue: "Resolve")
-                : String(localized: .inspectorTags),
-            forSegment: 0
-        )
-        sectionControl.selectedSegment = 0
+        sectionControl.segmentCount = Self.sectionCount(in: context)
+        if context == .unavailable {
+            sectionControl.setLabel(String(localized: "inspector.resolve", defaultValue: "Resolve"), forSegment: 2)
+        }
+        sectionControl.selectedSegment = Self.initialSegment(in: context)
         renderSelection()
         scheduleInitialTagStateLoadIfNeeded()
     }
@@ -273,20 +341,36 @@ final class InspectorViewController: NSViewController {
             guard let self,
                   self.tagStateRequestRevision == requestRevision,
                   self.selectedVideos.map(\.id) == videoIDs else { return }
-            let selectionChanged = self.tagStateVideoIDs != videoIDs
-            self.tagStates = states
-            self.tagStateVideoIDs = videoIDs
+            // Recent tags only matter when a selection's order is set.
+            guard self.tagStateVideoIDs != videoIDs, let loadRecent = self.loadRecentlyAssignedTagIDs else {
+                self.showLoadedTagStates(states, videoIDs: videoIDs, recentlyAssignedTagIDs: [])
+                return
+            }
+            Task { [weak self] in
+                let recentTagIDs = await loadRecent()
+                guard let self,
+                      self.tagStateRequestRevision == requestRevision,
+                      self.selectedVideos.map(\.id) == videoIDs else { return }
+                self.showLoadedTagStates(states, videoIDs: videoIDs, recentlyAssignedTagIDs: recentTagIDs)
+            }
+        }
+    }
+
+    private func showLoadedTagStates(_ states: [String: TagAssignmentState], videoIDs: [String], recentlyAssignedTagIDs: [String]) {
+        let selectionChanged = tagStateVideoIDs != videoIDs
+        tagStates = states
+        tagStateVideoIDs = videoIDs
+        if selectionChanged {
+            recentTagIDs = Set(InspectorTagList.recentTags(tags, states: states, recentTagIDs: recentlyAssignedTagIDs).map(\.id))
+            tagOrderIDs = InspectorTagList.order(tags, states: states, recentTagIDs: recentlyAssignedTagIDs).map(\.id)
+        }
+        if keepsTagListAcrossSelection {
+            updateTagCapsuleStates()
             if selectionChanged {
-                self.tagOrderIDs = InspectorTagList.order(self.tags, states: states).map(\.id)
+                rebuildTagListMovingCapsules()
             }
-            if self.keepsTagListAcrossSelection {
-                self.updateTagCapsuleStates()
-                if selectionChanged {
-                    self.rebuildTagListMovingCapsules()
-                }
-            } else {
-                self.renderSelection()
-            }
+        } else {
+            renderSelection()
         }
     }
 
@@ -336,7 +420,7 @@ final class InspectorViewController: NSViewController {
             updateTagSearchFieldVisibility()
         }
         clearContent()
-        contentStack.spacing = mode == .resolve ? 16 : 9
+        contentStack.spacing = 9
         if browsingContext == .scanResults {
             addScanCandidateDetails(scannedCandidates)
             updateScrollDocumentSize()
@@ -370,20 +454,10 @@ final class InspectorViewController: NSViewController {
             return
         }
 
-        addFilename(video.filename)
-        let accessStatus: String
-        switch video.accessPresentation {
-        case .none:
-            accessStatus = String(localized: .detailAccessAvailable)
-        case .offline:
-            if let sourceName = offlineSourceName(video), sourceName.isEmpty == false {
-                accessStatus = String(localized: .detailAccessOfflineNamed(sourceName))
-            } else {
-                accessStatus = String(localized: .detailAccessOffline)
-            }
-        case .cloud, .accessNeedsVerification, .unavailable:
-            accessStatus = video.accessPresentation.accessibilityLabel ?? String(localized: .detailAccessAvailable)
-        }
+        unknownFieldValue = video.metadataStatus == .completed ? "—" : String(localized: .detailMediaUnavailable)
+        detailDisclosureButton.target = self
+        detailDisclosureButton.action = #selector(toggleAllDetailSections)
+        addFilename(video.filename, trailing: detailDisclosureButton)
         let media = video.mediaSourceInfo
         let lastKnownLocation = lastKnownLocationDisplay(for: video)
         let fileFields: [(String, String)] = [
@@ -399,19 +473,21 @@ final class InspectorViewController: NSViewController {
                 (String(localized: .detailDuration), formattedDuration(video.duration)),
                 (String(localized: .detailCreated), formattedDate(video.creationDate)),
                 (String(localized: .detailModified), formattedDate(video.modificationDate)),
-                (String(localized: .detailAccessStatus), accessStatus),
-                (video.availability == .unavailable
-                    ? lastKnownLocation.title
-                    : String(localized: .detailPath),
-                 video.availability == .unavailable
-                    ? lastKnownLocation.value
-                    : filePath(video) ?? String(localized: .detailPathUnavailable)),
         ]
-        addDetailSection(.file, fields: fileFields)
+        let pathField = video.availability == .unavailable
+            ? (lastKnownLocation.title, lastKnownLocation.value)
+            : (String(localized: .detailPath), filePath(video) ?? String(localized: .detailPathUnavailable))
+        addDetailSection(.file, fields: fileFields, stackedField: pathField)
+        let providers = missingFormatProviders(video)
+        if providers.isEmpty == false {
+            addFormatExtensionHint(fileExtension: video.fileExtension, providers: providers)
+        }
         addDetailSection(
             .video,
             fields: [
-                (String(localized: .detailVideoCodec), valueOrUnavailable(media?.videoCodec)),
+                (String(localized: .detailVideoCodec), valueOrUnavailable(
+                    MediaProcessingService.videoCodecName(tag: media?.videoCodecTag) ?? media?.videoCodec
+                )),
                 (String(localized: .detailCodecTag), valueOrUnavailable(media?.videoCodecTag)),
                 (String(localized: .detailCodecProfile), valueOrUnavailable(media?.videoProfile)),
                 (String(localized: .detailResolution), formattedResolution(video)),
@@ -433,12 +509,35 @@ final class InspectorViewController: NSViewController {
                 (String(localized: .detailBitRate), formattedBitRate(media?.audioBitRate)),
             ]
         )
+        // Shown only for some videos, so they come last and the sections above keep their place.
+        if let captureInfo = captureInfo(for: video) {
+            addCaptureSections(captureInfo)
+        }
+        updateDetailDisclosureButton()
         updateScrollDocumentSize()
     }
 
     private var mode: Mode {
-        if sectionControl.selectedSegment == 1 { return .details }
-        return browsingContext == .unavailable ? .resolve : .tags
+        Self.mode(forSegment: sectionControl.selectedSegment, in: browsingContext)
+    }
+
+    /// Tags and Details are always the first two sections; Unavailable Videos adds Resolve after them,
+    /// so a section keeps its position when the context changes.
+    nonisolated static func sectionCount(in context: InspectorBrowsingContext) -> Int {
+        context == .unavailable ? 3 : 2
+    }
+
+    /// Unavailable Videos opens on Resolve; elsewhere the Inspector opens on Tags.
+    nonisolated static func initialSegment(in context: InspectorBrowsingContext) -> Int {
+        context == .unavailable ? 2 : 0
+    }
+
+    nonisolated static func mode(forSegment segment: Int, in context: InspectorBrowsingContext) -> Mode {
+        switch segment {
+        case 1: .details
+        case 2 where context == .unavailable: .resolve
+        default: .tags
+        }
     }
 
     private func addScanCandidateDetails(_ candidates: [ScannedVideoCandidate]) {
@@ -500,7 +599,7 @@ final class InspectorViewController: NSViewController {
 
     private func addResolveControls(for videos: [VideoRecord]) {
         guard videos.isEmpty == false else {
-            addResolveTitle(String(
+            addPrimaryText(String(
                 localized: "unavailable.resolve.empty.title",
                 defaultValue: "Select a video to resolve"
             ))
@@ -512,7 +611,7 @@ final class InspectorViewController: NSViewController {
         }
 
         guard let video = selectedVideo else {
-            addResolveTitle(String(
+            addPrimaryText(String(
                 format: String(
                     localized: "unavailable.resolve.selection.title",
                     defaultValue: "%lld Unavailable Videos Selected"
@@ -523,36 +622,26 @@ final class InspectorViewController: NSViewController {
                 localized: "unavailable.resolve.selection.detail",
                 defaultValue: "Relinking requires confirming each original file individually. The current selection can only be removed in a batch."
             ))
-            addUnavailableSelectionSummaryCard(videos)
-            addResolveActions(showsRelink: false, selectedCount: videos.count)
+            addUnavailableSelectionCounts(videos)
+            addResolveActions(showsRelink: false)
             return
         }
 
+        // Everything here is unavailable or offline, so no status line: the filename, where the
+        // original was, and the actions.
+        addFilename(video.filename)
         switch video.availability {
         case .unavailable:
             let lastKnownLocation = lastKnownLocationDisplay(for: video)
-            addResolveTitle(String(
-                localized: "detail.accessUnavailable",
-                defaultValue: "Unavailable"
-            ))
-            addResolveFactCard(
-                title: lastKnownLocation.title,
-                value: lastKnownLocation.value,
-                promise: String(
-                    localized: "unavailable.retainedDetail",
-                    defaultValue: "Original tags and media information will be preserved."
-                )
-            )
-            addResolveActions(showsRelink: true, selectedCount: 1)
+            let field = makeStackedField(title: lastKnownLocation.title, value: lastKnownLocation.value)
+            contentStack.addArrangedSubview(field)
+            field.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+            addResolveActions(showsRelink: true)
         case .offline:
-            addResolveTitle(String(
-                localized: "unavailable.resolve.offline.title",
-                defaultValue: "Currently Offline"
-            ))
             let source = offlineSourceName(video).flatMap { $0.isEmpty ? nil : $0 }
-            addResolveFactCard(
-                title: String(localized: "unavailable.resolve.source", defaultValue: "Source"),
-                value: source.map {
+            addFieldRows([(
+                String(localized: "unavailable.resolve.source", defaultValue: "Source"),
+                source.map {
                     String(
                         format: String(
                             localized: "unavailable.resolve.source.offline.named",
@@ -563,13 +652,9 @@ final class InspectorViewController: NSViewController {
                 } ?? String(
                     localized: "unavailable.resolve.source.offline",
                     defaultValue: "The source is not connected"
-                ),
-                promise: String(
-                    localized: "unavailable.resolve.offline.detail",
-                    defaultValue: "It will restore automatically after the device is connected. Original tags and media information will be preserved."
                 )
-            )
-            addResolveActions(showsRelink: false, selectedCount: 1)
+            )])
+            addResolveActions(showsRelink: false)
         case .available:
             addSecondaryText(String(localized: .inspectorEmpty))
         }
@@ -588,131 +673,68 @@ final class InspectorViewController: NSViewController {
         )
     }
 
-    private func addResolveTitle(_ value: String) {
-        let label = NSTextField(wrappingLabelWithString: value)
-        label.font = .systemFont(ofSize: 16, weight: .semibold)
-        contentStack.addArrangedSubview(label)
-        label.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
-    }
-
-    private func addResolveFactCard(title: String, value: String, promise: String) {
-        let titleLabel = NSTextField(labelWithString: title)
-        titleLabel.font = .systemFont(ofSize: 11, weight: .medium)
-        titleLabel.textColor = .secondaryLabelColor
-
-        let valueLabel = NSTextField(wrappingLabelWithString: value)
-        valueLabel.font = .systemFont(ofSize: 12, weight: .medium)
-        valueLabel.isSelectable = true
-
-        let fact = NSStackView(views: [titleLabel, valueLabel])
-        fact.orientation = .vertical
-        fact.alignment = .leading
-        fact.spacing = 3
-
-        let promiseLabel = NSTextField(wrappingLabelWithString: promise)
-        promiseLabel.font = .systemFont(ofSize: 11)
-        promiseLabel.textColor = .secondaryLabelColor
-
-        addResolveCard(views: [fact, promiseLabel])
-    }
-
-    private func addUnavailableSelectionSummaryCard(_ videos: [VideoRecord]) {
+    private func addUnavailableSelectionCounts(_ videos: [VideoRecord]) {
         let counts: [(String, Int)] = [
             (String(localized: "detail.accessUnavailable", defaultValue: "Unavailable"),
              videos.filter { $0.availability == .unavailable }.count),
             (String(localized: .videoOfflineBadge),
              videos.filter { $0.availability == .offline }.count),
         ].filter { $0.1 > 0 }
-        let rows = counts.map { title, count -> [NSView] in
-            let titleLabel = NSTextField(labelWithString: title)
-            titleLabel.textColor = .secondaryLabelColor
-            let countLabel = NSTextField(labelWithString: count.formatted())
-            countLabel.alignment = .right
-            return [titleLabel, countLabel]
-        }
-        let grid = NSGridView(views: rows)
-        grid.rowSpacing = 7
-        grid.columnSpacing = 12
-        grid.column(at: 0).xPlacement = .leading
-        grid.column(at: 1).xPlacement = .trailing
-        addResolveCard(views: [grid])
+        addFieldRows(counts.map { ($0.0, $0.1.formatted()) })
     }
 
-    private func addResolveCard(views: [NSView]) {
-        let card = InspectorResolveCardView()
-        let cardStack = NSStackView(views: views)
-        cardStack.translatesAutoresizingMaskIntoConstraints = false
-        cardStack.orientation = .vertical
-        cardStack.alignment = .leading
-        cardStack.spacing = 10
-        card.addSubview(cardStack)
-        NSLayoutConstraint.activate([
-            cardStack.leadingAnchor.constraint(equalTo: card.leadingAnchor, constant: 12),
-            cardStack.trailingAnchor.constraint(equalTo: card.trailingAnchor, constant: -12),
-            cardStack.topAnchor.constraint(equalTo: card.topAnchor, constant: 12),
-            cardStack.bottomAnchor.constraint(equalTo: card.bottomAnchor, constant: -12),
-        ])
-        views.forEach {
-            $0.widthAnchor.constraint(equalTo: cardStack.widthAnchor).isActive = true
-        }
-        contentStack.addArrangedSubview(card)
-        card.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    /// A path on its own line under its label, so a long path wraps across the full width.
+    private func makeStackedField(title: String, value: String) -> NSStackView {
+        let titleLabel = NSTextField(labelWithString: title)
+        titleLabel.font = .systemFont(ofSize: 11)
+        titleLabel.textColor = .secondaryLabelColor
+        let valueLabel = NSTextField(wrappingLabelWithString: value)
+        valueLabel.font = .systemFont(ofSize: 11)
+        valueLabel.isSelectable = true
+        let field = NSStackView(views: [titleLabel, valueLabel])
+        field.orientation = .vertical
+        field.alignment = .leading
+        field.spacing = 3
+        valueLabel.widthAnchor.constraint(equalTo: field.widthAnchor).isActive = true
+        return field
     }
 
-    private func addResolveActions(showsRelink: Bool, selectedCount: Int) {
-        let group = NSStackView()
-        group.orientation = .vertical
-        group.alignment = .leading
-        group.spacing = 8
-
+    /// Relink (in the accent color) and Remove side by side, as standard push buttons of one width.
+    /// Remove's confirmation says what it deletes.
+    private func addResolveActions(showsRelink: Bool) {
+        var buttons: [NSButton] = []
         if showsRelink {
             let isRelinking = selectedVideo.map { $0.id == relinkingVideoID } ?? false
-            let relinkButton = InspectorResolvePrimaryButton(
+            let relinkButton = NSButton(
                 title: isRelinking
                     ? String(
                         localized: "unavailable.relink.checking",
                         defaultValue: "Checking the selected file…"
                     )
-                    : String(
-                        localized: "unavailable.relink.action",
-                        defaultValue: "Relink Original…"
-                    ),
+                    : String(localized: "unavailable.inspector.relink", defaultValue: "Relink…"),
                 target: self,
                 action: #selector(relinkSelectedVideo)
             )
+            relinkButton.bezelColor = .controlAccentColor
             relinkButton.isEnabled = isRelinking == false
-            group.addArrangedSubview(relinkButton)
-            relinkButton.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+            buttons.append(relinkButton)
         }
-
-        let removeTitle = selectedCount > 1
-            ? String(
-                format: String(
-                    localized: "unavailable.remove.action.multiple",
-                    defaultValue: "Remove %lld Videos from Tagivy…"
-                ),
-                selectedCount
-            )
-            : String(
-                localized: "unavailable.remove.action",
-                defaultValue: "Remove from Tagivy…"
-            )
         let removeButton = NSButton(
-            title: removeTitle,
+            title: String(localized: "unavailable.inspector.remove", defaultValue: "Remove…"),
             target: self,
             action: #selector(removeSelectedUnavailableVideos)
         )
-        removeButton.isBordered = false
-        removeButton.alignment = .center
-        removeButton.font = .systemFont(ofSize: 12, weight: .medium)
-        removeButton.contentTintColor = .systemOrange
         removeButton.isEnabled = selectedVideos.contains { $0.id == relinkingVideoID } == false
-        group.addArrangedSubview(removeButton)
-        removeButton.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-        removeButton.heightAnchor.constraint(greaterThanOrEqualToConstant: 28).isActive = true
-
-        contentStack.addArrangedSubview(group)
-        group.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+        buttons.append(removeButton)
+        let row = NSStackView(views: buttons)
+        row.orientation = .horizontal
+        row.spacing = 8
+        // Only once the buttons share the row can their widths be tied.
+        for button in buttons.dropFirst() {
+            button.widthAnchor.constraint(equalTo: buttons[0].widthAnchor).isActive = true
+        }
+        contentStack.addArrangedSubview(row)
+        contentStack.setCustomSpacing(16, after: contentStack.arrangedSubviews[contentStack.arrangedSubviews.count - 2])
     }
 
     @objc private func relinkSelectedVideo() {
@@ -752,9 +774,7 @@ final class InspectorViewController: NSViewController {
                 defaultValue: "The original tags and media information will be deleted from Tagivy. This will not affect the original file that may exist on your Mac."
             )
         }
-        alert.addButton(withTitle: String(localized: .actionRemove))
-        alert.addButton(withTitle: String(localized: .actionCancel))
-        alert.buttons.first?.hasDestructiveAction = true
+        alert.addRemoveAndCancelButtons()
         let videoIDs = videos.map(\.id)
         alert.beginSheetModal(for: window) { [weak self] response in
             guard let self, response == .alertFirstButtonReturn else { return }
@@ -771,7 +791,8 @@ final class InspectorViewController: NSViewController {
         contentStack.addArrangedSubview(label)
     }
 
-    private func addFilename(_ filename: String) {
+    /// The file name with its copy button, and an optional control at the end of the row.
+    private func addFilename(_ filename: String, trailing: NSView? = nil) {
         let label = NSTextField(wrappingLabelWithString: filename)
         label.font = .systemFont(ofSize: 14, weight: .medium)
         label.isSelectable = true
@@ -780,23 +801,64 @@ final class InspectorViewController: NSViewController {
             systemSymbolName: "doc.on.doc",
             accessibilityDescription: String(localized: .accessibilityCopyFilename)
         ) ?? NSImage()
-        let copyButton = NSButton(image: image, target: self, action: #selector(copyFilename))
+        let copyButton = NSButton(image: image, target: self, action: #selector(copyFilename(_:)))
+        copyButtonOnScreen = copyButton
         copyButton.title = ""
         copyButton.imagePosition = .imageOnly
         copyButton.isBordered = false
         copyButton.controlSize = .small
         copyButton.contentTintColor = .secondaryLabelColor
         copyButton.toolTip = String(localized: .accessibilityCopyFilename)
+        if let copyFeedback, copyFeedback.videoID == selectedVideo?.id, copyFeedback.until > Date() {
+            let copied = String(localized: "detail.copied", defaultValue: "Copied")
+            copyButton.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: copied)
+            copyButton.toolTip = copied
+        }
         copyButton.setAccessibilityLabel(String(localized: .accessibilityCopyFilename))
         copyButton.setContentHuggingPriority(.required, for: .horizontal)
         copyButton.setContentCompressionResistancePriority(.required, for: .horizontal)
 
         let filenameRow = NSStackView(views: [label, copyButton])
+        if let trailing {
+            let spacer = NSView()
+            spacer.setContentHuggingPriority(.init(1), for: .horizontal)
+            trailing.setContentHuggingPriority(.required, for: .horizontal)
+            trailing.setContentCompressionResistancePriority(.required, for: .horizontal)
+            filenameRow.addArrangedSubview(spacer)
+            filenameRow.addArrangedSubview(trailing)
+        }
         filenameRow.orientation = .horizontal
         filenameRow.alignment = .centerY
         filenameRow.spacing = 6
         contentStack.addArrangedSubview(filenameRow)
         filenameRow.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    }
+
+    /// The media extensions that would read a video Tagivy could not read, in a format no installed
+    /// extension reads yet.
+    private func missingFormatProviders(_ video: VideoRecord) -> [FormatExtension] {
+        guard video.metadataStatus == .failed || video.thumbnailStatus == .failed else { return [] }
+        return FormatExtensionMonitor.shared.state.missingProviders(forFileExtension: video.fileExtension)
+    }
+
+    private func addFormatExtensionHint(fileExtension: String, providers: [FormatExtension]) {
+        let format = AddedFormat.name(fileExtension: fileExtension)
+        let message = String(
+            localized: "detail.formatNeedsOne",
+            defaultValue: "To read \(format) video, install \(providers[0].name)."
+        )
+        addSecondaryText(message)
+        let button = NSButton(
+            title: String(localized: "detail.openFormatsSettings", defaultValue: "Open Formats Settings"),
+            target: self,
+            action: #selector(showFormatsSettings)
+        )
+        button.controlSize = .small
+        contentStack.addArrangedSubview(button)
+    }
+
+    @objc private func showFormatsSettings() {
+        onShowFormatsSettings?()
     }
 
     private func addSecondaryText(_ value: String) {
@@ -819,7 +881,108 @@ final class InspectorViewController: NSViewController {
         contentStack.addArrangedSubview(fieldStack)
     }
 
-    private func addDetailSection(_ section: DetailSection, fields: [(String, String)]) {
+    /// The capture info of the video, once read; the first call for a video starts reading it and shows
+    /// Details again when it arrives.
+    private func addCaptureSections(_ captureInfo: VideoCaptureInfo) {
+        if let camera = captureInfo.camera {
+            addDetailSection(.capture, fields: [(String(localized: "detail.camera", defaultValue: "Camera"), camera)])
+        }
+        if let coordinate = captureInfo.coordinate {
+            // A collapsed Location doesn't load its map.
+            addDetailSection(
+                .location,
+                fields: [],
+                accessory: collapsedDetailSections.contains(.location) ? nil : locationView(showing: coordinate)
+            )
+        }
+    }
+
+    private func captureInfo(for video: VideoRecord) -> VideoCaptureInfo? {
+        // The read status is part of the key: once a media extension makes the video readable, read again.
+        let key = "\(video.id)|\(String(describing: video.modificationDate))|\(video.metadataStatus)|\(video.availability)"
+        if let cached = captureInfoCache[key] { return cached }
+        guard let loadCaptureInfo, captureInfoLoadingKey != key, captureInfoUnreadableKey != key else { return nil }
+        captureInfoLoadingKey = key
+        captureInfoTask?.cancel()
+        captureInfoTask = Task { [weak self] in
+            let loaded = await loadCaptureInfo(video)
+            guard let self, !Task.isCancelled else { return }
+            captureInfoLoadingKey = nil
+            // A file that can't be read now, such as one still in iCloud, isn't read again on every
+            // redraw, but is tried again the next time it's selected.
+            guard let info = loaded else {
+                captureInfoUnreadableKey = key
+                return
+            }
+            if captureInfoCache.count > 500 { captureInfoCache.removeAll() }
+            captureInfoCache[key] = info
+            // The sections are added below the ones already shown, so a text selection there stays.
+            guard !info.isEmpty, selectedVideo?.id == video.id, mode == .details,
+                  renderedDetailSections.contains(.file),
+                  !renderedDetailSections.contains(.capture), !renderedDetailSections.contains(.location)
+            else { return }
+            addCaptureSections(info)
+            updateDetailDisclosureButton()
+            updateScrollDocumentSize()
+        }
+        return nil
+    }
+
+    private func locationView(showing coordinate: CaptureCoordinate) -> NSView {
+        let coordinates = NSTextField(labelWithString: coordinate.displayString)
+        coordinates.font = .systemFont(ofSize: 11)
+        coordinates.textColor = .secondaryLabelColor
+        coordinates.isSelectable = true
+        let stack = NSStackView(views: [locationMap(showing: coordinate), coordinates])
+        stack.orientation = .vertical
+        stack.alignment = .leading
+        stack.spacing = 6
+        stack.arrangedSubviews[0].widthAnchor.constraint(equalTo: stack.widthAnchor).isActive = true
+        return stack
+    }
+
+    private func locationMap(showing coordinate: CaptureCoordinate) -> NSView {
+        let map = locationMapView
+        if mapCoordinate != coordinate {
+            mapCoordinate = coordinate
+            map.removeAnnotations(map.annotations)
+            let pin = MKPointAnnotation()
+            pin.coordinate = CLLocationCoordinate2D(latitude: coordinate.latitude, longitude: coordinate.longitude)
+            map.addAnnotation(pin)
+            map.shownRegion = MKCoordinateRegion(center: pin.coordinate, latitudinalMeters: 2000, longitudinalMeters: 2000)
+        }
+        return map
+    }
+
+    @objc private func showLocationInMaps() {
+        guard let mapCoordinate,
+              let point = Optional(String(format: "%.6f,%.6f", locale: Locale(identifier: "en_US_POSIX"), mapCoordinate.latitude, mapCoordinate.longitude)),
+              let url = URL(string: "maps://?q=\(point)&ll=\(point)")
+        else { return }
+        NSWorkspace.shared.open(url)
+    }
+
+    /// The section title's chevron, drawn in a fixed square so the title doesn't move when it turns.
+    private static func disclosureImage(expanded: Bool) -> NSImage {
+        let symbol = NSImage(systemSymbolName: expanded ? "chevron.down" : "chevron.right", accessibilityDescription: nil)?
+            .withSymbolConfiguration(NSImage.SymbolConfiguration(pointSize: 10, weight: .semibold)) ?? NSImage()
+        let side: CGFloat = 12
+        let image = NSImage(size: NSSize(width: side, height: side), flipped: false) { rect in
+            let size = symbol.size
+            symbol.draw(in: NSRect(x: (rect.width - size.width) / 2, y: (rect.height - size.height) / 2, width: size.width, height: size.height))
+            return true
+        }
+        image.isTemplate = true
+        return image
+    }
+
+    private func addDetailSection(
+        _ section: DetailSection,
+        fields: [(String, String)],
+        stackedField: (String, String)? = nil,
+        accessory: NSView? = nil
+    ) {
+        renderedDetailSections.append(section)
         let header = NSButton(
             title: section.title,
             target: self,
@@ -831,13 +994,45 @@ final class InspectorViewController: NSViewController {
         header.font = .systemFont(ofSize: 12, weight: .semibold)
         header.alignment = .left
         header.imagePosition = .imageLeading
-        header.image = NSImage(
-            systemSymbolName: collapsedDetailSections.contains(section) ? "chevron.right" : "chevron.down",
-            accessibilityDescription: nil
-        )
+        header.image = Self.disclosureImage(expanded: !collapsedDetailSections.contains(section))
         header.contentTintColor = .secondaryLabelColor
         header.setAccessibilityLabel(section.title)
 
+        let isCollapsed = collapsedDetailSections.contains(section)
+        let group = NSStackView(views: [header])
+        group.orientation = .vertical
+        group.alignment = .leading
+        group.spacing = 7
+        contentStack.addArrangedSubview(group)
+        group.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+        header.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        // A section can hold only an accessory, such as Location's map; an empty grid has no columns to set up.
+        if fields.isEmpty == false {
+            let grid = makeFieldGrid(fields)
+            grid.isHidden = isCollapsed
+            group.addArrangedSubview(grid)
+            grid.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        }
+        if let (title, value) = stackedField {
+            let field = makeStackedField(title: title, value: value)
+            field.isHidden = isCollapsed
+            group.addArrangedSubview(field)
+            field.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        }
+        if let accessory {
+            accessory.isHidden = isCollapsed
+            group.addArrangedSubview(accessory)
+            accessory.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+        }
+
+        let separator = NSBox()
+        separator.boxType = .separator
+        contentStack.addArrangedSubview(separator)
+        separator.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    }
+
+    /// Label on the left, value on the right, as in the Details sections.
+    private func makeFieldGrid(_ fields: [(String, String)]) -> NSGridView {
         let rows = fields.map { title, value -> [NSView] in
             let titleLabel = NSTextField(labelWithString: title)
             titleLabel.font = .systemFont(ofSize: 11)
@@ -856,25 +1051,48 @@ final class InspectorViewController: NSViewController {
         grid.columnSpacing = 12
         grid.column(at: 0).xPlacement = .leading
         grid.column(at: 1).xPlacement = .trailing
-        grid.isHidden = collapsedDetailSections.contains(section)
+        return grid
+    }
 
-        let group = NSStackView(views: [header, grid])
-        group.orientation = .vertical
-        group.alignment = .leading
-        group.spacing = 7
-        contentStack.addArrangedSubview(group)
-        group.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
-        header.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
-        grid.widthAnchor.constraint(equalTo: group.widthAnchor).isActive = true
+    private func addFieldRows(_ fields: [(String, String)]) {
+        let grid = makeFieldGrid(fields)
+        contentStack.addArrangedSubview(grid)
+        grid.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    }
 
-        let separator = NSBox()
-        separator.boxType = .separator
-        contentStack.addArrangedSubview(separator)
-        separator.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    private var allRenderedDetailSectionsCollapsed: Bool {
+        renderedDetailSections.allSatisfy(collapsedDetailSections.contains)
+    }
+
+    private func updateDetailDisclosureButton() {
+        let expands = allRenderedDetailSectionsCollapsed
+        let title = expands
+            ? String(localized: "detail.expandAll", defaultValue: "Expand All")
+            : String(localized: "detail.collapseAll", defaultValue: "Collapse All")
+        detailDisclosureButton.image = NSImage(
+            systemSymbolName: expands ? "rectangle.expand.vertical" : "rectangle.compress.vertical",
+            accessibilityDescription: title
+        )
+        detailDisclosureButton.toolTip = title
+    }
+
+    @objc private func toggleAllDetailSections() {
+        if allRenderedDetailSectionsCollapsed {
+            collapsedDetailSections.removeAll()
+        } else {
+            collapsedDetailSections = Set(DetailSection.allCases)
+        }
+        renderSelection()
     }
 
     @objc private func toggleDetailSection(_ sender: NSButton) {
         guard let section = DetailSection(rawValue: sender.tag) else { return }
+        // Option-click opens or closes every section, as disclosure triangles do across macOS.
+        if NSApp.currentEvent?.modifierFlags.contains(.option) == true {
+            collapsedDetailSections = collapsedDetailSections.contains(section) ? [] : Set(DetailSection.allCases)
+            renderSelection()
+            return
+        }
         if collapsedDetailSections.contains(section) {
             collapsedDetailSections.remove(section)
         } else {
@@ -885,7 +1103,7 @@ final class InspectorViewController: NSViewController {
 
     private func formattedDuration(_ duration: Double?) -> String {
         guard let duration, duration.isFinite else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         let totalSeconds = max(0, Int(duration.rounded()))
         let hours = totalSeconds / 3600
@@ -903,14 +1121,14 @@ final class InspectorViewController: NSViewController {
 
     private func valueOrUnavailable(_ value: String?) -> String {
         guard let value, value.isEmpty == false else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         return value
     }
 
     private func formattedContainer(_ media: MediaSourceInfo?) -> String {
         guard let format = media?.containerFormat, format.isEmpty == false else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         guard let brand = media?.containerBrand, brand.isEmpty == false else { return format }
         return "\(format) · \(brand)"
@@ -918,14 +1136,14 @@ final class InspectorViewController: NSViewController {
 
     private func formattedResolution(_ video: VideoRecord) -> String {
         guard let width = video.width, let height = video.height else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         return "\(width) × \(height)"
     }
 
     private func formattedFrameRate(_ value: Double?) -> String {
         guard let value, value.isFinite, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         let number = value.formatted(.number.precision(.fractionLength(0...3)))
         return String(localized: .detailFramesPerSecond(number))
@@ -933,7 +1151,7 @@ final class InspectorViewController: NSViewController {
 
     private func formattedBitRate(_ value: Double?) -> String {
         guard let value, value.isFinite, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         if value >= 1_000_000 {
             let number = (value / 1_000_000).formatted(.number.precision(.fractionLength(0...2)))
@@ -945,13 +1163,13 @@ final class InspectorViewController: NSViewController {
 
     private func formattedBitDepth(_ value: Int?) -> String {
         guard let value, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         return String(localized: .detailBitDepthValue(value))
     }
 
     private func formattedColorInfo(_ media: MediaSourceInfo?) -> String {
-        guard let media else { return String(localized: .detailMediaUnavailable) }
+        guard let media else { return unknownFieldValue }
         let transfer = media.colorTransfer ?? ""
         let colorType: String
         if transfer.localizedCaseInsensitiveContains("2084")
@@ -963,7 +1181,7 @@ final class InspectorViewController: NSViewController {
         } else if transfer.isEmpty == false || media.colorPrimaries != nil {
             colorType = "SDR"
         } else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
 
         guard let primaries = media.colorPrimaries else { return colorType }
@@ -982,14 +1200,14 @@ final class InspectorViewController: NSViewController {
 
     private func formattedRotation(_ value: Double?) -> String {
         guard let value, value.isFinite else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         return "\(value.formatted(.number.precision(.fractionLength(0...1))))°"
     }
 
     private func formattedChannels(_ value: Int?) -> String {
         guard let value, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         let layout: String? = switch value {
         case 1: String(localized: .detailMono)
@@ -1003,7 +1221,7 @@ final class InspectorViewController: NSViewController {
 
     private func formattedSampleRate(_ value: Double?) -> String {
         guard let value, value.isFinite, value > 0 else {
-            return String(localized: .detailMediaUnavailable)
+            return unknownFieldValue
         }
         let number = (value / 1_000).formatted(.number.precision(.fractionLength(0...2)))
         return String(localized: .detailKilohertz(number))
@@ -1018,22 +1236,40 @@ final class InspectorViewController: NSViewController {
             return
         }
         isShowingTagList = true
-        let hasExactMatch = tags.contains {
-            $0.name.compare(tagSearchText, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
+        let hasExactMatch = tags.contains(where: tagSearchMatchesName(of:))
+        if tagSearchText.isEmpty == false, hasExactMatch == false, canBeginCreatingTag {
+            addCreateTagHint(title: tagSearchText)
         }
-        if tagSearchText.isEmpty == false, hasExactMatch == false {
-            addCreateTagButton(title: tagSearchText)
+        var visibleTags = orderedTags.filter {
+            tagSearchText.isEmpty
+                || $0.name.range(of: tagSearchText, options: [.caseInsensitive, .diacriticInsensitive]) != nil
         }
-        let visibleTags = orderedTags.filter {
-            tagSearchText.isEmpty || $0.name.localizedCaseInsensitiveContains(tagSearchText)
+        // While searching, recent tags are just the first matches; with no search they get a section.
+        var showsRecentSection = false
+        if tagSearchText.isEmpty {
+            let recentTags = visibleTags.filter { recentTagIDs.contains($0.id) }
+            if recentTags.isEmpty == false {
+                addTagGroupHeader(String(localized: .tagRecentlyUsed))
+                addTagCapsules(recentTags, oneItemPerRow: tagLayout == .list)
+                if let recentSection = contentStack.arrangedSubviews.last {
+                    contentStack.setCustomSpacing(16, after: recentSection)
+                }
+                visibleTags.removeAll { recentTagIDs.contains($0.id) }
+                showsRecentSection = true
+            }
         }
+        // Below Recently Used, the rest needs its own title so the two lists don't run together.
+        let restTitle = String(localized: .tagAllTagsSection)
         switch tagLayout {
         case .list:
+            if showsRecentSection, visibleTags.isEmpty == false { addTagGroupHeader(restTitle) }
             addTagCapsules(visibleTags, oneItemPerRow: true)
         case .compact:
             for group in InspectorTagList.groups(visibleTags, allTags: tags) {
                 if let parent = group.parent {
                     addTagGroupHeader(tagPath(for: parent))
+                } else if showsRecentSection {
+                    addTagGroupHeader(restTitle)
                 }
                 addTagCapsules(group.tags, oneItemPerRow: false)
             }
@@ -1043,6 +1279,10 @@ final class InspectorViewController: NSViewController {
         } else if tagSearchText.isEmpty == false, visibleTags.isEmpty, hasExactMatch {
             addSecondaryText(String(localized: .tagNoMatches))
         }
+    }
+
+    private func tagSearchMatchesName(of tag: TagRecord) -> Bool {
+        tag.name.compare(tagSearchText, options: [.caseInsensitive, .diacriticInsensitive]) == .orderedSame
     }
 
     private func addTagGroupHeader(_ title: String) {
@@ -1063,6 +1303,9 @@ final class InspectorViewController: NSViewController {
             capsule.toolTip = tagPath(for: tag)
             capsule.state = InspectorTagList.controlState(tagStates[tag.id] ?? .off)
             capsule.onMoveFocus = { [weak self] capsule, step in self?.moveTagFocus(from: capsule, by: step) }
+            capsule.onMoveFocusVertically = { [weak self] capsule, direction in
+                self?.moveTagFocusVertically(from: capsule, direction: direction)
+            }
             tagCapsules[tag.id] = capsule
             return capsule
         }
@@ -1075,7 +1318,32 @@ final class InspectorViewController: NSViewController {
     private func moveTagFocus(from capsule: TagCapsuleButton, by step: Int) {
         guard let index = tagCapsuleFocusOrder.firstIndex(where: { $0 === capsule }) else { return }
         let target = index + step
+        if target < 0, tagToolbar.isHidden == false {
+            view.window?.makeFirstResponder(tagSearchField)
+            return
+        }
         guard tagCapsuleFocusOrder.indices.contains(target) else { return }
+        let next = tagCapsuleFocusOrder[target]
+        view.window?.makeFirstResponder(next)
+        next.scrollToVisible(next.bounds.insetBy(dx: 0, dy: -8))
+    }
+
+    /// In the compact layout Up and Down move between lines of capsules; Up from the first line
+    /// goes back to the search field, as Down from the search field comes into the list.
+    private func moveTagFocusVertically(from capsule: TagCapsuleButton, direction: Int) {
+        guard let index = tagCapsuleFocusOrder.firstIndex(where: { $0 === capsule }) else { return }
+        view.layoutSubtreeIfNeeded()
+        // Window coordinates grow upward; flip them so lines further down have larger y.
+        let frames = tagCapsuleFocusOrder.map { button -> CGRect in
+            let frame = button.convert(button.bounds, to: nil)
+            return CGRect(x: frame.minX, y: -frame.maxY, width: frame.width, height: frame.height)
+        }
+        guard let target = TagCapsuleNavigation.verticalTarget(from: index, direction: direction, frames: frames) else {
+            if direction < 0, tagToolbar.isHidden == false {
+                view.window?.makeFirstResponder(tagSearchField)
+            }
+            return
+        }
         let next = tagCapsuleFocusOrder[target]
         view.window?.makeFirstResponder(next)
         next.scrollToVisible(next.bounds.insetBy(dx: 0, dy: -8))
@@ -1087,22 +1355,15 @@ final class InspectorViewController: NSViewController {
         rebuildTagListMovingCapsules()
     }
 
-    private func addCreateTagButton(title: String) {
-        let image = NSImage(systemSymbolName: "plus", accessibilityDescription: nil)
-        let button = NSButton(
-            title: String(localized: .tagNewNamed(title)),
-            target: self,
-            action: #selector(createTagFromSearch(_:))
-        )
-        button.image = image
-        button.imagePosition = .imageLeading
-        button.isBordered = false
-        button.alignment = .left
-        button.contentTintColor = .controlAccentColor
-        button.toolTip = String(localized: .tagActionCreate)
-        button.setAccessibilityLabel(String(localized: .accessibilityNewTagNamed(title)))
-        contentStack.addArrangedSubview(button)
-        button.widthAnchor.constraint(equalTo: contentStack.widthAnchor).isActive = true
+    /// Return in the search field creates a tag that doesn't exist yet, so the list only says so.
+    private func addCreateTagHint(title: String) {
+        let label = NSTextField(labelWithString: String(localized: .tagCreateOnReturnHint(title)))
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.textColor = .secondaryLabelColor
+        label.lineBreakMode = .byTruncatingMiddle
+        label.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        contentStack.addArrangedSubview(label)
+        label.widthAnchor.constraint(lessThanOrEqualTo: contentStack.widthAnchor).isActive = true
     }
 
     @objc private func changeSection(_ sender: NSSegmentedControl) {
@@ -1142,14 +1403,10 @@ final class InspectorViewController: NSViewController {
         renderSelection()
     }
 
-    @objc private func createTagFromSearch(_ sender: NSButton) {
-        showNewTagPopover(relativeTo: sender.bounds, of: sender, suggestedName: tagSearchText)
-    }
-
     /// Add Tags in the Video menu: shows the Tags section and puts the cursor in its search field,
     /// where typing finds a tag or offers to create it.
     var canFocusTagInput: Bool {
-        browsingContext == .library && selectedVideos.isEmpty == false
+        browsingContext != .scanResults && selectedVideos.isEmpty == false
     }
 
     func focusTagInput() {
@@ -1161,6 +1418,16 @@ final class InspectorViewController: NSViewController {
             scheduleInitialTagStateLoadIfNeeded()
         }
         guard tagToolbar.isHidden == false else { return }
+        view.window?.makeFirstResponder(tagSearchField)
+        tagSearchField.selectText(nil)
+    }
+
+    /// Unlike Add Tags, moving between panes never switches the inspector from Details to Tags.
+    var canFocusTagSearchInPlace: Bool {
+        canFocusTagInput && mode == .tags && tagToolbar.isHidden == false
+    }
+
+    func focusTagSearchInPlace() {
         view.window?.makeFirstResponder(tagSearchField)
         tagSearchField.selectText(nil)
     }
@@ -1183,6 +1450,9 @@ final class InspectorViewController: NSViewController {
     private func showNewTagPopover(relativeTo rect: NSRect, of positioningView: NSView, suggestedName: String) {
         guard canBeginCreatingTag else { return }
         closeNewTagPopover()
+        // Library refreshes can change the selection while the popover is open; the tag goes to the
+        // videos it was opened for.
+        let videoIDs = selectedVideos.map(\.id)
         let controller = NewTagPopoverViewController(
             suggestedName: suggestedName,
             parentOptions: parentTagOptions
@@ -1202,7 +1472,7 @@ final class InspectorViewController: NSViewController {
             self.tagSearchField.stringValue = ""
             self.closeNewTagPopover()
             self.renderSelection()
-            self.onApplyTagDraft([creation], [creation.id: true], self.selectedVideos.map(\.id)) { _ in }
+            self.onApplyTagDraft([creation], [creation.id: true], videoIDs) { _ in }
             return nil
         }
         let popover = NSPopover()
@@ -1237,10 +1507,36 @@ final class InspectorViewController: NSViewController {
         return names.joined(separator: " › ")
     }
 
-    @objc private func copyFilename() {
+    @objc private func copyFilename(_ sender: NSButton) {
         guard let filename = selectedVideo?.filename else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.setString(filename, forType: .string)
+        showCopied(on: sender)
+    }
+
+    /// The copy button turns into a checkmark for a moment, so the copy is seen where it was clicked.
+    private func showCopied(on button: NSButton) {
+        let copied = String(localized: "detail.copied", defaultValue: "Copied")
+        let copyTitle = String(localized: .accessibilityCopyFilename)
+        copyFeedbackGeneration += 1
+        let generation = copyFeedbackGeneration
+        copyFeedback = selectedVideo.map { ($0.id, Date().addingTimeInterval(1.5)) }
+        button.image = NSImage(systemSymbolName: "checkmark", accessibilityDescription: copied)
+        button.toolTip = copied
+        NSAccessibility.post(
+            element: button,
+            notification: .announcementRequested,
+            userInfo: [.announcement: copied, .priority: NSAccessibilityPriorityLevel.high.rawValue]
+        )
+        // A second click restarts the moment rather than restoring the checkmark later.
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self, weak button] in
+            guard let self, generation == copyFeedbackGeneration else { return }
+            copyFeedback = nil
+            // Details may have been redrawn meanwhile, with a new button in the file name row.
+            guard let button = self.copyButtonOnScreen ?? button else { return }
+            button.image = NSImage(systemSymbolName: "doc.on.doc", accessibilityDescription: copyTitle)
+            button.toolTip = copyTitle
+        }
     }
 
     private func scheduleInitialTagStateLoadIfNeeded() {
@@ -1260,6 +1556,7 @@ final class InspectorViewController: NSViewController {
     }
 
     private func clearContent() {
+        renderedDetailSections = []
         tagCapsules = [:]
         tagCapsuleFocusOrder = []
         isShowingTagList = false
@@ -1344,111 +1641,6 @@ final class InspectorWrappingHelpLabel: NSTextField {
 
 private final class InspectorScrollDocumentView: NSView {
     override var isFlipped: Bool { true }
-}
-
-private final class InspectorResolveCardView: NSView {
-    override init(frame frameRect: NSRect) {
-        super.init(frame: frameRect)
-        wantsLayer = true
-        updateAppearance()
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override func viewDidChangeEffectiveAppearance() {
-        super.viewDidChangeEffectiveAppearance()
-        updateAppearance()
-    }
-
-    private func updateAppearance() {
-        let isDark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
-        layer?.cornerRadius = 7
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-        layer?.borderWidth = 1
-        layer?.borderColor = (isDark
-            ? NSColor.white.withAlphaComponent(0.13)
-            : NSColor.black.withAlphaComponent(0.18)).cgColor
-        layer?.backgroundColor = NSColor.secondaryLabelColor
-            .withAlphaComponent(isDark ? 0.11 : 0.09).cgColor
-    }
-}
-
-private final class InspectorResolvePrimaryButton: NSButton {
-    private var trackingArea: NSTrackingArea?
-    private var isHovered = false
-    private var isPressed = false
-
-    init(title: String, target: AnyObject?, action: Selector?) {
-        super.init(frame: .zero)
-        self.title = title
-        self.target = target
-        self.action = action
-        isBordered = false
-        bezelStyle = .regularSquare
-        controlSize = .large
-        font = .systemFont(ofSize: 13, weight: .semibold)
-        alignment = .center
-        contentTintColor = .white
-        focusRingType = .default
-        wantsLayer = true
-        layer?.cornerRadius = 7
-        layer?.cornerCurve = .continuous
-        layer?.masksToBounds = true
-    }
-
-    @available(*, unavailable)
-    required init?(coder: NSCoder) {
-        fatalError("init(coder:) has not been implemented")
-    }
-
-    override var wantsUpdateLayer: Bool { true }
-
-    override var intrinsicContentSize: NSSize {
-        NSSize(width: NSView.noIntrinsicMetric, height: 34)
-    }
-
-    override func updateTrackingAreas() {
-        super.updateTrackingAreas()
-        if let trackingArea {
-            removeTrackingArea(trackingArea)
-        }
-        let area = NSTrackingArea(
-            rect: .zero,
-            options: [.activeInKeyWindow, .inVisibleRect, .mouseEnteredAndExited],
-            owner: self,
-            userInfo: nil
-        )
-        addTrackingArea(area)
-        trackingArea = area
-    }
-
-    override func mouseEntered(with event: NSEvent) {
-        isHovered = true
-        needsDisplay = true
-    }
-
-    override func mouseExited(with event: NSEvent) {
-        isHovered = false
-        needsDisplay = true
-    }
-
-    override func mouseDown(with event: NSEvent) {
-        isPressed = true
-        needsDisplay = true
-        displayIfNeeded()
-        super.mouseDown(with: event)
-        isPressed = false
-        needsDisplay = true
-    }
-
-    override func updateLayer() {
-        let alpha = isPressed ? 0.72 : (isHovered ? 0.88 : 1)
-        layer?.backgroundColor = NSColor.controlAccentColor.withAlphaComponent(alpha).cgColor
-    }
 }
 
 private struct NewTagParentOption {
@@ -1599,12 +1791,35 @@ enum InspectorTagList {
     }
 
     static let reorderDuration: CFTimeInterval = 0.25
+    static let recentTagLimit = 5
 
-    /// Tags any of the selected videos have, then the rest, each in library order.
-    static func order(_ tags: [TagRecord], states: [String: TagAssignmentState]) -> [TagRecord] {
-        let assigned = tags.filter { (states[$0.id] ?? .off) != .off }
-        let unassigned = tags.filter { (states[$0.id] ?? .off) == .off }
-        return assigned + unassigned
+    /// The most recently assigned tags not yet on every selected video, newest first, so Return in
+    /// the search field adds the latest one; then tags any of the selected videos have, then the rest,
+    /// each in library order.
+    static func order(
+        _ tags: [TagRecord],
+        states: [String: TagAssignmentState],
+        recentTagIDs: [String] = []
+    ) -> [TagRecord] {
+        let recent = recentTags(tags, states: states, recentTagIDs: recentTagIDs)
+        let recentIDs = Set(recent.map(\.id))
+        let rest = tags.filter { recentIDs.contains($0.id) == false }
+        let assigned = rest.filter { (states[$0.id] ?? .off) != .off }
+        let unassigned = rest.filter { (states[$0.id] ?? .off) == .off }
+        return recent + assigned + unassigned
+    }
+
+    /// Up to five most recently assigned tags not yet on every selected video, newest first.
+    static func recentTags(
+        _ tags: [TagRecord],
+        states: [String: TagAssignmentState],
+        recentTagIDs: [String]
+    ) -> [TagRecord] {
+        let tagsByID = Dictionary(uniqueKeysWithValues: tags.map { ($0.id, $0) })
+        return Array(recentTagIDs
+            .compactMap { tagsByID[$0] }
+            .filter { states[$0.id] != .on }
+            .prefix(recentTagLimit))
     }
 
     struct Group {
@@ -1652,5 +1867,98 @@ enum InspectorTagList {
         case .mixed: .mixed
         case .on: .on
         }
+    }
+}
+
+/// The Location map. Its region is applied once the view has its size, since MapKit fits a region to
+/// the view's shape and a region set while it is still zero-sized can come out at the wrong zoom.
+private final class LocationMapView: MKMapView {
+    /// VoiceOver's press, which doesn't reach the click gesture.
+    var onPress: (() -> Void)?
+    var shownRegion: MKCoordinateRegion? {
+        didSet { applyRegion() }
+    }
+    private var appliedSize: NSSize = .zero
+
+    override func layout() {
+        super.layout()
+        if bounds.size != appliedSize { applyRegion() }
+    }
+
+    override func accessibilityPerformPress() -> Bool {
+        onPress?()
+        return onPress != nil
+    }
+
+    /// The map doesn't pan, so scrolling over it scrolls Details.
+    override func scrollWheel(with event: NSEvent) {
+        nextResponder?.scrollWheel(with: event)
+    }
+
+    private func applyRegion() {
+        guard let shownRegion, bounds.width > 0, bounds.height > 0 else { return }
+        appliedSize = bounds.size
+        setRegion(shownRegion, animated: false)
+    }
+}
+
+extension InspectorViewController: NSSearchFieldDelegate {
+    /// In the tag search field, Down moves into the tag list. Return adds the tag named exactly as typed,
+    /// or creates it and adds it when no tag has that name; partial matches are picked with Down.
+    /// With nothing typed, Return adds the first listed tag the selected videos don't all have.
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === tagSearchField else { return false }
+        switch commandSelector {
+        case #selector(NSResponder.moveDown(_:)):
+            guard let first = tagCapsuleFocusOrder.first else { return false }
+            view.window?.makeFirstResponder(first)
+            first.scrollToVisible(first.bounds.insetBy(dx: 0, dy: -8))
+            return true
+        case #selector(NSResponder.insertNewline(_:)):
+            return addFirstListedTag()
+        default:
+            return false
+        }
+    }
+
+    private func addFirstListedTag() -> Bool {
+        let exactMatches = tagCapsuleFocusOrder.filter { tagSearchMatchesName(of: $0.tagRecord) }
+        // Tags under different parents can share a name; let the user pick which one.
+        if exactMatches.count > 1, let first = exactMatches.first {
+            view.window?.makeFirstResponder(first)
+            first.scrollToVisible(first.bounds.insetBy(dx: 0, dy: -8))
+            return true
+        }
+        let target = tagSearchText.isEmpty
+            ? tagCapsuleFocusOrder.first { tagStates[$0.tagRecord.id] != .on }
+            : exactMatches.first
+        if let target {
+            // Check marks still belong to the previous selection until its states load.
+            guard tagStateVideoIDs == selectedVideos.map(\.id) else { return true }
+            if tagStates[target.tagRecord.id] != .on {
+                toggleTag(target)
+            }
+            if tagSearchText.isEmpty == false {
+                tagSearchText = ""
+                tagSearchField.stringValue = ""
+                renderSelection()
+            }
+            return true
+        }
+        guard tagSearchText.isEmpty == false else { return false }
+        guard tags.contains(where: tagSearchMatchesName(of:)) == false, canBeginCreatingTag else { return true }
+        let name = tagSearchText
+        let creation = TagCreationDraft(id: UUID().uuidString, name: name, parentID: nil)
+        tagSearchText = ""
+        tagSearchField.stringValue = ""
+        renderSelection()
+        onApplyTagDraft([creation], [creation.id: true], selectedVideos.map(\.id)) { [weak self] succeeded in
+            // Give the typed name back so it can be tried again.
+            guard let self, succeeded == false, self.tagSearchText.isEmpty else { return }
+            self.tagSearchText = name
+            self.tagSearchField.stringValue = name
+            self.renderSelection()
+        }
+        return true
     }
 }

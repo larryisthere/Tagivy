@@ -1551,6 +1551,45 @@ actor DatabaseStore {
             )
             // "≤ 8K" has no upper limit but still leaves out videos whose resolution is unknown.
             return predicate == "1" ? "\(ResolutionTier.sql) IS NOT NULL" : predicate
+        case let .orientation(orientation):
+            return "(\(orientation.sql))"
+        case let .videoCodec(tag):
+            // Videos whose codec is unknown have no tag and match no codec.
+            let tags = VideoCodec.tags(matching: tag)
+            bindings.append(contentsOf: tags.map { .text($0) })
+            let placeholders = Array(repeating: "?", count: tags.count).joined(separator: ", ")
+            return "(\(VideoCodec.sql)) IN (\(placeholders))"
+        case let .frameRateRange(low, high):
+            let predicate = rangePredicate(
+                column: "(\(FrameRate.sql))",
+                min: low.map { .double(FrameRate.lowerLimit(forMin: $0)) },
+                max: high.map { .double(FrameRate.upperLimit(forMax: $0)) },
+                bindings: &bindings
+            )
+            return predicate == "1" ? "(\(FrameRate.sql)) IS NOT NULL" : predicate
+        }
+    }
+
+    /// The codecs of the library's available videos, each by the tag `LibraryFilterCondition.videoCodec`
+    /// stores, in the order of their names.
+    func fetchVideoCodecTags(libraryID: String) throws -> [String] {
+        try prepareIfNeeded()
+        let statement = try prepare(
+            """
+            SELECT DISTINCT \(VideoCodec.sql)
+            FROM videos
+            WHERE videos.library_id = ? AND videos.availability_status = 'available'
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(libraryID, to: 1, in: statement)
+        var tags = Set<String>()
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let tag = text(at: 0, in: statement), tag.isEmpty == false else { continue }
+            tags.insert(VideoCodec.canonicalTag(for: tag))
+        }
+        return tags.sorted {
+            (VideoCodec.name(tag: $0) ?? $0).localizedStandardCompare(VideoCodec.name(tag: $1) ?? $1) == .orderedAscending
         }
     }
 
@@ -1611,6 +1650,37 @@ actor DatabaseStore {
             recent: Int(sqlite3_column_int(statement, 2)),
             unavailable: Int(sqlite3_column_int(statement, 3))
         )
+    }
+
+    /// Available videos of the given file extensions whose media information or thumbnail could
+    /// not be read, such as MXF before a format extension was installed.
+    func fetchVideosWithUnreadMedia(libraryID: String, fileExtensions: Set<String>) throws -> [VideoRecord] {
+        try prepareIfNeeded()
+        let extensions = fileExtensions.map { $0.lowercased() }.sorted()
+        guard extensions.isEmpty == false else { return [] }
+        let placeholders = Array(repeating: "?", count: extensions.count).joined(separator: ", ")
+        let statement = try prepare(
+            """
+            SELECT id, library_id, relative_path, filename, file_extension, file_size,
+                   creation_date, modification_date, duration, width, height, thumbnail_id,
+                   metadata_status, thumbnail_status, first_indexed_at, availability_status,
+                   media_source_info, invalidated_at, content_fingerprint
+            FROM videos
+            WHERE library_id = ? AND availability_status = 'available'
+              AND file_extension IN (\(placeholders))
+              AND (metadata_status = 'failed' OR thumbnail_status = 'failed')
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(libraryID, to: 1, in: statement)
+        for (index, fileExtension) in extensions.enumerated() {
+            bindText(fileExtension, to: Int32(index + 2), in: statement)
+        }
+        var records: [VideoRecord] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            records.append(try videoRecord(from: statement))
+        }
+        return records
     }
 
     func fetchMissingVideoIDs(libraryID: String) throws -> Set<String> {
@@ -2902,11 +2972,32 @@ actor DatabaseStore {
         })
     }
 
+    /// Tags of the library that videos have, the most recently assigned first.
+    func recentlyAssignedTagIDs(libraryID: String) throws -> [String] {
+        try prepareIfNeeded()
+        let statement = try prepare(
+            """
+            SELECT video_tags.tag_id
+            FROM video_tags JOIN tags ON tags.id = video_tags.tag_id
+            WHERE tags.library_id = ?
+            GROUP BY video_tags.tag_id
+            ORDER BY MAX(video_tags.created_at) DESC, video_tags.tag_id
+            """
+        )
+        defer { sqlite3_finalize(statement) }
+        bindText(libraryID, to: 1, in: statement)
+        var tagIDs: [String] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            if let tagID = text(at: 0, in: statement) { tagIDs.append(tagID) }
+        }
+        return tagIDs
+    }
+
     func captureTagState(libraryID: String) throws -> TagStateSnapshot {
         let tags = try fetchTags(libraryID: libraryID)
         let statement = try prepare(
             """
-            SELECT video_tags.video_id, video_tags.tag_id
+            SELECT video_tags.video_id, video_tags.tag_id, video_tags.created_at
             FROM video_tags JOIN tags ON tags.id = video_tags.tag_id
             WHERE tags.library_id = ?
             """
@@ -2916,7 +3007,11 @@ actor DatabaseStore {
         var relations: [VideoTagRelation] = []
         while sqlite3_step(statement) == SQLITE_ROW {
             if let videoID = text(at: 0, in: statement), let tagID = text(at: 1, in: statement) {
-                relations.append(VideoTagRelation(videoID: videoID, tagID: tagID))
+                relations.append(VideoTagRelation(
+                    videoID: videoID,
+                    tagID: tagID,
+                    createdAt: Date(timeIntervalSince1970: sqlite3_column_double(statement, 2))
+                ))
             }
         }
         let mappingStatement = try prepare(
@@ -2997,7 +3092,8 @@ actor DatabaseStore {
                 sqlite3_reset(relationStatement); sqlite3_clear_bindings(relationStatement)
                 bindText(relation.videoID, to: 1, in: relationStatement)
                 bindText(relation.tagID, to: 2, in: relationStatement)
-                sqlite3_bind_double(relationStatement, 3, Date().timeIntervalSince1970)
+                // Undo keeps when each tag was assigned, so Recently Assigned survives it.
+                sqlite3_bind_double(relationStatement, 3, (relation.createdAt ?? Date()).timeIntervalSince1970)
                 guard sqlite3_step(relationStatement) == SQLITE_DONE else { throw DatabaseError.statementFailed }
             }
             let mappingStatement = try prepare(

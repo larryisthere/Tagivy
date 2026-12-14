@@ -16,6 +16,9 @@ final class TransientNotice {
     }
 
     static let visibleDuration: Duration = .seconds(5)
+    private static let bottomInset: CGFloat = 24
+    /// How far the notice travels as it slides in and out; with Reduce Motion it only fades.
+    private static let slideDistance: CGFloat = 12
 
     /// A newer notice replaces the one on screen, so there is never more than one.
     private static let current = TransientNotice()
@@ -64,16 +67,25 @@ final class TransientNotice {
         notice.translatesAutoresizingMaskIntoConstraints = false
         notice.alphaValue = 0
         contentView.addSubview(notice)
+        let slides = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == false
+        let bottom = notice.bottomAnchor.constraint(
+            equalTo: contentView.bottomAnchor,
+            constant: -Self.bottomInset + (slides ? Self.slideDistance : 0)
+        )
+        notice.bottomConstraint = bottom
         NSLayoutConstraint.activate([
             notice.centerXAnchor.constraint(equalTo: contentView.centerXAnchor),
-            notice.bottomAnchor.constraint(equalTo: contentView.bottomAnchor, constant: -24),
+            bottom,
             notice.leadingAnchor.constraint(greaterThanOrEqualTo: contentView.leadingAnchor, constant: 24),
         ])
+        contentView.layoutSubtreeIfNeeded()
         view = notice
         viewID = id
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.2
+            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
             notice.animator().alphaValue = 1
+            bottom.animator().constant = -Self.bottomInset
         }
         NSAccessibility.post(
             element: notice,
@@ -119,9 +131,14 @@ final class TransientNotice {
             notice.removeFromSuperview()
             return
         }
+        let slides = NSWorkspace.shared.accessibilityDisplayShouldReduceMotion == false
         NSAnimationContext.runAnimationGroup { context in
             context.duration = 0.25
+            context.timingFunction = CAMediaTimingFunction(name: .easeIn)
             notice.animator().alphaValue = 0
+            if slides {
+                notice.bottomConstraint?.animator().constant = -Self.bottomInset + Self.slideDistance
+            }
         }
         Task {
             try? await Task.sleep(for: .milliseconds(250))
@@ -136,6 +153,7 @@ private final class TransientNoticeView: NSVisualEffectView {
     static let verticalPadding: CGFloat = 14
 
     var onHoverChanged: (Bool) -> Void = { _ in }
+    var bottomConstraint: NSLayoutConstraint?
     let countdown = CountdownBar()
     private let onAction: () -> Void
 

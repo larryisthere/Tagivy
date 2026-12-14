@@ -12,7 +12,7 @@ Tagivy 是一款原生、以本地数据为基础的 macOS 视频标签管理器
 
 [下载最新版本](https://github.com/larryisthere/Tagivy/releases/latest) · [查看版本历史](CHANGELOG.md) · [官网](https://zhxl.me/tagivy/)
 
-> Tagivy 支持英文和简体中文，并跟随 macOS 中为该 App 设置的语言。
+> Tagivy 支持英文、简体中文和日文，并跟随 macOS 中为该 App 设置的语言。
 
 <p align="center">
   <img src="docs/assets/readme/tagivy-video-tag-manager.png" alt="Tagivy macOS 本地视频标签管理器，展示层级标签树、可搜索视频网格和批量标签编辑">
@@ -36,7 +36,7 @@ Tagivy 面向在本地保存视频，并希望灵活整理视频且保持现有�
 - **层级视频标签**：支持多层级标签树、批量编辑、标签合并、颜色和拖拽整理。
 - **智能筛选与智能分类**：组合标签、文件名、日期、媒体属性和排序，并将常用组合保存为实时更新的智能分类。
 - **原始文件保留在原位置**：Tagivy 只读取视频，不会移动、重命名、修改或删除原始文件。
-- **本地优先与隐私保护**：资料库索引、标签、访问授权和缩略图均保存在 Mac 本机；唯一的联网是检查 Tagivy 更新，可在设置中关闭。
+- **本地优先与隐私保护**：资料库索引、标签、访问授权和缩略图均保存在 Mac 本机；除了检查 Tagivy 更新（可在设置中关闭），Tagivy 只连接 Apple 服务，例如在你点击“安装”时下载 Apple Pro Video Formats，或在“详情”显示视频拍摄地点时加载 Apple 地图。
 - **原生 macOS 工作流**：支持 Quick Look、默认播放器、Finder 定位，以及可选的系统身份验证保护。
 
 如果 Tagivy 适合你的视频整理方式，可以为[仓库添加 Star](https://github.com/larryisthere/Tagivy)，支持后续开发并方便再次找到它。
@@ -141,7 +141,7 @@ Tagivy 原名 FileFacet，现在使用新的 macOS 应用标识，不会自动�
 
 ## 隐私与文件安全
 
-- 唯一的联网是由 Sparkle 到 GitHub Releases 检查 Tagivy 更新，可在“设置 > 更新”中关闭；App 进程本身没有联网权限。
+- Sparkle 到 GitHub Releases 检查 Tagivy 更新，可在“设置 > 更新”中关闭。除此之外，Tagivy 只连接 Apple 服务，例如在“设置 > 格式”中点击“安装”时从 Apple 下载 Apple Pro Video Formats，或为带位置的视频在“详情”中加载 Apple 地图。
 - 标签、文件索引、访问授权和缩略图保存在本机。
 - 日志不包含完整文件路径、文件名、标签内容和 Bookmark 数据。
 - 原始视频始终以只读方式访问。
@@ -165,7 +165,7 @@ Tagivy 原名 FileFacet，现在使用新的 macOS 应用标识，不会自动�
 
 ### Tagivy 会上传资料库数据吗？
 
-不会。唯一的联网是检查 Tagivy 更新，资料库数据保存在 Mac 本机。
+不会。Tagivy 只检查自身更新，此外只连接 Apple 服务，例如在你要求时下载 Apple Pro Video Formats，或在“详情”中为视频的拍摄地点加载 Apple 地图。资料库数据保存在 Mac 本机。
 
 ### 视频移动后会怎样？
 
@@ -199,7 +199,7 @@ xcodebuild \
 - `Core/`：数据库、文件访问、扫描、媒体和安全服务
 - `Features/`：资料库、设置和应用锁界面
 - `Tests/`：核心模型和服务自动化检查
-- `script/check_invariants.rb`：项目级规则（沙盒、原视频只读、只有更新器联网、日志隐私、本地化完整），CI 中执行
+- `script/check_invariants.rb`：项目级规则（沙盒、原视频只读、只连接 Apple 服务、日志隐私、本地化完整），CI 中执行
 - `docs/release.md`：本地、GitHub 和 App Store 发布流程
 
 自动化检查只验证其中写明的断言。产品逻辑、交互和 UI 仍以用户验收结果为准。

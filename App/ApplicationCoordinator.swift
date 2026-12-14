@@ -1,5 +1,7 @@
 import AppKit
+import Combine
 import CoreGraphics
+import LocalAuthentication
 import QuickLook
 import QuickLookUI
 import SwiftUI
@@ -26,12 +28,33 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     private let databaseStore: DatabaseStore?
     private let windowController = MainWindowController()
     private let quickLookCoordinator = QuickLookPreviewCoordinator()
+    private var lockHostingController: NSHostingController<LockView>?
+    /// The context the lock screen's Touch ID view shows; nil when Touch ID can't be used.
+    private var touchIDContext: LAContext?
+    /// The context Touch ID is waiting on right now, if any.
+    private var touchIDWaitContext: LAContext?
+    private var touchIDInterruptionsInFront = 0
+    private var lockScreenMode = LockScreenMode.touchID
+    private var passwordRejections = 0
     private var tagDeletionNotice: (undoID: TagMutationUndoID, notice: TransientNotice.ID)?
     private let folderImportMethodPresenter = FolderImportMethodPresenter()
     private let editorExportPresenter = EditorExportPresenter()
     private var privacyShield: NSView?
     private var idleTimer: Timer?
     private var modifierFlagsMonitor: Any?
+    private var preferenceSubscriptions: Set<AnyCancellable> = []
+    private let shortcutStore = KeyboardShortcutStore()
+    /// The commands and default shortcuts, read from a main menu that has not been customized.
+    private lazy var shortcutCatalog = ShortcutCatalog(defaultMenu: MainMenu.make(
+        target: nil,
+        includesCheckForUpdates: AppUpdateController.isEnabledInThisBuild
+    ))
+    private var libraryTags: [TagRecord] = []
+    /// Tags whose shortcut toggle is still being saved, with the selections of presses made meanwhile,
+    /// which run in order once it finishes.
+    private var pendingTagShortcuts: [String: [[String]]] = [:]
+    private var cachedShortcutBindings: ShortcutBindings?
+    private weak var shortcutsSettingsController: ShortcutsSettingsViewController?
 
     private lazy var libraryViewController = LibrarySplitViewController(
         onCancelImport: { [weak self] in self?.libraryAccessCoordinator?.cancelImport() },
@@ -169,6 +192,17 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
 
     private func settingsPaneController(_ pane: SettingsPane) -> NSViewController {
         switch pane {
+        case .general:
+            settingsHostingController(GeneralSettingsView(
+                preferences: preferencesStore,
+                thumbnailCache: ThumbnailCacheModel(
+                    measure: { [weak self] in await self?.libraryAccessCoordinator?.thumbnailCacheSize() },
+                    clear: { [weak self] in await self?.libraryAccessCoordinator?.clearThumbnailCache() },
+                    directory: { [weak self] in self?.libraryAccessCoordinator?.thumbnailCacheDirectory }
+                )
+            ))
+        case .shortcuts:
+            makeShortcutsSettingsController()
         case .importOptions:
             settingsHostingController(ImportSettingsView(preferences: preferencesStore))
         case .privacy:
@@ -178,9 +212,23 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                     self?.setAuthenticationEnabled(enabled)
                 }
             ))
+        case .formats:
+            settingsHostingController(FormatsSettingsView(
+                monitor: FormatExtensionMonitor.shared,
+                installer: ProVideoFormatsInstaller.shared,
+                open: { NSWorkspace.shared.open($0) }
+            ))
         case .updates:
             settingsHostingController(UpdatesSettingsView(updates: updateController))
         }
+    }
+
+    private func makeShortcutsSettingsController() -> NSViewController {
+        let controller = ShortcutsSettingsViewController(store: shortcutStore) { [unowned self] in
+            shortcutBindings()
+        }
+        shortcutsSettingsController = controller
+        return controller
     }
 
     private func settingsHostingController<Content: View>(_ view: Content) -> NSViewController {
@@ -222,8 +270,29 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         lockCoordinator.onStateChange = { [weak self] state in
             self?.render(lockState: state)
         }
+        libraryViewController.sharpThumbnail = { [weak self] video, pixelSize in
+            await self?.libraryAccessCoordinator?.sharpThumbnail(for: video, maximumPixelSize: pixelSize)
+        }
+        libraryViewController.skimmingFrames = { [weak self] video, pixelSize in
+            await self?.libraryAccessCoordinator?.skimmingFrames(for: video, pixelSize: pixelSize)
+        }
+        libraryViewController.captureInfo = { [weak self] video in
+            await self?.libraryAccessCoordinator?.captureInfo(for: video)
+        }
+        libraryViewController.videoCodecTags = { [weak self] in
+            await self?.libraryAccessCoordinator?.videoCodecTags() ?? []
+        }
+        libraryViewController.recentlyAssignedTagIDs = { [weak self] in
+            await self?.libraryAccessCoordinator?.recentlyAssignedTagIDs() ?? []
+        }
         libraryViewController.onExportToEditor = { [weak self] scope, format in
             self?.exportToEditor(scope, format: format)
+        }
+        libraryViewController.onShowFormatsSettings = { [weak self] in
+            self?.presentSettings(on: .formats)
+        }
+        FormatExtensionMonitor.shared.onFormatsBecameReadable = { [weak self] fileExtensions in
+            self?.libraryAccessCoordinator?.retryUnreadMedia(fileExtensions: fileExtensions)
         }
 
         libraryAccessCoordinator?.onVideosChanged = { [weak self] videos, queryGeneration in
@@ -242,16 +311,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             self?.libraryViewController.updateVideo(video)
         }
         libraryAccessCoordinator?.onImportStateChanged = { [weak self] state in
-            guard let self else { return }
-            libraryViewController.setImportState(state)
-            switch state {
-            case .completed, .cancelled, .failed:
-                if libraryAccessCoordinator?.canUndoVideoRemoval == true {
-                    libraryViewController.offerVideoRemovalUndoForCurrentStatus()
-                }
-            case .idle, .importing:
-                break
-            }
+            self?.libraryViewController.setImportState(state)
         }
         libraryAccessCoordinator?.onUndoHistoryChanged = { [weak self] in
             self?.dismissTagDeletionNoticeIfNoLongerUndoable()
@@ -260,7 +320,24 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             self?.libraryViewController.setScanState(state)
         }
         libraryAccessCoordinator?.onTagsChanged = { [weak self] tags in
-            self?.libraryViewController.setTags(tags)
+            guard let self else { return }
+            libraryViewController.setTags(tags)
+            // Video counts change with every tagging; only the tags themselves change shortcuts.
+            let changesCommands = Self.shortcutRelevant(tags) != Self.shortcutRelevant(libraryTags)
+            libraryTags = tags
+            if changesCommands { shortcutsDidChange() }
+        }
+        shortcutStore.onChange.append { [weak self] in
+            self?.shortcutsDidChange()
+        }
+        libraryViewController.onGridShortcutKey = { [weak self] event, videoIDs in
+            self?.performGridShortcut(event, videoIDs: videoIDs) ?? false
+        }
+        ShortcutHints.current = { [weak self] action in
+            self?.shortcutBindings().shortcut(forAction: action)
+        }
+        libraryViewController.removeShortcut = { [weak self] in
+            self?.shortcutBindings().shortcut(forAction: #selector(MainMenuActions.removeSelectedVideos))
         }
         libraryAccessCoordinator?.onSmartCollectionsChanged = { [weak self] collections in
             self?.libraryViewController.setSmartCollections(collections)
@@ -295,32 +372,149 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             self?.libraryViewController.setRelinkingVideoID(videoID)
         }
 
+        applyWindowPreferences()
         installMainMenu()
         startUpdates()
         installModifierFlagsMonitor()
         quickLookCoordinator.install(in: windowController.window)
         render(lockState: lockCoordinator.state)
-        windowController.window?.center()
+        windowController.placeWindow()
         windowController.window?.makeKeyAndOrderFront(nil)
         libraryAccessCoordinator?.restoreLibrary()
+        FormatExtensionMonitor.shared.refresh()
         AppLogger.lifecycle.notice("Application started")
     }
 
     private func render(lockState: LockState) {
         switch lockState {
         case .unlocked:
+            stopTouchID()
+            lockHostingController = nil
+            lockScreenMode = .touchID
+            passwordRejections = 0
             windowController.setRootViewController(libraryViewController)
         case .locked, .authenticating, .failed:
             settingsWasKeyBeforePrivacyHide = nil
             presentedSettingsWindow?.close()
             libraryViewController.setPresetShortcutHintsVisible(false)
             quickLookCoordinator.close()
-            let view = LockView(
-                state: lockState,
-                unlock: { [weak self] in self?.lockCoordinator.unlock() }
-            )
-            windowController.setRootViewController(NSHostingController(rootView: view))
+            if !lockCoordinator.canUseTouchID {
+                stopTouchID()
+                lockScreenMode = .password
+            } else if touchIDContext == nil, lockScreenMode == .touchID {
+                touchIDContext = LAContext()
+            }
+            showLockView()
+            // After this state change has finished rendering, and after a resign has settled.
+            waitForTouchIDAfterUpdate()
         }
+    }
+
+    private func showLockView() {
+        let view = LockView(
+            mode: lockScreenMode,
+            touchIDContext: touchIDContext,
+            isVerifying: lockCoordinator.state == .authenticating,
+            passwordRejections: passwordRejections,
+            usePassword: { [weak self] in self?.showPasswordField() },
+            submitPassword: { [weak self] password in self?.unlock(withPassword: password) },
+            cancelPassword: lockCoordinator.canUseTouchID
+                ? { [weak self] in self?.returnToTouchID() }
+                : nil
+        )
+        if let lockHostingController {
+            lockHostingController.rootView = view
+        } else {
+            let controller = NSHostingController(rootView: view)
+            lockHostingController = controller
+            windowController.setRootViewController(controller)
+        }
+    }
+
+    /// Like Passwords: while the lock screen is in front, Touch ID waits in the screen itself, so
+    /// people only touch the sensor. It stops when the app goes to the background and starts
+    /// again when the app is back in front.
+    private func waitForTouchIDIfLockScreenIsInFront() {
+        guard lockCoordinator.state == .locked || lockCoordinator.state == .failed,
+              lockScreenMode == .touchID,
+              NSApp.isActive,
+              let window = windowController.window,
+              window.isKeyWindow,
+              !window.isMiniaturized,
+              let context = touchIDContext,
+              touchIDWaitContext !== context else { return }
+        touchIDWaitContext = context
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let outcome = await lockCoordinator.unlockWithTouchID(in: context)
+            if touchIDWaitContext === context { touchIDWaitContext = nil }
+            // Stopped or replaced while waiting: whoever did that decides what comes next.
+            guard touchIDContext === context else { return }
+            switch outcome {
+            case .succeeded:
+                touchIDInterruptionsInFront = 0
+            case .notRecognized:
+                touchIDInterruptionsInFront = 0
+                replaceTouchIDContext()
+                waitForTouchIDAfterUpdate()
+            case .interrupted:
+                // Usually the app went to the background; coming back starts a new wait. If it
+                // is still in front, try once more instead of leaving only the password.
+                replaceTouchIDContext()
+                touchIDInterruptionsInFront += 1
+                if touchIDInterruptionsInFront <= 1 { waitForTouchIDAfterUpdate() }
+            }
+        }
+    }
+
+    /// Use Password…: the screen turns into a password field, and Touch ID stops.
+    private func showPasswordField() {
+        stopTouchID()
+        lockScreenMode = .password
+        showLockView()
+    }
+
+    /// Escape in the password field goes back to Touch ID.
+    private func returnToTouchID() {
+        guard lockCoordinator.state != .authenticating, lockCoordinator.canUseTouchID else { return }
+        lockScreenMode = .touchID
+        replaceTouchIDContext()
+        waitForTouchIDAfterUpdate()
+    }
+
+    /// The Touch ID view for a new context exists only after the lock screen's next update, and
+    /// Touch ID must not be requested before it does, or macOS shows its dialog instead.
+    private func waitForTouchIDAfterUpdate() {
+        DispatchQueue.main.async { [weak self] in self?.waitForTouchIDIfLockScreenIsInFront() }
+    }
+
+    private func unlock(withPassword password: String) {
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            let accepted = await lockCoordinator.unlock(withPassword: password)
+            guard !accepted, lockCoordinator.state == .failed else { return }
+            passwordRejections += 1
+            showLockView()
+        }
+    }
+
+    /// Ends the current Touch ID wait and shows a fresh one that hasn't started yet.
+    private func replaceTouchIDContext() {
+        guard lockCoordinator.state != .unlocked else { return }
+        stopTouchID()
+        if !lockCoordinator.canUseTouchID {
+            // Locked out after too many tries, for example: the password is what's left.
+            lockScreenMode = .password
+        } else if lockScreenMode == .touchID {
+            touchIDContext = LAContext()
+        }
+        showLockView()
+    }
+
+    private func stopTouchID() {
+        touchIDContext?.invalidate()
+        touchIDContext = nil
     }
 
     @objc private func enableNativeFieldUndo(_ notification: Notification) {
@@ -350,6 +544,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         )
         NotificationCenter.default.addObserver(
             self,
+            selector: #selector(windowDidBecomeKey),
+            name: NSWindow.didBecomeKeyNotification,
+            object: windowController.window
+        )
+        NotificationCenter.default.addObserver(
+            self,
             selector: #selector(applicationDidBecomeActive),
             name: NSApplication.didBecomeActiveNotification,
             object: nil
@@ -358,6 +558,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             self,
             selector: #selector(workspaceRequiresLock),
             name: NSWorkspace.sessionDidResignActiveNotification,
+            object: nil
+        )
+        NSWorkspace.shared.notificationCenter.addObserver(
+            self,
+            selector: #selector(workspaceApplicationDidTerminate(_:)),
+            name: NSWorkspace.didTerminateApplicationNotification,
             object: nil
         )
         NSWorkspace.shared.notificationCenter.addObserver(
@@ -383,6 +589,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     @objc private func applicationWillResignActive() {
         libraryViewController.setPresetShortcutHintsVisible(false)
         guard lockCoordinator.isAuthenticationEnabled else { return }
+        touchIDInterruptionsInFront = 0
+        if lockHostingController != nil, touchIDWaitContext != nil { replaceTouchIDContext() }
         if let settings = presentedSettingsWindow, settings.isVisible, !settings.isMiniaturized {
             settingsWasKeyBeforePrivacyHide = settings.isKeyWindow
             settings.orderOut(nil)
@@ -394,9 +602,17 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
     }
 
+    /// Installer quitting may have installed Pro Video Formats; the Formats pane shows it right away.
+    @objc private func workspaceApplicationDidTerminate(_ notification: Notification) {
+        let app = notification.userInfo?[NSWorkspace.applicationUserInfoKey] as? NSRunningApplication
+        guard app?.bundleIdentifier == "com.apple.installer" else { return }
+        FormatExtensionMonitor.shared.refresh()
+    }
+
     @objc private func applicationDidBecomeActive() {
         render(lockState: lockCoordinator.state)
         removePrivacyShield()
+        FormatExtensionMonitor.shared.refresh()
         guard let settingsWasKey = settingsWasKeyBeforePrivacyHide else { return }
         settingsWasKeyBeforePrivacyHide = nil
         guard lockCoordinator.state == .unlocked, let settings = presentedSettingsWindow else { return }
@@ -416,15 +632,19 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.setPresetShortcutHintsVisible(false)
     }
 
+    @objc private func windowDidBecomeKey() {
+        waitForTouchIDIfLockScreenIsInFront()
+    }
+
     private func installModifierFlagsMonitor() {
         guard modifierFlagsMonitor == nil else { return }
         modifierFlagsMonitor = NSEvent.addLocalMonitorForEvents(matching: .flagsChanged) {
             [weak self] event in
             guard let self else { return event }
-            let commandIsPressed = event.modifierFlags
-                .intersection(.deviceIndependentFlagsMask)
-                .contains(.command)
-            libraryViewController.setPresetShortcutHintsVisible(commandIsPressed)
+            // Only ⌘ alone: with ⌥ added, the number keys focus a pane instead of choosing a preset.
+            let onlyCommandIsPressed = event.modifierFlags
+                .intersection([.command, .option, .control, .shift]) == [.command]
+            libraryViewController.setPresetShortcutHintsVisible(onlyCommandIsPressed)
             return event
         }
     }
@@ -472,24 +692,37 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
         updateController.onStatusChange = { [weak self] status in
             self?.updateStatusView.render(status)
+            // Retitle the update item even while the app menu is open.
+            NSApp.mainMenu?.items.first?.submenu?.update()
         }
         updateController.start()
     }
 
-    /// The app menu's update item, which installs instead once an update is ready to relaunch.
+    /// The app menu's update item, which installs instead once an update is ready to relaunch
+    /// and reports progress while the updater is busy.
     @objc func checkForUpdates() {
         guard lockCoordinator.state == .unlocked else { return }
         switch updateController.status.menuCommand {
         case .checkForUpdates: updateController.checkForUpdates()
         case .relaunchToInstall: updateController.installUpdate()
+        case .checking, .downloading, .preparing, .installing: break
         }
     }
 
     @objc func showSettings() {
+        presentSettings(on: nil)
+    }
+
+    /// Opens Settings, on `pane` if given, else on the pane last viewed.
+    private func presentSettings(on pane: SettingsPane?) {
         guard lockCoordinator.state == .unlocked else { return }
+        if let pane {
+            (settingsWindowController.contentViewController as? SettingsTabViewController)?.select(pane)
+        }
         settingsWasKeyBeforePrivacyHide = nil
         let controller = settingsWindowController
         presentedSettingsWindow = controller.window
+        controller.window?.level = windowController.window?.level ?? .normal
         controller.showWindow(nil)
         controller.window?.makeKeyAndOrderFront(nil)
         NSApp.activate(ignoringOtherApps: true)
@@ -627,19 +860,100 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.toggleInspector()
     }
 
+    /// Focus commands also bring the library window forward, for example from the Settings window.
+    private var libraryFocusAvailable: Bool {
+        lockCoordinator.state == .unlocked && libraryViewController.canNavigateLibraryPresets
+    }
+
+    @objc func focusLibrarySidebar() {
+        guard libraryFocusAvailable else { return }
+        showLibraryWindow()
+        libraryViewController.focusSidebar()
+    }
+
+    @objc func focusVideoGrid() {
+        guard libraryFocusAvailable, libraryViewController.canFocusVideoGrid else { return }
+        showLibraryWindow()
+        libraryViewController.focusVideoGrid()
+    }
+
+    /// Control-Tab moves between controls in other windows such as Settings, so pane focus answers only
+    /// while the library window is in front.
+    private var paneFocusAvailable: Bool {
+        libraryFocusAvailable && windowController.window?.isKeyWindow == true
+            && libraryViewController.focusablePanes.isEmpty == false
+    }
+
+    @objc func focusNextPane() {
+        guard paneFocusAvailable else { return }
+        libraryViewController.focusNeighborPane(forward: true)
+    }
+
+    @objc func focusPreviousPane() {
+        guard paneFocusAvailable else { return }
+        libraryViewController.focusNeighborPane(forward: false)
+    }
+
+    @objc func toggleFloatOnTop() {
+        preferencesStore.floatsMainWindowOnTop.toggle()
+    }
+
+    /// Appearance, Float on Top and Skimming take effect at launch, before the window shows, and whenever they change.
+    private func applyWindowPreferences() {
+        preferencesStore.$appearance
+            .sink { appearance in NSApp.appearance = appearance.nsAppearance }
+            .store(in: &preferenceSubscriptions)
+        preferencesStore.$floatsMainWindowOnTop
+            .sink { [weak self] floats in
+                guard let self else { return }
+                windowController.floatsOnTop = floats
+                // Settings and Quick Look opened from a floating window stay in front of it.
+                presentedSettingsWindow?.level = windowController.window?.level ?? .normal
+                quickLookCoordinator.followHostWindowLevel()
+            }
+            .store(in: &preferenceSubscriptions)
+        preferencesStore.$skimmingEnabled
+            .sink { [weak self] enabled in self?.libraryViewController.skimsVideos = enabled }
+            .store(in: &preferenceSubscriptions)
+    }
+
     @objc func zoomInThumbnails() {
         guard libraryCommandsAvailable else { return }
-        libraryViewController.adjustZoom(by: 10)
+        libraryViewController.zoomIn()
     }
 
     @objc func zoomOutThumbnails() {
         guard libraryCommandsAvailable else { return }
-        libraryViewController.adjustZoom(by: -10)
+        libraryViewController.zoomOut()
     }
 
     @objc func resetThumbnailSize() {
         guard libraryCommandsAvailable else { return }
         libraryViewController.resetZoom()
+    }
+
+    @objc func toggleAspectRatioGrid() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.toggleAspectRatioGrid()
+    }
+
+    @objc func toggleFileNames() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.toggleFileNames()
+    }
+
+    @objc func toggleSkimming() {
+        preferencesStore.skimmingEnabled.toggle()
+    }
+
+    @objc func expandAllGroups() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.setAllGroupsExpanded(true)
+    }
+
+    @objc func collapseAllGroups() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.setAllGroupsExpanded(false)
     }
 
     @objc func saveAsSmartCollection() {
@@ -670,6 +984,11 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     @objc func copySelectedVideoPaths() {
         guard libraryCommandsAvailable else { return }
         libraryViewController.copySelectedVideoPaths()
+    }
+
+    @objc func copySelectedVideoFilenames() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.copySelectedVideoFilenames()
     }
 
     @objc func addTagsToSelectedVideos() {
@@ -789,18 +1108,42 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                 ? String(localized: "menu.view.showInspector", defaultValue: "Show Inspector")
                 : String(localized: "menu.view.hideInspector", defaultValue: "Hide Inspector")
             return libraryCommandsAvailable
+        case #selector(focusLibrarySidebar):
+            return libraryFocusAvailable
+        case #selector(focusVideoGrid):
+            return libraryFocusAvailable && libraryViewController.canFocusVideoGrid
+        case #selector(focusNextPane), #selector(focusPreviousPane):
+            return paneFocusAvailable
+        case #selector(toggleFloatOnTop):
+            menuItem.state = preferencesStore.floatsMainWindowOnTop ? .on : .off
+            return true
         case #selector(zoomInThumbnails):
             return libraryCommandsAvailable && libraryViewController.canZoomIn
         case #selector(zoomOutThumbnails):
             return libraryCommandsAvailable && libraryViewController.canZoomOut
         case #selector(resetThumbnailSize):
             return libraryCommandsAvailable && libraryViewController.canResetZoom
+        case #selector(toggleAspectRatioGrid):
+            menuItem.state = libraryViewController.showsAspectRatioGrid ? .on : .off
+            return libraryCommandsAvailable
+        case #selector(toggleFileNames):
+            menuItem.state = libraryViewController.showsFileNames ? .on : .off
+            return libraryCommandsAvailable
+        case #selector(toggleSkimming):
+            menuItem.state = preferencesStore.skimmingEnabled ? .on : .off
+            return true
+        case #selector(expandAllGroups):
+            return libraryCommandsAvailable && libraryViewController.canExpandAllGroups
+        case #selector(collapseAllGroups):
+            return libraryCommandsAvailable && libraryViewController.canCollapseAllGroups
         case #selector(saveAsSmartCollection):
             return libraryCommandsAvailable && databaseStore != nil
                 && libraryViewController.canSaveAsSmartCollection
         case #selector(openSelectedVideos), #selector(revealSelectedVideos),
              #selector(copySelectedVideoPaths):
             return libraryCommandsAvailable && libraryViewController.selectedVideosThatCanBeOpened.isEmpty == false
+        case #selector(copySelectedVideoFilenames):
+            return libraryCommandsAvailable && libraryViewController.hasSelectedVideos
         case #selector(exportSelectedVideosToEditor(_:)):
             return libraryCommandsAvailable && libraryViewController.selectedVideosThatCanBeExported.isEmpty == false
         case #selector(quickLookSelectedVideos):
@@ -847,14 +1190,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
         if menuItem.action == #selector(checkForUpdates) {
             let unlocked = lockCoordinator.state == .unlocked
-            switch updateController.status.menuCommand {
-            case .checkForUpdates:
-                menuItem.title = String(localized: .menuCheckForUpdates)
-                return unlocked && updateController.canCheckForUpdates
-            case .relaunchToInstall:
-                menuItem.title = String(localized: .menuRelaunchToInstallUpdate)
-                return unlocked
-            }
+            menuItem.title = updateController.menuTitle
+            return unlocked && updateController.canPerformMenuCommand
         }
         if menuItem.action == #selector(showSettings) {
             return lockCoordinator.state == .unlocked
@@ -879,7 +1216,105 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         )
         NSApp.windowsMenu = MainMenu.windowMenu(in: mainMenu)
         NSApp.servicesMenu = MainMenu.servicesMenu(in: mainMenu)
+        shortcutBindings().apply(to: mainMenu)
         NSApp.mainMenu = mainMenu
+    }
+
+    private static func shortcutRelevant(_ tags: [TagRecord]) -> [String] {
+        tags.map { "\($0.id)|\($0.name)|\($0.parentID ?? "")|\($0.color ?? "")|\($0.sortOrder)" }
+    }
+
+    /// Built once per change of shortcuts or tags, since the grid asks on every key press.
+    private func shortcutBindings() -> ShortcutBindings {
+        if let cachedShortcutBindings { return cachedShortcutBindings }
+        let bindings = ShortcutBindings(catalog: shortcutCatalog, tags: libraryTags, store: shortcutStore)
+        cachedShortcutBindings = bindings
+        return bindings
+    }
+
+    /// Tags and shortcuts both decide the menu's key equivalents: a tag can own a key the menu would
+    /// otherwise use, such as Zoom In's second key.
+    private func shortcutsDidChange() {
+        cachedShortcutBindings = nil
+        if let mainMenu = NSApp.mainMenu { shortcutBindings().apply(to: mainMenu) }
+        shortcutsSettingsController?.reload()
+        libraryViewController.refreshShortcutHints()
+    }
+
+    /// Runs the command whose shortcut works only in the video grid: a tag's, or a menu command set to a
+    /// key without Command, Control or Option.
+    private func performGridShortcut(_ event: NSEvent, videoIDs selectedVideoIDs: () -> [String]) -> Bool {
+        guard lockCoordinator.state == .unlocked else { return false }
+        let bindings = shortcutBindings()
+        guard let command = bindings.gridCommand(for: event) else {
+            // The grid also answers Command-Delete itself; once Remove has another shortcut, that key does nothing.
+            if KeyShortcut(event: event) == KeyShortcut(key: "\u{8}", modifiers: [.command]),
+               !bindings.usesDefaultShortcut(action: #selector(MainMenuActions.removeSelectedVideos)) {
+                NSSound.beep()
+                return true
+            }
+            return false
+        }
+        switch command.kind {
+        case let .tag(tagID):
+            // Holding the key down toggles once, not on every repeat.
+            guard !event.isARepeat else { return true }
+            let videoIDs = selectedVideoIDs()
+            guard !videoIDs.isEmpty else {
+                NSSound.beep()
+                return true
+            }
+            toggleTagFromShortcut(tagID, videoIDs: videoIDs)
+            return true
+        case let .menu(action, exportFormat):
+            guard let item = Self.menuItem(in: NSApp.mainMenu, action: action, exportFormat: exportFormat),
+                  let menu = item.menu else { return false }
+            menu.update()
+            guard item.isEnabled else {
+                NSSound.beep()
+                return true
+            }
+            menu.performActionForItem(at: menu.index(of: item))
+            return true
+        }
+    }
+
+    /// Toggles the tag on the videos. A press while the previous one for the tag is still saving runs
+    /// after it, with the selection it was pressed on, so quick presses on different videos all count.
+    private func toggleTagFromShortcut(_ tagID: String, videoIDs: [String]) {
+        if pendingTagShortcuts[tagID] != nil {
+            pendingTagShortcuts[tagID]?.append(videoIDs)
+            return
+        }
+        guard let tag = libraryTags.first(where: { $0.id == tagID }),
+              let coordinator = libraryAccessCoordinator else { return }
+        pendingTagShortcuts[tagID] = []
+        coordinator.toggleTagAssignment(tag, videoIDs: videoIDs) { [weak self] added in
+            guard let self else { return }
+            var queue = pendingTagShortcuts.removeValue(forKey: tagID) ?? []
+            // Locked meanwhile: no tag name over the lock screen, and presses made before it are dropped.
+            guard lockCoordinator.state == .unlocked else { return }
+            if let added, let window = windowController.window {
+                _ = TransientNotice.show(in: window, title: added
+                    ? String(localized: "shortcuts.tagAdded", defaultValue: "Added “\(tag.name)”")
+                    : String(localized: "shortcuts.tagRemoved", defaultValue: "Removed “\(tag.name)”"))
+            }
+            guard !queue.isEmpty else { return }
+            let next = queue.removeFirst()
+            toggleTagFromShortcut(tagID, videoIDs: next)
+            pendingTagShortcuts[tagID]?.append(contentsOf: queue)
+        }
+    }
+
+    private static func menuItem(in menu: NSMenu?, action: Selector, exportFormat: NLEExportFormat?) -> NSMenuItem? {
+        for item in menu?.items ?? [] {
+            if item.action == action, !item.isHidden,
+               (item.representedObject as? NLEExportMenuChoice)?.format == exportFormat {
+                return item
+            }
+            if let found = menuItem(in: item.submenu, action: action, exportFormat: exportFormat) { return found }
+        }
+        return nil
     }
 
     private func installPrivacyShield() {
@@ -981,6 +1416,22 @@ private final class QuickLookPreviewCoordinator: NSResponder,
         activePanel = panel
         panel.updateController()
         panel.makeKeyAndOrderFront(nil)
+        followHostWindowLevel()
+    }
+
+    private var panelLevelBeforeRaising: NSWindow.Level?
+
+    /// With Float on Top, the library window would cover the panel, even after a click in the window;
+    /// the panel then sits one level above it, and goes back to its own level when floating ends.
+    func followHostWindowLevel() {
+        guard let panel = activePanel, let hostWindow else { return }
+        if hostWindow.level.rawValue > NSWindow.Level.normal.rawValue {
+            if panelLevelBeforeRaising == nil { panelLevelBeforeRaising = panel.level }
+            panel.level = NSWindow.Level(rawValue: hostWindow.level.rawValue + 1)
+        } else if let original = panelLevelBeforeRaising {
+            panel.level = original
+            panelLevelBeforeRaising = nil
+        }
     }
 
     func close() {

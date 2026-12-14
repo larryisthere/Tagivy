@@ -7,16 +7,21 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         case smartCollection(SmartCollectionRecord)
     }
 
-    private static let toolbarIdentifier = NSToolbar.Identifier("LibraryToolbar")
-    private static let searchItemIdentifier = NSToolbarItem.Identifier("LibrarySearch")
-    private static let scanItemIdentifier = NSToolbarItem.Identifier("ScanForNewVideos")
-    private static let zoomItemIdentifier = NSToolbarItem.Identifier("LibraryZoom")
+    static let toolbarIdentifier = NSToolbar.Identifier("LibraryToolbar")
+    static let searchItemIdentifier = NSToolbarItem.Identifier("LibrarySearch")
+    static let scanItemIdentifier = NSToolbarItem.Identifier("ScanForNewVideos")
+    static let zoomItemIdentifier = NSToolbarItem.Identifier("LibraryZoom")
+    static let zoomOverflowPriority = NSToolbarItem.VisibilityPriority.low
+    // Among equal priorities the toolbar removes trailing items first, so one step lower makes the
+    // Aspect Ratio Grid button leave together with the zoom group to its right instead of after it.
+    static let aspectRatioGridOverflowPriority = NSToolbarItem.VisibilityPriority(rawValue: NSToolbarItem.VisibilityPriority.low.rawValue - 1)
+    static let aspectRatioGridItemIdentifier = NSToolbarItem.Identifier("LibraryAspectRatioGrid")
     private static let zoomOutItemIdentifier = NSToolbarItem.Identifier("LibraryZoomOut")
     private static let zoomSliderItemIdentifier = NSToolbarItem.Identifier("LibraryZoomSlider")
     private static let zoomInItemIdentifier = NSToolbarItem.Identifier("LibraryZoomIn")
     private static let toggleSidebarItemIdentifier = NSToolbarItem.Identifier("ToggleLibrarySidebar")
     private static let toggleInspectorItemIdentifier = NSToolbarItem.Identifier("ToggleLibraryInspector")
-    private static let contextTitleItemIdentifier = NSToolbarItem.Identifier("LibraryContextTitle")
+    static let contextTitleItemIdentifier = NSToolbarItem.Identifier("LibraryContextTitle")
     private static let splitViewAutosaveName = "MainLibrarySplitView"
     private static let splitViewAutosaveDefaultsKey = "NSSplitView Subview Frames \(splitViewAutosaveName)"
 
@@ -31,6 +36,30 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             sidebarViewController.onExportToEditor = onExportToEditor
             videoGridViewController.onExportToEditor = onExportToEditor
         }
+    }
+    /// A key press in the video grid and the selected videos' ids; returns whether a shortcut used it.
+    var onGridShortcutKey: ((NSEvent, () -> [String]) -> Bool)? {
+        didSet { videoGridViewController.onShortcutKey = onGridShortcutKey }
+    }
+    /// Shortcut hints outside the menus, after the shortcuts changed in Settings.
+    func refreshShortcutHints() {
+        searchToolbarItem?.toolTip = Self.searchToolTip()
+        toolbarShortcutHints.removeAll { $0.item == nil }
+        toolbarShortcutHints.forEach { $0.apply() }
+        ruleBarViewController.refreshShortcutHints()
+        sidebarViewController.refreshShortcutHints()
+    }
+
+    private static func searchToolTip() -> String {
+        guard let shortcut = ShortcutHints.text(for: #selector(MainMenuActions.focusFilenameSearch), default: "⌘F") else {
+            return String(localized: "filter.searchTooltip", defaultValue: "Search filenames")
+        }
+        return String(localized: "filter.searchShortcutTooltip", defaultValue: "Search filenames (\(shortcut))")
+    }
+
+    var removeShortcut: () -> KeyShortcut? {
+        get { videoGridViewController.removeShortcut }
+        set { videoGridViewController.removeShortcut = newValue }
     }
     /// The query, whether to debounce it, and its filter-change generation.
     private let onQueryChanged: (LibraryQueryRequest, Bool, Int) -> Void
@@ -63,6 +92,10 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var sidebarFilterCounts = SidebarFilterCounts.zero
     private var contextBeforeScan: (title: String, tagID: String?, status: String?)?
     private var visibleVideoCount = 0
+    /// The videos the library last showed, before removals still waiting are left out.
+    private var publishedVideos: [VideoRecord] = []
+    /// Videos whose removal is confirmed and not yet finished, with how many removals ask for each.
+    private var videoIDsBeingRemoved: [String: Int] = [:]
     private var tags: [TagRecord] = []
     private var smartCollections: [SmartCollectionRecord] = []
     private var currentBaseFilter: LibraryFilter = .all
@@ -83,6 +116,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private weak var searchToolbarItem: NSSearchToolbarItem?
     private weak var scanToolbarButton: NSButton?
     private weak var zoomSlider: NSSlider?
+    private weak var aspectRatioGridButton: NSButton?
+    private weak var aspectRatioGridMenuItem: NSMenuItem?
+    private(set) var toolbarShortcutHints: [ToolbarShortcutHint] = []
     private weak var zoomOutButton: NSButton?
     private weak var zoomInButton: NSButton?
     private weak var sidebarToggleButton: NSButton?
@@ -151,6 +187,16 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         self.onChooseAdditionalScanFolders = onChooseAdditionalScanFolders
         self.onImportScannedVideos = onImportScannedVideos
         self.onClearScanResults = onClearScanResults
+        // Removed videos leave the grid as soon as the removal is confirmed, while the library
+        // deletes them, and come back if the removal fails.
+        let removalLibrary = RemovalLibraryReference()
+        let onRemoveVideos: ([String], @escaping (Bool) -> Void) -> Void = { videoIDs, completion in
+            removalLibrary.library?.beginRemovingVideos(ids: videoIDs)
+            onRemoveVideos(videoIDs) { succeeded in
+                removalLibrary.library?.endRemovingVideos(ids: videoIDs, succeeded: succeeded)
+                completion(succeeded)
+            }
+        }
         let inspector = InspectorViewController(
             onApplyTagDraft: onApplyTagDraft,
             loadTagStates: loadTagStates,
@@ -200,6 +246,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             scanResultsViewController: scanResults
         )
         super.init(nibName: nil, bundle: nil)
+        removalLibrary.library = self
         sidebarViewController.resolveVideosInScopes = resolveVideosInScopes
         sidebarViewController.canSelectAllVideos = { [weak self] in
             guard let self else { return false }
@@ -210,6 +257,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         inspectorViewController.onVideoRemoved = { [weak self] count in
             self?.videoGridViewController.showVideoRemovalUndo(videoCount: count)
+        }
+        videoGridViewController.onZoomChanged = { [weak self] in
+            self?.updateZoomControls()
         }
         videoGridViewController.onSelectionChanged = { [weak self] videos in
             self?.inspectorViewController.setSelection(videos)
@@ -248,10 +298,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     func showRestoredVideos(_ videoIDs: [String]) {
         videoGridViewController.showRestoredVideos(videoIDs)
-    }
-
-    func offerVideoRemovalUndoForCurrentStatus() {
-        videoGridViewController.offerVideoRemovalUndoForCurrentStatus()
     }
 
     func removeVideoRemovalUndoOffer() {
@@ -354,12 +400,14 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             updateGridEmptyContent()
             updateToolbarState()
         }
-        visibleVideoCount = videos.count
+        publishedVideos = videos
+        let shownVideos = videosShownWhileRemoving(videos)
+        visibleVideoCount = shownVideos.count
         let resetBrowsingState = resetBrowsingStateForNextVideoUpdate
         resetBrowsingStateForNextVideoUpdate = false
         let isFilterChange = filterQueryGenerations.resultIsFilterChange(generation: queryGeneration)
         videoGridViewController.setVideos(
-            videos,
+            shownVideos,
             resetBrowsingState: resetBrowsingState,
             isFilterChange: isFilterChange
         )
@@ -367,6 +415,34 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
            videoGridViewController.selectAndRevealVideos(ids: request.videoIDs) {
             pendingVideoRevealRequest = nil
         }
+        updateWindowTitle()
+    }
+
+    /// Videos whose removal is confirmed but still waiting, for example behind an import, stay off
+    /// the grid even when the library shows its result before deleting them.
+    private func videosShownWhileRemoving(_ videos: [VideoRecord]) -> [VideoRecord] {
+        guard videoIDsBeingRemoved.isEmpty == false else { return videos }
+        return videos.filter { videoIDsBeingRemoved[$0.id] == nil }
+    }
+
+    fileprivate func beginRemovingVideos(ids: [String]) {
+        for id in Set(ids) { videoIDsBeingRemoved[id, default: 0] += 1 }
+        videoGridViewController.removeVideosAhead(ids: ids)
+        visibleVideoCount = videosShownWhileRemoving(publishedVideos).count
+        updateWindowTitle()
+    }
+
+    /// After a failed removal the videos come back as the library last showed them, so they only
+    /// return to a result they belong to, and never once they are gone.
+    fileprivate func endRemovingVideos(ids: [String], succeeded: Bool) {
+        for id in Set(ids) {
+            let remaining = (videoIDsBeingRemoved[id] ?? 1) - 1
+            videoIDsBeingRemoved[id] = remaining > 0 ? remaining : nil
+        }
+        guard succeeded == false else { return }
+        let shownVideos = videosShownWhileRemoving(publishedVideos)
+        visibleVideoCount = shownVideos.count
+        videoGridViewController.setVideos(shownVideos, isFilterChange: true)
         updateWindowTitle()
     }
 
@@ -387,7 +463,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         updateToolbarState()
         if !isShowingScanResults, selectedSmartCollection == nil,
            !isPresetVisible(currentBaseFilter) {
-            requestNavigation(to: .filter(.all))
+            // The preset emptied because of what was just done in it, such as removing its last videos,
+            // so the result and its Undo stay offered in All Videos.
+            performNavigation(to: .filter(.all), endsNotificationLifecycle: false)
         }
     }
 
@@ -572,6 +650,15 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         videoGridViewController.copySelectedVideoPaths()
     }
 
+    func copySelectedVideoFilenames() {
+        guard showsLibraryGrid else { return }
+        videoGridViewController.copySelectedVideoFilenames()
+    }
+
+    var hasSelectedVideos: Bool {
+        showsLibraryGrid && videoGridViewController.selectedVideos().isEmpty == false
+    }
+
     func exportSelectedVideos(format: NLEExportFormat) {
         guard showsLibraryGrid else { return }
         videoGridViewController.exportSelectedVideos(format: format)
@@ -657,6 +744,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     func updateVideo(_ video: VideoRecord) {
+        if let index = publishedVideos.firstIndex(where: { $0.id == video.id }) {
+            publishedVideos[index] = video
+        }
         videoGridViewController.updateVideo(video)
     }
 
@@ -865,10 +955,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
 
-    private func performNavigation(to target: NavigationTarget) {
+    private func performNavigation(to target: NavigationTarget, endsNotificationLifecycle: Bool = true) {
         leaveScanResults()
         pendingNavigationTarget = nil
-        onEndVideoRemovalUndo()
+        if endsNotificationLifecycle {
+            onEndVideoRemovalUndo()
+        }
         transitionGrouping(to: target)
         let isPendingVideoRevealTarget: Bool
         switch target {
@@ -892,7 +984,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             selectedSmartCollection = nil
             currentBaseFilter = filter
             sidebarViewController.selectFilter(filter)
-            updateContext(for: filter)
+            updateContext(for: filter, endsNotificationLifecycle: endsNotificationLifecycle)
         case let .smartCollection(collection):
             selectedSmartCollection = collection
             currentBaseFilter = .all
@@ -922,7 +1014,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
         if willBrowseRecent {
             groupingBeforeRecent = currentGrouping
-            currentGrouping = VideoGroupingPreference(key: .addedDate, direction: .descending)
+            currentGrouping = VideoGroupingPreference(
+                key: .addedDate,
+                direction: .descending,
+                directions: currentGrouping.directions
+            )
         } else {
             currentGrouping = groupingBeforeRecent ?? VideoGroupingPreference.persisted()
             groupingBeforeRecent = nil
@@ -946,26 +1042,29 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
     }
 
-    private func updateContext(for filter: LibraryFilter) {
+    private func updateContext(for filter: LibraryFilter, endsNotificationLifecycle: Bool = true) {
+        let title: String
+        var tagID: String?
         switch filter {
         case .all:
-            setContextTitle(String(localized: .libraryAllVideos), tagID: nil)
+            title = String(localized: .libraryAllVideos)
         case .untagged:
-            setContextTitle(String(localized: .libraryUntagged), tagID: nil)
+            title = String(localized: .libraryUntagged)
         case .recent:
-            setContextTitle(String(localized: .libraryRecent), tagID: nil)
+            title = String(localized: .libraryRecent)
         case .unavailable:
-            setContextTitle(String(
+            title = String(
                 localized: "library.unavailable",
                 defaultValue: "Unavailable Videos"
-            ), tagID: nil)
-        case let .tag(tagID):
-            let title = tags.first(where: { $0.id == tagID })?.name
+            )
+        case let .tag(id):
+            title = tags.first(where: { $0.id == id })?.name
                 ?? String(localized: "filter.deletedTag", defaultValue: "Deleted Tag")
-            setContextTitle(title, tagID: tagID)
+            tagID = id
         case let .tags(tagIDs):
-            setContextTitle(String(localized: .selectionTagCount(tagIDs.count)), tagID: nil)
+            title = String(localized: .selectionTagCount(tagIDs.count))
         }
+        setContextTitle(title, tagID: tagID, endsNotificationLifecycle: endsNotificationLifecycle)
     }
 
     private func presentSmartCollectionLeaveConfirmation() {
@@ -1197,6 +1296,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         case .completed, .cancelled, .failed:
             isImporting = false
         }
+        // Importing from scan results reports on the scan results page itself.
+        if case .completed = state, isShowingScanResults {
+            videoGridViewController.setImportState(.idle)
+            updateToolbarState()
+            return
+        }
         videoGridViewController.setImportState(state)
         updateToolbarState()
     }
@@ -1220,6 +1325,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             .sidebarTrackingSeparator,
             Self.contextTitleItemIdentifier,
             .flexibleSpace,
+            Self.aspectRatioGridItemIdentifier,
             Self.zoomItemIdentifier,
             .space,
             Self.scanItemIdentifier,
@@ -1236,6 +1342,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             .sidebarTrackingSeparator,
             Self.contextTitleItemIdentifier,
             .flexibleSpace,
+            Self.aspectRatioGridItemIdentifier,
             Self.zoomItemIdentifier,
             .space,
             Self.scanItemIdentifier,
@@ -1258,6 +1365,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 symbolName: "sidebar.left",
                 label: String(localized: .toolbarHideShowSidebar),
                 action: #selector(toggleSidebarFromToolbar(_:)),
+                menuCommand: (#selector(MainMenuActions.toggleLibrarySidebar), "⌃⌘S"),
                 isOn: sidebarSplitViewItem?.isCollapsed == false,
                 buttonStore: { [weak self] button in self?.sidebarToggleButton = button }
             )
@@ -1267,6 +1375,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 symbolName: "sidebar.right",
                 label: String(localized: .toolbarHideShowInspector),
                 action: #selector(toggleInspectorFromToolbar(_:)),
+                menuCommand: (#selector(MainMenuActions.toggleLibraryInspector), "⌥⌘I"),
                 isOn: inspectorSplitViewItem?.isCollapsed == false,
                 buttonStore: { [weak self] button in self?.inspectorToggleButton = button }
             )
@@ -1276,10 +1385,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             let item = NSSearchToolbarItem(itemIdentifier: itemIdentifier)
             item.label = String(localized: .toolbarSearch)
             item.paletteLabel = String(localized: .toolbarSearchVideos)
-            item.toolTip = String(
-                localized: "filter.searchShortcutTooltip",
-                defaultValue: "Search filenames (⌘F)"
-            )
+            item.toolTip = Self.searchToolTip()
             item.searchField.placeholderString = String(localized: .toolbarSearchFilename)
             item.searchField.sendsSearchStringImmediately = true
             item.searchField.stringValue = temporaryFilenameSearch
@@ -1304,9 +1410,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             scanToolbarButton = button
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.paletteLabel = label
-            item.toolTip = label
             item.view = button
+            hintShortcut(of: #selector(MainMenuActions.scanForNewVideos), default: "⌘R", on: item, button)
             return item
+        case Self.aspectRatioGridItemIdentifier:
+            return makeAspectRatioGridToolbarItem()
         case Self.zoomItemIdentifier:
             return makeZoomToolbarItem(identifier: itemIdentifier)
         default:
@@ -1316,7 +1424,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     func validateToolbarItem(_ item: NSToolbarItem) -> Bool {
         switch item.itemIdentifier {
-        case Self.searchItemIdentifier, Self.zoomItemIdentifier:
+        case Self.searchItemIdentifier, Self.zoomItemIdentifier, Self.aspectRatioGridItemIdentifier:
             true
         case Self.scanItemIdentifier:
             canScanForNewVideos
@@ -1327,14 +1435,14 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     private func makeZoomToolbarItem(identifier: NSToolbarItem.Identifier) -> NSToolbarItemGroup {
         let smallButton = makeToolbarIconButton(
-            symbolName: "rectangle.grid.3x2",
+            symbolName: "minus",
             label: String(localized: .toolbarThumbnailDecrease),
             target: self,
             action: #selector(decreaseZoom(_:)),
             buttonType: .momentaryPushIn
         )
         let largeButton = makeToolbarIconButton(
-            symbolName: "square.grid.2x2",
+            symbolName: "plus",
             label: String(localized: .toolbarThumbnailIncrease),
             target: self,
             action: #selector(increaseZoom(_:)),
@@ -1343,18 +1451,14 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         zoomOutButton = smallButton
         zoomInButton = largeButton
 
-        let slider = NSSlider(
-            value: VideoGridViewController.persistedGridItemWidth(),
-            minValue: VideoGridViewController.minimumGridItemWidth,
-            maxValue: VideoGridViewController.maximumGridItemWidth,
-            target: self,
-            action: #selector(changeZoom(_:))
-        )
+        // Positions 1…most columns, set by updateZoomControls() once the grid has a width.
+        let slider = NSSlider(value: 1, minValue: 1, maxValue: 1, target: self, action: #selector(changeZoom(_:)))
         slider.controlSize = .small
         slider.toolTip = String(localized: .toolbarThumbnailSizeAdjust)
         slider.setAccessibilityLabel(String(localized: .toolbarThumbnailSize))
         slider.widthAnchor.constraint(equalToConstant: 70).isActive = true
         zoomSlider = slider
+        updateZoomControls()
 
         let zoomOutItem = NSToolbarItem(itemIdentifier: Self.zoomOutItemIdentifier)
         zoomOutItem.label = String(localized: .toolbarThumbnailDecrease)
@@ -1376,8 +1480,49 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         group.paletteLabel = String(localized: .toolbarThumbnailSize)
         group.toolTip = String(localized: .toolbarThumbnailSizeAdjust)
         group.controlRepresentation = .expanded
+        // The first controls to move into the overflow menu when the window narrows.
+        group.visibilityPriority = Self.zoomOverflowPriority
+        // On macOS 26 a group draws the hover highlight of its inner buttons across the whole
+        // button frame, but insets it at both ends of the capsule. Only − and + sit at the ends,
+        // so their highlights match; Aspect Ratio Grid stands alone next to the group.
         group.subitems = [zoomOutItem, sliderItem, zoomInItem]
+        hintShortcut(of: #selector(MainMenuActions.zoomOutThumbnails), default: "⌘-", on: zoomOutItem, smallButton)
+        hintShortcut(of: #selector(MainMenuActions.zoomInThumbnails), default: "⌘+", on: zoomInItem, largeButton)
         return group
+    }
+
+    private func makeAspectRatioGridToolbarItem() -> NSToolbarItem {
+        let label = String(localized: "menu.view.aspectRatioGrid", defaultValue: "Aspect Ratio Grid")
+        let button = makeToolbarIconButton(
+            symbolName: "aspectratio",
+            label: label,
+            target: self,
+            action: #selector(toggleAspectRatioGridFromToolbar(_:)),
+            buttonType: .pushOnPushOff
+        )
+        button.state = showsAspectRatioGrid ? .on : .off
+        aspectRatioGridButton = button
+        let item = NSToolbarItem(itemIdentifier: Self.aspectRatioGridItemIdentifier)
+        item.label = label
+        item.paletteLabel = label
+        item.view = button
+        item.visibilityPriority = Self.aspectRatioGridOverflowPriority
+        // In the overflow menu the item shows whether the mode is on, as the View menu does.
+        let menuItem = NSMenuItem(title: label, action: #selector(toggleAspectRatioGridFromToolbar(_:)), keyEquivalent: "")
+        menuItem.target = self
+        menuItem.state = button.state
+        item.menuFormRepresentation = menuItem
+        aspectRatioGridMenuItem = menuItem
+        hintShortcut(of: #selector(MainMenuActions.toggleAspectRatioGrid), default: "⌥⌘0", on: item, button)
+        return item
+    }
+
+    /// Toolbar controls that run a menu command show its current shortcut in their tooltip, as the
+    /// search field does; Settings > Shortcuts changes are picked up by refreshShortcutHints().
+    private func hintShortcut(of action: Selector, default defaultText: String, on item: NSToolbarItem, _ button: NSButton) {
+        let hint = ToolbarShortcutHint(item: item, button: button, label: button.toolTip ?? item.label, action: action, defaultText: defaultText)
+        toolbarShortcutHints.append(hint)
+        hint.apply()
     }
 
     private func makeContextTitleToolbarItem(identifier: NSToolbarItem.Identifier) -> NSToolbarItem {
@@ -1401,6 +1546,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         symbolName: String,
         label: String,
         action: Selector,
+        menuCommand: (action: Selector, defaultText: String),
         isOn: Bool,
         buttonStore: (NSButton) -> Void
     ) -> NSToolbarItem {
@@ -1416,8 +1562,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
         let item = NSToolbarItem(itemIdentifier: identifier)
         item.paletteLabel = label
-        item.toolTip = label
         item.view = button
+        hintShortcut(of: menuCommand.action, default: menuCommand.defaultText, on: item, button)
         return item
     }
 
@@ -1458,10 +1604,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         updateWindowTitle()
     }
 
-    private func setContextTitle(_ title: String, tagID: String?) {
+    private func setContextTitle(_ title: String, tagID: String?, endsNotificationLifecycle: Bool = true) {
         contextTitle = title
         contextTagID = tagID
-        videoGridViewController.endBrowsingContextNotificationLifecycle()
+        if endsNotificationLifecycle {
+            videoGridViewController.endBrowsingContextNotificationLifecycle()
+        }
         if isImporting == false {
             contextStatus = nil
         }
@@ -1539,6 +1687,96 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         item.animator().isCollapsed = collapse
     }
 
+    /// Opens Settings on the Formats pane, from a video that needs a media extension.
+    var onShowFormatsSettings: (() -> Void)? {
+        get { inspectorViewController.onShowFormatsSettings }
+        set { inspectorViewController.onShowFormatsSettings = newValue }
+    }
+
+    var captureInfo: ((VideoRecord) async -> VideoCaptureInfo?)? {
+        get { inspectorViewController.loadCaptureInfo }
+        set { inspectorViewController.loadCaptureInfo = newValue }
+    }
+
+    /// The codecs of the library's videos, which a codec filter offers.
+    var videoCodecTags: (() async -> [String])? {
+        get { ruleBarViewController.loadVideoCodecTags }
+        set { ruleBarViewController.loadVideoCodecTags = newValue }
+    }
+
+    var recentlyAssignedTagIDs: (() async -> [String])? {
+        get { inspectorViewController.loadRecentlyAssignedTagIDs }
+        set { inspectorViewController.loadRecentlyAssignedTagIDs = newValue }
+    }
+
+    /// A frame sharper than the cached thumbnail, for thumbnails shown wider than it.
+    var skimmingFrames: ((VideoRecord, Int) async -> AsyncStream<SkimmingFrame>?)? {
+        get { videoGridViewController.skimmingFrames }
+        set { videoGridViewController.skimmingFrames = newValue }
+    }
+
+    var skimsVideos: Bool {
+        get { videoGridViewController.skimsVideos }
+        set { videoGridViewController.skimsVideos = newValue }
+    }
+
+    var sharpThumbnail: ((VideoRecord, Int) async -> CGImage?)? {
+        get { videoGridViewController.sharpThumbnail }
+        set { videoGridViewController.sharpThumbnail = newValue }
+    }
+
+    var canFocusVideoGrid: Bool { showsLibraryGrid }
+
+    /// View → Focus Video Grid.
+    func focusVideoGrid() {
+        guard canFocusVideoGrid else { return }
+        videoGridViewController.focusGrid()
+    }
+
+    /// View → Focus Sidebar shows a hidden sidebar first, and focuses it once it has slid in.
+    func focusSidebar() {
+        guard let item = sidebarSplitViewItem, item.isCollapsed else {
+            sidebarViewController.focusOutline()
+            return
+        }
+        sidebarToggleButton?.state = .on
+        NSAnimationContext.runAnimationGroup { _ in
+            item.animator().isCollapsed = false
+        } completionHandler: { [weak self] in
+            self?.sidebarViewController.focusOutline()
+        }
+    }
+
+    var focusablePanes: [LibraryPane] {
+        var panes: [LibraryPane] = []
+        if isSidebarCollapsed == false { panes.append(.sidebar) }
+        if canFocusVideoGrid { panes.append(.videoGrid) }
+        if isInspectorCollapsed == false, inspectorViewController.canFocusTagSearchInPlace { panes.append(.inspector) }
+        return panes
+    }
+
+    private var focusedPane: LibraryPane? {
+        var responder = view.window?.firstResponder
+        // In a text field, the first responder is the window's field editor; the field is its delegate.
+        if let editor = responder as? NSTextView, editor.isFieldEditor {
+            responder = editor.delegate as? NSResponder
+        }
+        guard let focusedView = responder as? NSView else { return nil }
+        if focusedView.isDescendant(of: sidebarViewController.view) { return .sidebar }
+        if focusedView.isDescendant(of: videoGridViewController.view) { return .videoGrid }
+        if focusedView.isDescendant(of: inspectorViewController.view) { return .inspector }
+        return nil
+    }
+
+    func focusNeighborPane(forward: Bool) {
+        switch LibraryPane.neighbor(of: focusedPane, in: focusablePanes, forward: forward) {
+        case .sidebar: sidebarViewController.focusOutline()
+        case .videoGrid: focusVideoGrid()
+        case .inspector: inspectorViewController.focusTagSearchInPlace()
+        case nil: break
+        }
+    }
+
     func toggleInspector() {
         guard let item = inspectorSplitViewItem else { return }
         let collapse = !item.isCollapsed
@@ -1557,43 +1795,59 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     @objc private func changeZoom(_ sender: NSSlider) {
-        videoGridViewController.setGridItemWidth(sender.doubleValue)
+        videoGridViewController.setColumnCount(GridColumns.columns(
+            forSliderValue: sender.doubleValue,
+            maximum: videoGridViewController.maximumColumnCount
+        ))
+        // Snap the knob to the column it chose.
+        updateZoomControls()
     }
 
     @objc private func decreaseZoom(_ sender: NSButton) {
-        adjustZoom(by: -10)
+        zoomOut()
     }
 
     @objc private func increaseZoom(_ sender: NSButton) {
-        adjustZoom(by: 10)
+        zoomIn()
     }
 
-    func adjustZoom(by delta: Double) {
-        guard let slider = zoomSlider else { return }
-        slider.doubleValue = min(slider.maxValue, max(slider.minValue, slider.doubleValue + delta))
-        changeZoom(slider)
+    func zoomIn() { videoGridViewController.zoomIn() }
+    func zoomOut() { videoGridViewController.zoomOut() }
+    var canZoomIn: Bool { videoGridViewController.canZoomIn }
+    var canZoomOut: Bool { videoGridViewController.canZoomOut }
+    var canResetZoom: Bool { videoGridViewController.canResetZoom }
+
+    /// Actual Size: as many columns as fit at the thumbnail size a new library starts with.
+    func resetZoom() { videoGridViewController.resetZoom() }
+    var showsAspectRatioGrid: Bool { videoGridViewController.showsAspectRatioGrid }
+    var showsFileNames: Bool { videoGridViewController.showsFileNames }
+    func toggleFileNames() { videoGridViewController.toggleFileNames() }
+    func toggleAspectRatioGrid() {
+        videoGridViewController.toggleAspectRatioGrid()
+        aspectRatioGridButton?.state = showsAspectRatioGrid ? .on : .off
+        aspectRatioGridMenuItem?.state = showsAspectRatioGrid ? .on : .off
     }
 
-    var canZoomIn: Bool {
-        guard let slider = zoomSlider else { return false }
-        return slider.doubleValue < slider.maxValue
+    @objc private func toggleAspectRatioGridFromToolbar(_ sender: Any?) {
+        toggleAspectRatioGrid()
     }
+    var canExpandAllGroups: Bool { videoGridViewController.canExpandAllGroups }
+    var canCollapseAllGroups: Bool { videoGridViewController.canCollapseAllGroups }
+    func setAllGroupsExpanded(_ expanded: Bool) { videoGridViewController.setAllGroupsExpanded(expanded) }
 
-    var canZoomOut: Bool {
-        guard let slider = zoomSlider else { return false }
-        return slider.doubleValue > slider.minValue
-    }
-
-    var canResetZoom: Bool {
-        guard let slider = zoomSlider else { return false }
-        return slider.doubleValue != VideoGridViewController.defaultGridItemWidth
-    }
-
-    /// Actual Size: back to the thumbnail size a new library starts with.
-    func resetZoom() {
-        guard let slider = zoomSlider else { return }
-        slider.doubleValue = VideoGridViewController.defaultGridItemWidth
-        changeZoom(slider)
+    /// The slider has one stop per column count the grid can show at its current width.
+    private func updateZoomControls() {
+        let maximum = videoGridViewController.maximumColumnCount
+        if let slider = zoomSlider {
+            slider.maxValue = Double(maximum)
+            slider.doubleValue = GridColumns.sliderValue(
+                forColumns: videoGridViewController.displayedColumnCount,
+                maximum: maximum
+            )
+            slider.isEnabled = maximum > 1
+        }
+        zoomInButton?.isEnabled = canZoomIn
+        zoomOutButton?.isEnabled = canZoomOut
     }
 
 }
@@ -1663,5 +1917,31 @@ private final class ToolbarTitleView: NSView {
         titleLabel.stringValue = title
         subtitleLabel.stringValue = subtitle
         toolTip = subtitle.isEmpty ? nil : subtitle
+    }
+}
+
+@MainActor
+private final class RemovalLibraryReference {
+    weak var library: LibrarySplitViewController?
+}
+
+/// A toolbar control's tooltip: its name, then the shortcut of the menu command it runs.
+@MainActor
+struct ToolbarShortcutHint {
+    weak var item: NSToolbarItem?
+    weak var button: NSButton?
+    let label: String
+    let action: Selector
+    let defaultText: String
+
+    func apply() {
+        let toolTip = Self.toolTip(label: label, shortcut: ShortcutHints.text(for: action, default: defaultText))
+        item?.toolTip = toolTip
+        button?.toolTip = toolTip
+    }
+
+    static func toolTip(label: String, shortcut: String?) -> String {
+        guard let shortcut else { return label }
+        return String(localized: "toolbar.toolTipWithShortcut", defaultValue: "\(label) (\(shortcut))")
     }
 }

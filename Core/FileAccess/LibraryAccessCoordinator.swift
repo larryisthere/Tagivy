@@ -409,6 +409,7 @@ final class LibraryAccessCoordinator {
     private var relocationCaptureTask: Task<Void, Never>?
     private var maintenanceReplay = RecoveryMaintenanceReplay()
     private var recoveredMediaExclusions = RecoveryMediaExclusions()
+    private var clearsThumbnailCacheAfterRecovery = false
     private var maintenanceGeneration: UUID?
     private var maintenanceTask: Task<Void, Never>?
     private var maintenanceDebounceTask: Task<Void, Never>?
@@ -419,6 +420,9 @@ final class LibraryAccessCoordinator {
     private var artifactCleanupTask: Task<Void, Never>?
     var mediaPriorityVideoIDs: (() -> [String])?
     private var pendingMediaVideos: [String: VideoRecord] = [:]
+    /// Videos read again although they were already processed, because a format extension may now read them.
+    private var mediaRetryVideoIDs = Set<String>()
+    private var unreadMediaRetries = UnreadMediaRetryQueue()
     private var deferredMediaVideos = DeferredMediaVideos()
     private var cloudPlaceholderURLs: [String: URL] = [:]
     private var queryTask: Task<Void, Never>?
@@ -459,12 +463,6 @@ final class LibraryAccessCoordinator {
 
     var canUndoLastMutation: Bool {
         pendingTagMutationCount == 0 && pendingSmartCollectionMutationCount == 0 && undoManager.canUndo
-    }
-
-    var canUndoVideoRemoval: Bool {
-        guard canUndoLastMutation else { return false }
-        if case .videoRemoval = lastUndoMutation { return true }
-        return false
     }
 
     var onVideoRemovalRestored: (([String]) -> Void)?
@@ -658,10 +656,15 @@ final class LibraryAccessCoordinator {
                 recoveredMediaExclusions.finishRecovery()
                 recoveryTask = nil
                 drainReadyDeferredMedia()
+                retryUnreadMedia(fileExtensions: unreadMediaRetries.takePending())
                 for key in Array(relocationEvents.keys) {
                     relocationEvents[key]?.resumeAfterRecovery(at: ContinuousClock().now)
                 }
                 if maintenanceReplay.takePending() { scheduleMaintenance() }
+                if clearsThumbnailCacheAfterRecovery {
+                    clearsThumbnailCacheAfterRecovery = false
+                    await clearThumbnailCache()
+                }
                 publishRecoveryStatus()
                 if let locations = try? await database.fetchVideoLocations() {
                     scheduleIndexedRelocationCapture(locations: locations, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys))
@@ -679,6 +682,7 @@ final class LibraryAccessCoordinator {
             defer {
                 isRestoringLibrary = false
                 scheduleMaintenance()
+                retryUnreadMedia(fileExtensions: unreadMediaRetries.takePending())
             }
             do {
                 let previousCleanupTask = artifactCleanupTask
@@ -1719,6 +1723,56 @@ final class LibraryAccessCoordinator {
         resolvedVideoURLs[video.id]
     }
 
+    /// A sharper thumbnail frame, only for videos whose file is on this Mac: never for offline or
+    /// unavailable videos, and never one that would download from iCloud.
+    func sharpThumbnail(for video: VideoRecord, maximumPixelSize: Int) async -> CGImage? {
+        guard video.availability == .available,
+              recoveredMediaExclusions.permitsAutomaticWork(video.id),
+              let mediaService,
+              let fileURL = resolvedVideoURLs[video.id],
+              await mediaService.hasLocalMedia(at: fileURL) else { return nil }
+        return try? await mediaService.sharpFrame(
+            fileURL: fileURL,
+            duration: video.duration,
+            maximumPixelSize: maximumPixelSize
+        )
+    }
+
+    /// Skimming frames, only for videos whose file is on this Mac and that have a thumbnail: never
+    /// for offline or unavailable videos, and never ones that would download from iCloud.
+    func skimmingFrames(for video: VideoRecord, pixelSize: Int) async -> AsyncStream<SkimmingFrame>? {
+        guard video.availability == .available,
+              SkimmingFrames.times(duration: video.duration) != nil,
+              let thumbnailID = video.thumbnailID,
+              recoveredMediaExclusions.permitsAutomaticWork(video.id),
+              let mediaService,
+              let fileURL = resolvedVideoURLs[video.id],
+              await mediaService.hasLocalMedia(at: fileURL) else { return nil }
+        let videoLongEdge = video.width.flatMap { width in video.height.map { max(width, $0) } }
+        return mediaService.skimmingFrames(
+            fileURL: fileURL,
+            thumbnailID: thumbnailID,
+            duration: video.duration,
+            pixelSize: pixelSize,
+            videoLongEdge: videoLongEdge
+        )
+    }
+
+    /// The camera and location the video was shot with, read from the file when Details shows it.
+    func captureInfo(for video: VideoRecord) async -> VideoCaptureInfo? {
+        guard video.availability == .available,
+              recoveredMediaExclusions.permitsAutomaticWork(video.id),
+              let mediaService,
+              let fileURL = resolvedVideoURLs[video.id],
+              await mediaService.hasLocalMedia(at: fileURL) else { return nil }
+        return await VideoCaptureInfo.load(fileURL: fileURL)
+    }
+
+    /// The codecs a filter can offer: those of the library's available videos.
+    func videoCodecTags() async -> [String] {
+        (try? await database.fetchVideoCodecTags(libraryID: LibraryRecord.primaryID)) ?? []
+    }
+
     /// The videos in the scopes, as a drag out of Tagivy or an export to an editing app hands them over.
     func resolveVideos(in scopes: [VideoScope]) async throws -> ResolvedVideos {
         let database = database
@@ -1777,6 +1831,46 @@ final class LibraryAccessCoordinator {
 
     func offlineSourceName(for video: VideoRecord) -> String? {
         offlineSourceNameByVideoID[video.id]
+    }
+
+    /// The folder of cached thumbnails, shown in Settings.
+    var thumbnailCacheDirectory: URL? { mediaService?.thumbnailDirectory }
+
+    func thumbnailCacheSize() async -> Int64? {
+        try? await mediaService?.cacheSize()
+    }
+
+    /// Removes the cached thumbnails and creates them again for the videos that can be read now.
+    /// The rest get theirs back when they become available, as with any missing thumbnail.
+    /// Access recovery holds media work, so a clear during recovery runs when recovery ends, and
+    /// videos that recovery restored keep their thumbnails, since they stay out of background reads.
+    func clearThumbnailCache() async {
+        guard recoveryTask == nil else {
+            clearsThumbnailCacheAfterRecovery = true
+            return
+        }
+        guard let mediaService,
+              let videos = try? await database.fetchVideos(libraryID: LibraryRecord.primaryID, includeMissing: true)
+        else { return }
+        let heldIDs = recoveredMediaExclusions.blockedIDs
+        var keptThumbnailIDs = Set(videos.filter { heldIDs.contains($0.id) }.compactMap(\.thumbnailID))
+        // A held video removed with Undo still available comes back with the thumbnail it had.
+        if case let .videoRemoval(snapshot) = lastUndoMutation {
+            keptThumbnailIDs.formUnion(snapshot.videos.filter { heldIDs.contains($0.id) }.compactMap(\.thumbnailID))
+        }
+        do {
+            try await mediaService.removeUnreferencedThumbnails(retaining: keptThumbnailIDs)
+        } catch {
+            AppLogger.library.error(
+                "Clearing the thumbnail cache failed with category: \(String(describing: type(of: error)), privacy: .public)"
+            )
+        }
+        // Recovery may have started while the files were removed; queue the videos once it ends.
+        guard recoveryTask == nil else {
+            clearsThumbnailCacheAfterRecovery = true
+            return
+        }
+        startMediaProcessing(videos: videos)
     }
 
     func thumbnailURL(for video: VideoRecord) -> URL? {
@@ -1921,10 +2015,18 @@ final class LibraryAccessCoordinator {
                     deferredMediaVideos.remove(id: videoID)
                 }
                 registerVideoRemovalUndo(snapshot)
+                // Removing records changes nothing about the other videos' files, so their access is
+                // not checked again: that walks every file in the library and took seconds. The grid
+                // updates first; counts and smart collections follow.
+                forgetResolvedAccess(videoIDs: Set(videoIDs))
+                var reportedCompletion = false
                 do {
-                    try await refreshResolvedVideoURLs()
+                    try await publishVisibleVideosNow()
+                    completion?(true)
+                    reportedCompletion = true
                     try await refreshTags(libraryID: LibraryRecord.primaryID)
-                    try await refreshVisibleVideosNow()
+                    try await refreshSidebarFilterCounts()
+                    try await refreshSmartCollections(libraryID: LibraryRecord.primaryID)
                     onTagAssignmentsChanged?()
                 } catch {
                     AppLogger.database.error(
@@ -1932,7 +2034,7 @@ final class LibraryAccessCoordinator {
                     )
                     onOperationError?(String(localized: .errorRemoveRefresh))
                 }
-                completion?(true)
+                if reportedCompletion == false { completion?(true) }
             } catch {
                 completion?(false)
                 AppLogger.database.error("Video removal failed with category: \(String(describing: type(of: error)), privacy: .public)")
@@ -2344,12 +2446,35 @@ final class LibraryAccessCoordinator {
         ByteCountFormatter.string(fromByteCount: bytes, countStyle: .file)
     }
 
+    /// Adds the tag to the videos, or removes it when every one already has it. The choice is made when
+    /// the change runs, after the tag changes queued before it, so it sees their result. The completion
+    /// gets whether the tag was added, or nil when the change failed.
+    func toggleTagAssignment(_ tag: TagRecord, videoIDs: [String], completion: @escaping (Bool?) -> Void) {
+        final class Decision: @unchecked Sendable { var adds = true }
+        let decision = Decision()
+        let tags = self.tags
+        mutateTags(
+            actionName: String(localized: .tagActionAdd),
+            resolvedActionName: { decision.adds ? String(localized: .tagActionAdd) : String(localized: .tagActionRemove) }
+        ) { database in
+            let states = try await database.tagAssignmentStates(videoIDs: videoIDs, tags: tags)
+            decision.adds = states[tag.id] != .on
+            try await database.setTagAssignment(tagID: tag.id, videoIDs: videoIDs, enabled: decision.adds)
+        } completion: { succeeded in
+            completion(succeeded ? decision.adds : nil)
+        }
+    }
+
     func tagAssignmentStates(videoIDs: [String], completion: @escaping ([String: TagAssignmentState]) -> Void) {
         let tags = self.tags
         Task {
             let states = (try? await database.tagAssignmentStates(videoIDs: videoIDs, tags: tags)) ?? [:]
             completion(states)
         }
+    }
+
+    func recentlyAssignedTagIDs() async -> [String] {
+        (try? await database.recentlyAssignedTagIDs(libraryID: LibraryRecord.primaryID)) ?? []
     }
 
     func undoLastMutation() {
@@ -2396,7 +2521,7 @@ final class LibraryAccessCoordinator {
             do {
                 let restoredVideoIDs = try await database.restoreVideos(snapshot)
                 do {
-                    try await refreshResolvedVideoURLs()
+                    try await refreshResolvedVideoURLs(onlyVideoIDs: Set(restoredVideoIDs))
                     try await refreshTags(libraryID: LibraryRecord.primaryID)
                     try await refreshVisibleVideosNow()
                     onTagAssignmentsChanged?()
@@ -2409,12 +2534,45 @@ final class LibraryAccessCoordinator {
                 undoManager.removeAllActions()
                 lastUndoMutation = nil
                 onVideoRemovalRestored?(restoredVideoIDs)
+                // A thumbnail may have been cleared or pruned while the videos were removed;
+                // processing recreates only the missing ones.
+                var restoredVideos: [VideoRecord] = []
+                for id in restoredVideoIDs {
+                    if let video = try? await database.fetchVideo(id: id) { restoredVideos.append(video) }
+                }
+                startMediaProcessing(videos: restoredVideos)
             } catch {
                 undoManager.removeAllActions()
                 installVideoRemovalUndo(snapshot)
                 AppLogger.database.error("Video removal undo failed with category: \(String(describing: type(of: error)), privacy: .public)")
                 onOperationError?(String(localized: .errorRestore))
             }
+        }
+    }
+
+    /// Drops what is known about removed videos' files without checking any file again.
+    private func forgetResolvedAccess(videoIDs: Set<String>) {
+        guard videoIDs.isEmpty == false else { return }
+        for id in videoIDs {
+            resolvedVideoURLs.removeValue(forKey: id)
+            cloudPlaceholderURLs.removeValue(forKey: id)
+            lastKnownVideoPaths.removeValue(forKey: id)
+            offlineSourceNameByVideoID.removeValue(forKey: id)
+            accessLostSourceNameByVideoID.removeValue(forKey: id)
+        }
+        relocationConflictVideoIDs.subtract(videoIDs)
+        // A file added back later gets a new record; a watch or conflict mark left for the old one
+        // would hide it.
+        let droppedWatchKeys = watchedRelocations.filter { videoIDs.contains($0.value.location.videoID) }.keys
+        for key in droppedWatchKeys {
+            watchedRelocations.removeValue(forKey: key)
+            relocationConflictPaths.remove(key)
+        }
+        let candidateCount = recoveryCandidates.count
+        recoveryCandidates.removeAll { videoIDs.contains($0.id) }
+        if recoveryCandidates.count != candidateCount, recoveryTask == nil {
+            recoveryStatus.candidateCount = recoveryCandidates.count
+            publishRecoveryStatus()
         }
     }
 
@@ -2953,9 +3111,17 @@ final class LibraryAccessCoordinator {
         }
     }
 
-    private func refreshResolvedVideoURLs() async throws {
-        let locations = try await database.fetchVideoLocations()
-        let allLocations = try await database.fetchVideoLocations(includeUnavailable: true)
+    /// Works out where every video's file is and whether it can be opened. That reads each file's
+    /// state on disk, which takes seconds in a large library; `onlyVideoIDs` limits it to videos
+    /// whose records just changed, such as ones an undo brought back, and keeps what is known about
+    /// the rest.
+    private func refreshResolvedVideoURLs(onlyVideoIDs scope: Set<String>? = nil) async throws {
+        var locations = try await database.fetchVideoLocations()
+        var allLocations = try await database.fetchVideoLocations(includeUnavailable: true)
+        if let scope {
+            locations = locations.filter { scope.contains($0.videoID) }
+            allLocations = allLocations.filter { scope.contains($0.videoID) }
+        }
         let knownURLs = knownSourceURLs
         let activeSourceIDs = Set(resources.keys)
         let authorizedSourceIDs = Set(sourceBookmarks.keys)
@@ -2991,9 +3157,7 @@ final class LibraryAccessCoordinator {
         restorePhase = "locations.confirm-missing"
         try await database.confirmMissingLocations(resolution.confirmedMissingLocations)
         try Task.checkCancellation()
-        resolvedVideoURLs = resolution.resolvedURLs
-        cloudPlaceholderURLs = resolution.cloudPlaceholderURLs
-        relocationConflictVideoIDs = Set(locations.compactMap { location in
+        let conflictVideoIDs = Set(locations.compactMap { location -> String? in
             guard resolution.resolvedURLs[location.videoID] == nil,
                   resolution.cloudPlaceholderURLs[location.videoID] == nil,
                   let path = location.lastKnownPath,
@@ -3006,6 +3170,27 @@ final class LibraryAccessCoordinator {
         )
         restorePhase = "locations.update-last-known-paths"
         try await database.updateVideoLocationLastKnownPaths(lastKnownResolution.updates)
+        if let scope {
+            forgetResolvedAccess(videoIDs: scope)
+            resolvedVideoURLs.merge(resolution.resolvedURLs) { _, new in new }
+            cloudPlaceholderURLs.merge(resolution.cloudPlaceholderURLs) { _, new in new }
+            relocationConflictVideoIDs.formUnion(conflictVideoIDs)
+            lastKnownVideoPaths.merge(lastKnownResolution.paths) { _, new in new }
+            offlineSourceNameByVideoID.merge(resolution.offlineSourceNames) { _, new in new }
+            accessLostSourceNameByVideoID.merge(resolution.accessLostSourceNames) { _, new in new }
+            if recoveryTask == nil {
+                // Relocation watching covers the whole library at once; files already watched are
+                // not read again, so this reads only the videos in scope.
+                let everyLocation = try await database.fetchVideoLocations()
+                scheduleIndexedRelocationCapture(
+                    locations: everyLocation, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys)
+                )
+            }
+            return
+        }
+        resolvedVideoURLs = resolution.resolvedURLs
+        cloudPlaceholderURLs = resolution.cloudPlaceholderURLs
+        relocationConflictVideoIDs = conflictVideoIDs
         lastKnownVideoPaths = lastKnownResolution.paths
         offlineSourceNameByVideoID = resolution.offlineSourceNames
         accessLostSourceNameByVideoID = resolution.accessLostSourceNames
@@ -3341,6 +3526,39 @@ final class LibraryAccessCoordinator {
         deferredMediaVideos.remove(id: id)
     }
 
+    /// Reads the media of videos with these file extensions again where it could not be read before,
+    /// such as MXF videos once a format extension is installed.
+    func retryUnreadMedia(fileExtensions: Set<String>) {
+        guard let fileExtensions = unreadMediaRetries.request(
+            fileExtensions,
+            canRunNow: isRestoringLibrary == false && recoveryTask == nil
+        ) else { return }
+        let database = self.database
+        Task { [weak self] in
+            do {
+                let videos = try await database.fetchVideosWithUnreadMedia(
+                    libraryID: LibraryRecord.primaryID,
+                    fileExtensions: fileExtensions
+                )
+                guard let self, videos.isEmpty == false else { return }
+                AppLogger.library.info("Retrying media that could not be read: \(videos.count, privacy: .public)")
+                // Recovery holds media work; retry when it finishes.
+                guard recoveryTask == nil else {
+                    unreadMediaRetries.hold(fileExtensions)
+                    return
+                }
+                mediaRetryVideoIDs.formUnion(videos.map(\.id))
+                startMediaProcessing(videos: videos)
+            } catch {
+                // The format already counts as readable, so keep the retry for the next chance.
+                self?.unreadMediaRetries.hold(fileExtensions)
+                AppLogger.library.error(
+                    "Unread media retry failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+            }
+        }
+    }
+
     private func startMediaProcessing(videos: [VideoRecord], explicitIntent: Bool = false) {
         guard recoveryTask == nil else { return }
         guard let mediaService else { return }
@@ -3385,7 +3603,10 @@ final class LibraryAccessCoordinator {
                         holdProvisionalMedia(queued)
                         continue
                     }
-                    guard let snapshot = mediaSnapshot, await mediaService.needsProcessing(snapshot.video) else { continue }
+                    let isRetry = mediaRetryVideoIDs.remove(queued.id) != nil
+                    guard let snapshot = mediaSnapshot else { continue }
+                    let needsProcessing = await mediaService.needsProcessing(snapshot.video)
+                    guard isRetry || needsProcessing else { continue }
                     guard recoveredMediaExclusions.permitsAutomaticWork(queued.id) else {
                         holdProvisionalMedia(queued)
                         continue
@@ -3487,6 +3708,7 @@ final class LibraryAccessCoordinator {
 
     private func mutateTags(
         actionName: String,
+        resolvedActionName: (() -> String)? = nil,
         operation: @escaping @Sendable (DatabaseStore) async throws -> Void,
         completion: ((Bool) -> Void)? = nil,
         onUndoable: ((TagMutationUndoID) -> Void)? = nil
@@ -3513,7 +3735,7 @@ final class LibraryAccessCoordinator {
                     undoManager.registerUndo(withTarget: self) { target in
                         target.restoreTagState(snapshot)
                     }
-                    undoManager.setActionName(actionName)
+                    undoManager.setActionName(resolvedActionName?() ?? actionName)
                     let undoID = TagMutationUndoID()
                     lastUndoMutation = .tag(undoID)
                     onUndoable?(undoID)
@@ -3733,6 +3955,32 @@ enum RelocationRelinkEligibility {
 }
 
 // Record only unresolved work; permission and identity are rechecked by the worker once resolved.
+/// Formats whose unread videos should be read again. A request waits while the library restores
+/// or access recovery runs, and one that couldn't run is kept, since the format already counts as
+/// readable and won't be requested again.
+struct UnreadMediaRetryQueue {
+    private(set) var pending = Set<String>()
+
+    /// The formats to retry now, or nil when they are held for later.
+    mutating func request(_ fileExtensions: Set<String>, canRunNow: Bool) -> Set<String>? {
+        guard fileExtensions.isEmpty == false else { return nil }
+        guard canRunNow else {
+            pending.formUnion(fileExtensions)
+            return nil
+        }
+        return fileExtensions
+    }
+
+    mutating func hold(_ fileExtensions: Set<String>) {
+        pending.formUnion(fileExtensions)
+    }
+
+    mutating func takePending() -> Set<String> {
+        defer { pending = [] }
+        return pending
+    }
+}
+
 struct DeferredMediaVideos {
     private var videos: [String: VideoRecord] = [:]
 

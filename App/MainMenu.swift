@@ -22,6 +22,7 @@ import AppKit
     func quickLookSelectedVideos()
     func revealSelectedVideos()
     func copySelectedVideoPaths()
+    func copySelectedVideoFilenames()
     func addTagsToSelectedVideos()
     func exportSelectedVideosToEditor(_ sender: NSMenuItem)
     func removeSelectedVideos()
@@ -33,14 +34,27 @@ import AppKit
     func zoomInThumbnails()
     func zoomOutThumbnails()
     func resetThumbnailSize()
+    func toggleAspectRatioGrid()
+    func toggleFileNames()
+    func toggleSkimming()
+    func expandAllGroups()
+    func collapseAllGroups()
     func toggleLibrarySidebar()
     func toggleLibraryInspector()
+    func focusLibrarySidebar()
+    func focusVideoGrid()
+    func focusNextPane()
+    func focusPreviousPane()
 
+    func toggleFloatOnTop()
     func showLibraryWindow()
 }
 
 @MainActor
 enum MainMenu {
+    /// ⌘= for Zoom In, a hidden second key next to the ⌘+ the menu shows.
+    static let zoomInAlias = KeyShortcut(key: "=", modifiers: [.command])
+
     static func make(target: MainMenuActions?, includesCheckForUpdates: Bool) -> NSMenu {
         let mainMenu = NSMenu()
         for submenu in [
@@ -224,6 +238,12 @@ enum MainMenu {
             "c", [.command, .option],
             target: target
         ))
+        // No default shortcut; Settings > Shortcuts can give it one.
+        menu.addItem(item(
+            String(localized: .videoActionCopyFilename),
+            #selector(MainMenuActions.copySelectedVideoFilenames),
+            target: target
+        ))
         menu.addItem(.separator())
         menu.addItem(item(
             String(localized: "menu.video.addTags", defaultValue: "Add Tags"),
@@ -305,6 +325,32 @@ enum MainMenu {
             "0",
             target: target
         ))
+        menu.addItem(item(
+            String(localized: "menu.view.aspectRatioGrid", defaultValue: "Aspect Ratio Grid"),
+            #selector(MainMenuActions.toggleAspectRatioGrid),
+            "0", [.command, .option],
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.showFileNames", defaultValue: "Show File Names"),
+            #selector(MainMenuActions.toggleFileNames),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.skimming", defaultValue: "Skimming"),
+            #selector(MainMenuActions.toggleSkimming),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.expandAllGroups", defaultValue: "Expand All Groups"),
+            #selector(MainMenuActions.expandAllGroups),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.collapseAllGroups", defaultValue: "Collapse All Groups"),
+            #selector(MainMenuActions.collapseAllGroups),
+            target: target
+        ))
         menu.addItem(.separator())
         menu.addItem(item(
             String(localized: "menu.view.hideSidebar", defaultValue: "Hide Sidebar"),
@@ -316,6 +362,33 @@ enum MainMenu {
             String(localized: "menu.view.hideInspector", defaultValue: "Hide Inspector"),
             #selector(MainMenuActions.toggleLibraryInspector),
             "i", [.command, .option],
+            target: target
+        ))
+        menu.addItem(.separator())
+        // ⌥⌘1 and ⌥⌘2 follow the panes from left to right, next to ⌘1–⌘4 for the sidebar's presets.
+        menu.addItem(item(
+            String(localized: "menu.view.focusSidebar", defaultValue: "Focus Sidebar"),
+            #selector(MainMenuActions.focusLibrarySidebar),
+            "1", [.command, .option],
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.focusVideoGrid", defaultValue: "Focus Video Grid"),
+            #selector(MainMenuActions.focusVideoGrid),
+            "2", [.command, .option],
+            target: target
+        ))
+        // Control-Tab moves between panes even from a text field, where Tab is taken, as in Finder and Xcode.
+        menu.addItem(item(
+            String(localized: "menu.view.focusNextPane", defaultValue: "Focus Next Pane"),
+            #selector(MainMenuActions.focusNextPane),
+            "\t", [.control],
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.view.focusPreviousPane", defaultValue: "Focus Previous Pane"),
+            #selector(MainMenuActions.focusPreviousPane),
+            "\t", [.control, .shift],
             target: target
         ))
         menu.addItem(.separator())
@@ -348,6 +421,11 @@ enum MainMenu {
             #selector(NSWindow.performZoom(_:)),
             target: nil
         ))
+        menu.addItem(item(
+            String(localized: "menu.window.floatOnTop", defaultValue: "Float on Top"),
+            #selector(MainMenuActions.toggleFloatOnTop),
+            target: target
+        ))
         menu.addItem(.separator())
         // Tagivy has one main window; ⌘0 stays with View → Actual Size.
         menu.addItem(item(
@@ -373,6 +451,102 @@ enum SidebarRenameKey {
         event.type == .keyDown
             && event.keyCode == returnKeyCode
             && event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty
+    }
+}
+
+/// Home, End, Page Up and Page Down scroll the grid without changing the selection, as in Finder.
+/// With Shift they extend the selection instead, to the first or last video or by a page.
+enum VideoGridScrollKey: Equatable {
+    case top
+    case bottom
+    case pageUp
+    case pageDown
+
+    static let homeKeyCode: UInt16 = 115
+    static let pageUpKeyCode: UInt16 = 116
+    static let endKeyCode: UInt16 = 119
+    static let pageDownKeyCode: UInt16 = 121
+
+    init?(_ event: NSEvent) {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return nil }
+        self.init(keyDown: event)
+    }
+
+    static func selectionExtension(_ event: NSEvent) -> VideoGridScrollKey? {
+        guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift else { return nil }
+        return VideoGridScrollKey(keyDown: event)
+    }
+
+    private init?(keyDown event: NSEvent) {
+        guard event.type == .keyDown else { return nil }
+        switch event.keyCode {
+        case Self.homeKeyCode: self = .top
+        case Self.endKeyCode: self = .bottom
+        case Self.pageUpKeyCode: self = .pageUp
+        case Self.pageDownKeyCode: self = .pageDown
+        default: return nil
+        }
+    }
+
+    /// The new distance from the top of the grid. A page keeps `pageOverlap` of the previous view in sight.
+    func targetOffset(current: CGFloat, visibleHeight: CGFloat, contentHeight: CGFloat, pageOverlap: CGFloat) -> CGFloat {
+        let maximum = max(0, contentHeight - visibleHeight)
+        let page = max(visibleHeight - pageOverlap, 1)
+        let target: CGFloat
+        switch self {
+        case .top: target = 0
+        case .bottom: target = maximum
+        case .pageUp: target = current - page
+        case .pageDown: target = current + page
+        }
+        return min(max(target, 0), maximum)
+    }
+
+    /// The position, among `frames` in grid order, that Shift with this key extends the selection
+    /// to from the video at `lead`: the first or last video, or the one about a page above or below
+    /// in the same column.
+    func selectionTarget(from lead: Int, frames: [NSRect], pageHeight: CGFloat) -> Int? {
+        guard frames.indices.contains(lead) else { return nil }
+        switch self {
+        case .top: return 0
+        case .bottom: return frames.count - 1
+        case .pageUp, .pageDown:
+            let leadFrame = frames[lead]
+            let targetY = self == .pageDown ? leadFrame.midY + pageHeight : leadFrame.midY - pageHeight
+            // The row nearest the target height without going past it, at least one row on; then the
+            // nearest column in it. At the first or last row the lead stays where it is.
+            let rowYs = Set(frames.map(\.midY))
+            let rowY: CGFloat
+            if self == .pageDown {
+                let below = rowYs.filter { $0 > leadFrame.midY }
+                rowY = below.filter { $0 <= targetY }.max() ?? below.min() ?? leadFrame.midY
+            } else {
+                let above = rowYs.filter { $0 < leadFrame.midY }
+                rowY = above.filter { $0 >= targetY }.min() ?? above.max() ?? leadFrame.midY
+            }
+            let row = frames.indices.filter { frames[$0].midY == rowY }
+            return row.min { abs(frames[$0].midX - leadFrame.midX) < abs(frames[$1].midX - leadFrame.midX) }
+        }
+    }
+}
+
+enum LibraryPane: CaseIterable, Equatable {
+    case sidebar
+    case videoGrid
+    case inspector
+
+    /// The pane after (or before) `current` among those that can take focus now, wrapping around.
+    /// From outside any pane, the next pane is the first one and the previous pane the last one.
+    static func neighbor(of current: LibraryPane?, in available: [LibraryPane], forward: Bool) -> LibraryPane? {
+        let ordered = allCases.filter(available.contains)
+        guard ordered.isEmpty == false else { return nil }
+        guard let current, let index = allCases.firstIndex(of: current) else {
+            return forward ? ordered.first : ordered.last
+        }
+        let candidates = forward
+            ? Array(allCases[(index + 1)...]) + Array(allCases[...index])
+            : Array(allCases[..<index].reversed()) + Array(allCases[index...].reversed())
+        return candidates.first { ordered.contains($0) && $0 != current } ?? ordered.first
     }
 }
 
