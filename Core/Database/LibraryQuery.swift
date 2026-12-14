@@ -244,7 +244,7 @@ extension LibraryFilter {
     var presetSort: LibraryVideoSort? {
         switch self {
         case .recent: .recentlyAdded
-        case .all, .untagged, .unavailable, .tag, .tags: nil
+        case .all, .untagged, .unavailable, .duplicates, .tag, .tags: nil
         }
     }
 }
