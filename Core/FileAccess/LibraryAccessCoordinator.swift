@@ -450,7 +450,10 @@ final class LibraryAccessCoordinator {
     var onTagAssignmentsChanged: (() -> Void)?
     var onError: ((String) -> Void)?
     /// Last startup-restore step reached; logged when restore fails so the failing statement can be identified.
-    private var restorePhase = "idle"
+    private var restorePhase = "idle" {
+        didSet { onRestorePhaseChanged?(restorePhase) }
+    }
+    var onRestorePhaseChanged: ((String) -> Void)?
     var onOperationError: ((String) -> Void)?
     var onOperationStatusChanged: ((LibraryOperationStatus?) -> Void)?
     var onRelinkingVideoChanged: ((String?) -> Void)?
@@ -473,13 +476,14 @@ final class LibraryAccessCoordinator {
         discovery: any VideoFileDiscovering = VideoFileDiscovery(),
         resolveFolderImportMethod: @escaping @MainActor () async -> FolderImportMethod? = {
             .direct
-        }
+        },
+        mediaService: MediaProcessingService? = try? MediaProcessingService()
     ) {
         self.database = database
         self.picker = picker
         self.discovery = discovery
         self.resolveFolderImportMethod = resolveFolderImportMethod
-        mediaService = try? MediaProcessingService()
+        self.mediaService = mediaService
     }
 
     private func publishRecoveryStatus() {
@@ -681,6 +685,7 @@ final class LibraryAccessCoordinator {
         Task { [self] in
             defer {
                 isRestoringLibrary = false
+                restorePhase = "done"
                 scheduleMaintenance()
                 retryUnreadMedia(fileExtensions: unreadMediaRetries.takePending())
             }
@@ -699,10 +704,6 @@ final class LibraryAccessCoordinator {
                         }
                         let removedSourceIDs = try await database.removeUnreferencedSourceAuthorizations()
                         for sourceID in removedSourceIDs { disconnectSource(sourceID) }
-                        if let mediaService {
-                            let referencedThumbnailIDs = try await database.fetchReferencedThumbnailIDs()
-                            try await mediaService.removeUnreferencedThumbnails(retaining: referencedThumbnailIDs)
-                        }
                     } catch {
                         AppLogger.library.error(
                             "Startup artifact cleanup failed with category: \(String(describing: type(of: error)), privacy: .public)"
@@ -710,6 +711,7 @@ final class LibraryAccessCoordinator {
                     }
                 }
                 artifactCleanupTask = cleanupTask
+                restorePhase = "cleanup"
                 await cleanupTask.value
                 restorePhase = "sources"
                 let sources = try await database.fetchSourceAuthorizations()
@@ -755,8 +757,20 @@ final class LibraryAccessCoordinator {
                 }
                 restorePhase = "tags"
                 try await refreshTags(libraryID: LibraryRecord.primaryID)
+                // Checking every file takes seconds in a large library, longer on an external drive.
+                // Show the library as it was last seen first; the check then corrects it.
+                restorePhase = "presumed-videos"
+                try await presumeVideoAccessFromSources()
+                try await publishVisibleVideosNow()
+                try? await refreshSidebarFilterCounts()
                 restorePhase = "locations"
-                try await refreshResolvedVideoURLs()
+                do {
+                    try await refreshResolvedVideoURLs()
+                } catch {
+                    // Unchecked addresses must not outlive a check that didn't finish.
+                    resolvedVideoURLs = [:]
+                    throw error
+                }
                 restorePhase = "visible-videos"
                 try await publishVisibleVideosNow()
 
@@ -771,15 +785,19 @@ final class LibraryAccessCoordinator {
                 if await restoreSupplementalData("recovery-candidates", operation: refreshRecoveryCandidates) == false {
                     didFailSupplementalRead = true
                 }
+                restorePhase = "thumbnail-cache"
+                await sweepThumbnailCache()
                 if await restoreSupplementalData("media-queue", operation: {
                     let existingVideos = try await database.fetchVideos(libraryID: LibraryRecord.primaryID)
-                    startMediaProcessing(videos: existingVideos)
+                    let unprocessed = await mediaService?.videosNeedingProcessing(existingVideos) ?? existingVideos
+                    startMediaProcessing(videos: unprocessed)
                 }) == false { didFailSupplementalRead = true }
                 if didFailSupplementalRead {
                     onOperationError?(String(localized: .errorLibrarySupplementalRead))
                 }
                 if sourceURLs.isEmpty == false { scheduleMaintenance() }
             } catch {
+                await trimThumbnailCache()
                 let sqliteCode = await database.lastSQLiteResultCode()
                 AppLogger.library.error(
                     "Library restore failed: phase=\(self.restorePhase, privacy: .public), error=\(String(describing: type(of: error)), privacy: .public), code=\((error as NSError).code, privacy: .public), sqlite=\(sqliteCode, privacy: .public)"
@@ -2813,6 +2831,7 @@ final class LibraryAccessCoordinator {
 
     private func restoreAccessibleProtectedVideos() async throws {
         let locations = try await database.fetchVideoLocations(includeUnavailable: true)
+        let trash = TrashDirectories()
         var restoredIDs = Set(resolvedVideoURLs.keys).union(cloudPlaceholderURLs.keys)
         // Only previously lost positions are checked. Healthy positions keep normal startup behavior.
         for location in locations where location.requiresRecoveryVerification {
@@ -2821,7 +2840,7 @@ final class LibraryAccessCoordinator {
                   let video = try await database.fetchVideo(id: location.videoID),
                   video.availability == .available else { continue }
             let file = URL(fileURLWithPath: path).standardizedFileURL
-            guard !Self.isURLInTrash(file), !Self.isOnUnmountedExternalVolume(file) else { continue }
+            guard !Self.isURLInTrash(file, trash: trash), !Self.isOnUnmountedExternalVolume(file) else { continue }
             let scopes = sourceURLs.filter { id, root in
                 let normalizedRoot = root.standardizedFileURL
                 return resources[id] != nil && (normalizedRoot == file || Self.isURL(file, inside: normalizedRoot))
@@ -3058,7 +3077,7 @@ final class LibraryAccessCoordinator {
                 // Exact-content recovery can preserve all metadata while the JPEG cache is absent.
                 // Queue accessible records for the background needsProcessing check as well.
                 let videos = try await database.fetchVideos(libraryID: LibraryRecord.primaryID)
-                startMediaProcessing(videos: videos)
+                startMediaProcessing(videos: await mediaService?.videosNeedingProcessing(videos) ?? videos)
                 AppLogger.library.notice("Silent source maintenance completed")
             } catch is CancellationError {
                 return
@@ -3164,10 +3183,10 @@ final class LibraryAccessCoordinator {
                   conflicts.contains(location.sourceID + "|" + path) else { return nil }
             return location.videoID
         })
-        let lastKnownResolution = Self.resolveLastKnownVideoPaths(
-            locations: allLocations,
-            sourceURLs: knownURLs
-        )
+        let lastKnownCandidates = allLocations
+        let lastKnownResolution = await Task.detached(priority: .utility) {
+            Self.resolveLastKnownVideoPaths(locations: lastKnownCandidates, sourceURLs: knownURLs)
+        }.value
         restorePhase = "locations.update-last-known-paths"
         try await database.updateVideoLocationLastKnownPaths(lastKnownResolution.updates)
         if let scope {
@@ -3205,6 +3224,9 @@ final class LibraryAccessCoordinator {
         locations: [VideoLocationRecord],
         sourceURLs: [String: URL]
     ) -> (paths: [String: String], updates: [VideoLocationLastKnownPathUpdate]) {
+        let trash = TrashDirectories()
+        func isURLInTrash(_ url: URL) -> Bool { Self.isURLInTrash(url, trash: trash) }
+        func isFolderInTrash(_ url: URL) -> Bool { trash.folder(url, isInTrash: isURLInTrash) }
         var paths: [String: String] = [:]
         var updates: [VideoLocationLastKnownPathUpdate] = []
         for location in locations {
@@ -3215,11 +3237,8 @@ final class LibraryAccessCoordinator {
                 if paths[location.videoID] == nil { paths[location.videoID] = path }
                 continue
             }
-            if let sourceURL, isURLInTrash(sourceURL) == false {
-                let fileURL = components.reduce(sourceURL) { partialURL, component in
-                    partialURL.appendingPathComponent(String(component))
-                }
-                let path = fileURL.standardizedFileURL.path
+            if let sourceURL, isFolderInTrash(sourceURL) == false {
+                let path = Self.standardizedPath(components, under: sourceURL)
                 if paths[location.videoID] == nil { paths[location.videoID] = path }
                 if location.lastKnownPath != path {
                     updates.append(VideoLocationLastKnownPathUpdate(
@@ -3239,6 +3258,81 @@ final class LibraryAccessCoordinator {
         return (paths, updates)
     }
 
+    nonisolated static func presumeVideoAccess(
+        locations: [VideoLocationRecord],
+        sourceURLs: [String: URL],
+        activeSourceIDs: Set<String>,
+        authorizedSourceIDs: Set<String>,
+        sourceDisplayNames: [String: String]
+    ) -> PresumedVideoAccess {
+        let mounts = MountedVolumeNames()
+        let trash = TrashDirectories()
+        let mountedVolumeIdentifiers = mountedVolumeIdentifiers()
+        var presentVideoIDs = Set<String>()
+        var fileURLs: [String: URL] = [:]
+        var offline: [String: String] = [:]
+        var accessLost: [String: String] = [:]
+        for location in locations {
+            let name = sourceDisplayNames[location.sourceID]
+                ?? sourceURLs[location.sourceID]?.lastPathComponent ?? ""
+            if location.requiresRecoveryVerification {
+                if let path = location.lastKnownPath,
+                   isOnUnmountedExternalVolume(URL(fileURLWithPath: path), mounts: mounts) {
+                    offline[location.videoID] = sourceDisplayNames[location.sourceID] ?? ""
+                } else {
+                    accessLost[location.videoID] = sourceDisplayNames[location.sourceID] ?? ""
+                }
+                continue
+            }
+            let components = location.relativePath.split(separator: "/")
+            guard components.contains("..") == false else { continue }
+            let rootURL = sourceURLs[location.sourceID]
+            let volumeIsOffline = isVolumeOffline(
+                location, rootURL: rootURL,
+                mountedVolumeIdentifiers: mountedVolumeIdentifiers, mounts: mounts
+            )
+            if activeSourceIDs.contains(location.sourceID), volumeIsOffline == false {
+                presentVideoIDs.insert(location.videoID)
+                // Only an address for the file; nothing is read until the check that follows.
+                if fileURLs[location.videoID] == nil, let rootURL,
+                   trash.folder(rootURL, isInTrash: { isURLInTrash($0, trash: trash) }) == false,
+                   mayEnterTrash(components) == false {
+                    fileURLs[location.videoID] = components.isEmpty
+                        ? rootURL
+                        : components.dropLast().reduce(rootURL) {
+                            $0.appendingPathComponent(String($1), isDirectory: true)
+                        }.appendingPathComponent(String(components[components.count - 1]), isDirectory: false)
+                }
+            } else if volumeIsOffline {
+                offline[location.videoID] = offline[location.videoID] ?? name
+            } else if authorizedSourceIDs.contains(location.sourceID) {
+                accessLost[location.videoID] = accessLost[location.videoID] ?? name
+            }
+        }
+        return PresumedVideoAccess(
+            fileURLs: fileURLs,
+            offlineSourceNames: offline.filter { presentVideoIDs.contains($0.key) == false },
+            accessLostSourceNames: accessLost.filter {
+                presentVideoIDs.contains($0.key) == false && offline[$0.key] == nil
+            }
+        )
+    }
+
+    nonisolated private static func isVolumeOffline(
+        _ location: VideoLocationRecord,
+        rootURL: URL?,
+        mountedVolumeIdentifiers: Set<Data>,
+        mounts: MountedVolumeNames
+    ) -> Bool {
+        if let path = location.lastKnownPath, !path.hasPrefix("/Volumes/") {
+            return false
+        } else if let volumeIdentifier = location.volumeIdentifier {
+            return mountedVolumeIdentifiers.contains(volumeIdentifier) == false
+        } else {
+            return rootURL.map { isOnUnmountedExternalVolume($0, mounts: mounts) } ?? false
+        }
+    }
+
     nonisolated private static func resolveVideoAccess(
         locations: [VideoLocationRecord],
         cloudCandidateLocations: [VideoLocationRecord],
@@ -3246,8 +3340,13 @@ final class LibraryAccessCoordinator {
         activeSourceIDs: Set<String>,
         authorizedSourceIDs: Set<String>,
         sourceDisplayNames: [String: String],
-        isCloudPlaceholder: (URL) -> Bool = VideoCloudReadiness.isPlaceholder(at:)
+        isCloudPlaceholder: (URL) -> Bool = CloudPlaceholderProbe().isPlaceholder(at:)
     ) -> VideoAccessResolution {
+        let trash = TrashDirectories()
+        func isURLInTrash(_ url: URL) -> Bool { Self.isURLInTrash(url, trash: trash) }
+        func isFolderInTrash(_ url: URL) -> Bool { trash.folder(url, isInTrash: isURLInTrash) }
+        let mounts = MountedVolumeNames()
+        func isOnUnmountedExternalVolume(_ url: URL) -> Bool { Self.isOnUnmountedExternalVolume(url, mounts: mounts) }
         let mountedVolumeIdentifiers = mountedVolumeIdentifiers()
         var resolvedURLs: [String: URL] = [:]
         var offlineCandidates: [String: String] = [:]
@@ -3267,10 +3366,11 @@ final class LibraryAccessCoordinator {
         var cloudURLs: [String: Set<URL>] = [:]
         for location in cloudCandidateLocations where !location.requiresRecoveryVerification
             && activeSourceIDs.contains(location.sourceID) {
+            let components = location.relativePath.split(separator: "/")
             guard let root = sourceURLs[location.sourceID],
                   let url = fileURL(sourceURL: root, relativePath: location.relativePath),
-                  !isURLInTrash(root), !isURLInTrash(url),
-                  !isOnUnmountedExternalVolume(url),
+                  !isFolderInTrash(root), !(mayEnterTrash(components) && isURLInTrash(url)),
+                  !Self.isOnUnmountedExternalVolume(path: url.path, mounts: mounts),
                   isCloudPlaceholder(url) else { continue }
             cloudURLs[location.videoID, default: []].insert(url)
         }
@@ -3288,9 +3388,7 @@ final class LibraryAccessCoordinator {
             let components = location.relativePath.split(separator: "/")
             guard components.contains("..") == false else { continue }
             let fileURL = rootURL.map { root in
-                components.reduce(root) { partialURL, component in
-                    partialURL.appendingPathComponent(String(component))
-                }
+                Self.appending(components, to: root)
             }
 
             if let fileURL, location.fallbackPathKey == nil {
@@ -3302,20 +3400,16 @@ final class LibraryAccessCoordinator {
                 ))
             }
 
-            let sourceIsInTrash = rootURL.map(isURLInTrash) ?? false
-            let volumeIsOffline: Bool
-            if let path = location.lastKnownPath, !path.hasPrefix("/Volumes/") {
-                volumeIsOffline = false
-            } else if let volumeIdentifier = location.volumeIdentifier {
-                volumeIsOffline = mountedVolumeIdentifiers.contains(volumeIdentifier) == false
-            } else {
-                volumeIsOffline = rootURL.map(isOnUnmountedExternalVolume) ?? false
-            }
+            let sourceIsInTrash = rootURL.map(isFolderInTrash) ?? false
+            let pathMayEnterTrash = mayEnterTrash(components)
+            let volumeIsOffline = isVolumeOffline(
+                location, rootURL: rootURL, mountedVolumeIdentifiers: mountedVolumeIdentifiers, mounts: mounts
+            )
             if let fileURL,
                activeSourceIDs.contains(location.sourceID),
                sourceIsInTrash == false,
                FileManager.default.fileExists(atPath: fileURL.path),
-               isURLInTrash(fileURL) == false {
+               (pathMayEnterTrash && isURLInTrash(fileURL)) == false {
                 if resolvedURLs[location.videoID] == nil {
                     resolvedURLs[location.videoID] = fileURL
                 }
@@ -3325,7 +3419,7 @@ final class LibraryAccessCoordinator {
             if volumeIsOffline == false,
                (sourceIsInTrash && authorizedSourceIDs.contains(location.sourceID))
                 || (activeSourceIDs.contains(location.sourceID)
-                    && fileURL.map(isURLInTrash) == true) {
+                    && fileURL.map { pathMayEnterTrash ? isURLInTrash($0) : sourceIsInTrash } == true) {
                 missingCandidates.append(location)
                 continue
             }
@@ -3404,42 +3498,42 @@ final class LibraryAccessCoordinator {
         return nil
     }
 
-    nonisolated private static func isOnUnmountedExternalVolume(_ url: URL) -> Bool {
-        let components = url.standardizedFileURL.pathComponents
-        guard components.count >= 3,
-              components[0] == "/",
-              components[1] == "Volumes" else { return false }
-        let volumeURL = URL(fileURLWithPath: "/Volumes", isDirectory: true)
-            .appendingPathComponent(components[2], isDirectory: true)
-        return FileManager.default.fileExists(atPath: volumeURL.path) == false
+    nonisolated private static func isOnUnmountedExternalVolume(
+        _ url: URL, mounts: MountedVolumeNames = MountedVolumeNames()
+    ) -> Bool {
+        isOnUnmountedExternalVolume(path: url.standardizedFileURL.path, mounts: mounts)
     }
 
-    nonisolated private static func isURLInTrash(_ url: URL) -> Bool {
+    nonisolated private static func isOnUnmountedExternalVolume(path: String, mounts: MountedVolumeNames) -> Bool {
+        let components = path.split(separator: "/", maxSplits: 2)
+        guard path.hasPrefix("/"), components.count >= 2, components[0] == "Volumes" else { return false }
+        return mounts.isMounted(String(components[1])) == false
+    }
+
+    nonisolated static func isURLInTrash(_ url: URL, trash: TrashDirectories = TrashDirectories()) -> Bool {
         let candidate = url.standardizedFileURL
-        if let trashURL = try? FileManager.default.url(
-            for: .trashDirectory,
-            in: .userDomainMask,
-            appropriateFor: candidate,
-            create: false
-        ), isURL(candidate, inside: trashURL.standardizedFileURL) {
+        let path = candidate.path
+        if let trashPath = trash.directory(for: candidate)?.path, isPath(path, inside: trashPath) {
             return true
         }
+        if isPath(path, inside: trash.homeTrash.path) {
+            return true
+        }
+        let components = path.split(separator: "/", maxSplits: 3)
+        if components.first == ".Trashes" {
+            return true
+        }
+        return components.count >= 3 && components[0] == "Volumes" && components[2] == ".Trashes"
+    }
 
-        let homeTrashURL = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".Trash", isDirectory: true)
-            .standardizedFileURL
-        if isURL(candidate, inside: homeTrashURL) {
-            return true
-        }
+    /// Whether a file reached from a folder through these path components can be in a Trash the
+    /// folder is not in: only through a folder named like one.
+    nonisolated private static func mayEnterTrash(_ components: [Substring]) -> Bool {
+        components.contains { $0 == ".Trash" || $0 == ".Trashes" }
+    }
 
-        let components = candidate.pathComponents
-        if components.count >= 2, components[0] == "/", components[1] == ".Trashes" {
-            return true
-        }
-        return components.count >= 4
-            && components[0] == "/"
-            && components[1] == "Volumes"
-            && components[3] == ".Trashes"
+    nonisolated private static func isPath(_ path: String, inside directory: String) -> Bool {
+        path == directory || path.hasPrefix(directory.hasSuffix("/") ? directory : directory + "/")
     }
 
     nonisolated private static func isURL(_ candidate: URL, inside directory: URL) -> Bool {
@@ -3502,11 +3596,28 @@ final class LibraryAccessCoordinator {
         sourceURL: URL,
         relativePath: String
     ) -> URL? {
-        let components = relativePath.split(separator: "/").map(String.init)
+        let components = relativePath.split(separator: "/")
         guard components.contains("..") == false else { return nil }
-        return components.reduce(sourceURL.standardizedFileURL) { url, component in
-            url.appendingPathComponent(component)
-        }.standardizedFileURL
+        return appending(components, to: sourceURL.standardizedFileURL).standardizedFileURL
+    }
+
+    /// The standardized path of a file reached from a standardized folder.
+    nonisolated private static func standardizedPath(_ components: [Substring], under root: URL) -> String {
+        guard components.contains(".") == false else {
+            return appending(components, to: root).standardizedFileURL.path
+        }
+        let rootPath = root.path
+        guard components.isEmpty == false else { return rootPath }
+        return (rootPath.hasSuffix("/") ? rootPath : rootPath + "/") + components.joined(separator: "/")
+    }
+
+    /// Appends the components of a relative path. Only the last one is looked up on disk to tell a
+    /// file from a folder; the ones before it lead to it, so they are folders.
+    nonisolated private static func appending(_ components: [Substring], to root: URL) -> URL {
+        guard let last = components.last else { return root }
+        return components.dropLast().reduce(root) { url, component in
+            url.appendingPathComponent(String(component), isDirectory: true)
+        }.appendingPathComponent(String(last))
     }
 
     private func drainReadyDeferredMedia() {
@@ -3803,10 +3914,77 @@ final class LibraryAccessCoordinator {
         }
     }
 
+    /// Marks videos offline or without access from what is known without reading their files:
+    /// whether each folder's access was restored and whether its drive is connected.
+    private func presumeVideoAccessFromSources() async throws {
+        let locations = try await database.fetchVideoLocations()
+        let sourceURLs = knownSourceURLs
+        let activeSourceIDs = Set(resources.keys)
+        let authorizedSourceIDs = Set(sourceBookmarks.keys)
+        let displayNames = sourceDisplayNames
+        let presumed = await Task.detached(priority: .userInitiated) {
+            Self.presumeVideoAccess(
+                locations: locations,
+                sourceURLs: sourceURLs,
+                activeSourceIDs: activeSourceIDs,
+                authorizedSourceIDs: authorizedSourceIDs,
+                sourceDisplayNames: displayNames
+            )
+        }.value
+        // Opening, revealing and sharper thumbnails work while the files are being checked.
+        resolvedVideoURLs.merge(presumed.fileURLs) { current, _ in current }
+        offlineSourceNameByVideoID.merge(presumed.offlineSourceNames) { current, _ in current }
+        accessLostSourceNameByVideoID.merge(presumed.accessLostSourceNames) { current, _ in current }
+    }
+
+    /// Removes thumbnails no video uses and keeps the cache within its size, before media
+    /// processing starts adding to it.
+    private func sweepThumbnailCache() async {
+        guard let mediaService else { return }
+        let previousCleanupTask = artifactCleanupTask
+        let sweep = Task { [database] in
+            _ = await previousCleanupTask?.value
+            do {
+                // A thumbnail is saved to the library a moment after its file is written.
+                let cutoff = Date().addingTimeInterval(-Self.unsavedThumbnailAllowance)
+                let referencedThumbnailIDs = try await database.fetchReferencedThumbnailIDs()
+                try await mediaService.removeUnreferencedThumbnails(
+                    retaining: referencedThumbnailIDs, writtenBefore: cutoff
+                )
+            } catch {
+                AppLogger.library.error(
+                    "Startup thumbnail cleanup failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+            }
+            do {
+                try await mediaService.pruneCache()
+            } catch {
+                AppLogger.library.error(
+                    "Startup thumbnail cache trim failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+            }
+        }
+        artifactCleanupTask = sweep
+        await sweep.value
+    }
+
+    private static let unsavedThumbnailAllowance: TimeInterval = 10 * 60
+
+    private func trimThumbnailCache() async {
+        do {
+            try await mediaService?.pruneCache()
+        } catch {
+            AppLogger.library.error(
+                "Startup thumbnail cache trim failed with category: \(String(describing: type(of: error)), privacy: .public)"
+            )
+        }
+    }
+
     private func restoreSupplementalData(
         _ phase: String,
         operation: () async throws -> Void
     ) async -> Bool {
+        restorePhase = phase
         do {
             try await operation()
             return true
@@ -3991,5 +4169,59 @@ struct DeferredMediaVideos {
     mutating func takeReady(resolvedURLs: [String: URL], excluding: Set<String> = []) -> [VideoRecord] {
         let ids = videos.keys.filter { resolvedURLs[$0] != nil && !excluding.contains($0) }
         return ids.compactMap { videos.removeValue(forKey: $0) }
+    }
+}
+
+/// What launch shows before any video file is checked: videos in connected folders on mounted
+/// drives at their recorded place, the rest offline or without access.
+struct PresumedVideoAccess: Sendable {
+    let fileURLs: [String: URL]
+    let offlineSourceNames: [String: String]
+    let accessLostSourceNames: [String: String]
+}
+
+/// Whether each volume under /Volumes is mounted, checked once per volume name.
+final class MountedVolumeNames {
+    private var mountedByName: [String: Bool] = [:]
+
+    func isMounted(_ name: String) -> Bool {
+        if let known = mountedByName[name] { return known }
+        let volumeURL = URL(fileURLWithPath: "/Volumes", isDirectory: true)
+            .appendingPathComponent(name, isDirectory: true)
+        let mounted = FileManager.default.fileExists(atPath: volumeURL.path)
+        mountedByName[name] = mounted
+        return mounted
+    }
+}
+
+/// The Trash that holds items of each folder, looked up once per folder: asking the system for the
+/// Trash of every file costs about a tenth of a millisecond, seconds across a large library.
+final class TrashDirectories {
+    private var directoryByParentPath: [String: URL?] = [:]
+    private var folderIsInTrash: [URL: Bool] = [:]
+
+    /// Whether a source folder is in the Trash, worked out once per folder.
+    func folder(_ url: URL, isInTrash check: (URL) -> Bool) -> Bool {
+        if let known = folderIsInTrash[url] { return known }
+        let inTrash = check(url)
+        folderIsInTrash[url] = inTrash
+        return inTrash
+    }
+    private(set) lazy var homeTrash = FileManager.default.homeDirectoryForCurrentUser
+        .appendingPathComponent(".Trash", isDirectory: true)
+        .standardizedFileURL
+
+    /// The Trash for the volume that holds `url`, or nil when that volume has none.
+    func directory(for url: URL) -> URL? {
+        let parentPath = url.deletingLastPathComponent().path
+        if let known = directoryByParentPath[parentPath] { return known }
+        let directory = (try? FileManager.default.url(
+            for: .trashDirectory,
+            in: .userDomainMask,
+            appropriateFor: url,
+            create: false
+        ))?.standardizedFileURL
+        directoryByParentPath[parentPath] = directory
+        return directory
     }
 }
