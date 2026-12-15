@@ -27,7 +27,8 @@ final class LibraryContentViewController: NSViewController {
 
     private func updateRecoveryBar() {
         let status = recoveryStatus
-        let hasEntry = status.candidateCount > 0 && (status.showEntry || showsScanResults)
+        // In Unavailable Videos, each folder group's Relink… restores access too.
+        let hasEntry = status.candidateCount > 0 && showsScanResults
         let visible = status.running || status.message != nil || hasEntry
         recoveryBar.isHidden = !visible
         recoveryHeight?.constant = visible ? 64 : 0

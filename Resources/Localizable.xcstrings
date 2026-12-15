@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "unavailable.group.trash" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Trash" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ゴミ箱" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "废纸篓" } } } },
     "unavailable.group.unknownFolder" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Unknown Folder" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "不明なフォルダ" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未知文件夹" } } } },
     "unavailable.group.relink.help" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Relink the videos in this group." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "このグループのビデオを再リンクします。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新链接这一组中的视频。" } } } },
     "error.relinkFolder" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "The videos could not be relinked. Choose the folder again and retry." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ビデオを再リンクできませんでした。フォルダを選択し直してもう一度お試しください。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "无法重新链接这些视频。请重新选择文件夹后再试。" } } } },

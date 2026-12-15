@@ -65,8 +65,10 @@ struct LibraryPicker {
         return panel.runModal() == .OK ? panel.url : nil
     }
 
-    func chooseFolderForRelinking(videoCount: Int) -> URL? {
+    func chooseFolderForRelinking(videoCount: Int, startingAt folder: URL? = nil) -> URL? {
         let panel = NSOpenPanel()
+        // Choosing the folder the videos were in gives Tagivy access to them again where they are.
+        panel.directoryURL = folder
         panel.title = String(
             format: String(localized: "unavailable.relinkFolder.title", defaultValue: "Relink %lld Videos"),
             videoCount

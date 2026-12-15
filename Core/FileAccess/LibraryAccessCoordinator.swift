@@ -399,7 +399,12 @@ struct VideoAddedFolder: Equatable, Sendable {
             return components.dropFirst().joined(separator: " › ")
         }
         if let home = Self.homeComponents, components.starts(with: home) {
-            return (["~"] + components.dropFirst(home.count)).joined(separator: " › ")
+            let rest = components.dropFirst(home.count)
+            if rest.first == ".Trash" {
+                return ([String(localized: "unavailable.group.trash", defaultValue: "Trash")] + rest.dropFirst())
+                    .joined(separator: " › ")
+            }
+            return (["~"] + rest).joined(separator: " › ")
         }
         return components.isEmpty ? "/" : components.joined(separator: " › ")
     }
@@ -579,7 +584,6 @@ final class LibraryAccessCoordinator {
     }
 
     private func publishRecoveryStatus() {
-        recoveryStatus.showEntry = currentFilter == .unavailable
         recoveryStatus.canStart = recoveryTask == nil && importTask == nil && scanTask == nil && relinkTask == nil
         onRecoveryChanged?(recoveryStatus)
     }
@@ -2495,7 +2499,11 @@ final class LibraryAccessCoordinator {
 
     private func performFolderRelink(_ videos: [VideoRecord]) async {
         while true {
-            guard let url = picker.chooseFolderForRelinking(videoCount: videos.count),
+            let folders = Set(videos.compactMap { addedFolderByVideoID[$0.id]?.path })
+            guard let url = picker.chooseFolderForRelinking(
+                videoCount: videos.count,
+                startingAt: folders.count == 1 ? folders.first.map { URL(fileURLWithPath: $0, isDirectory: true) } : nil
+            ),
                   let root = VideoFileDiscovery.importRoot(for: url),
                   root.kind == .directory else { return }
             var preparedSource: PendingImportSource?
@@ -4881,7 +4889,6 @@ struct RecoveryStatus: Equatable {
     var total = 0
     var completed = 0
     var deferred = 0
-    var showEntry = false
     var canStart = true
     var message: String?
 }
