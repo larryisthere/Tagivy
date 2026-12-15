@@ -109,6 +109,18 @@ struct LibraryMaintenanceResult: Equatable, Sendable {
     let deletedThumbnailIDs: [String]
 }
 
+/// What checking a folder-relinked copy's content did.
+enum RelinkedCopySettlement: Equatable, Sendable {
+    /// Its content is the video's, or the video had none to compare.
+    case kept
+    /// Its content is another video's, so it was forgotten.
+    case unlinked
+    /// Its content is another video's, but it is the video's only copy, so it stays.
+    case onlyCopy
+    /// The video or the copy was removed meanwhile.
+    case gone
+}
+
 enum VideoRelinkAssessment: Equatable, Sendable {
     case exactMatch
     case needsConfirmation
@@ -2253,31 +2265,35 @@ actor DatabaseStore {
         }
     }
 
-    /// Settles a copy a folder relink chose by name: when its content is the video's, the copies
+    /// Settles a copy a folder relink chose by name. When its content is the video's, the copies
     /// confirmed gone are dropped; when it isn't, the copy is forgotten and the video goes back to
-    /// the copies it had. A video Tagivy hadn't read yet takes the copy's fingerprint. Returns
-    /// whether the copy was kept.
+    /// the copies it had. A video Tagivy hadn't read yet can't be compared: it takes the copy's
+    /// fingerprint, as reading the copy would give it, and keeps its other copies.
     @discardableResult
-    func settleRelinkedCopy(videoID: String, sourceID: String, relativePath: String, fingerprint: Data) throws -> Bool {
+    func settleRelinkedCopy(
+        videoID: String, sourceID: String, relativePath: String, fingerprint: Data
+    ) throws -> RelinkedCopySettlement {
         try prepareIfNeeded()
         try execute("BEGIN IMMEDIATE")
         do {
             guard let video = try fetchVideo(id: videoID),
                   try locationExists(videoID: videoID, sourceID: sourceID, relativePath: relativePath) else {
                 try execute("ROLLBACK")
-                return false
+                return .gone
             }
             if let recorded = video.contentFingerprint, recorded != fingerprint {
-                let kept = try removeLocationInTransaction(videoID: videoID, sourceID: sourceID, relativePath: relativePath)
-                try execute(kept ? "COMMIT" : "ROLLBACK")
-                return false
+                let unlinked = try removeLocationInTransaction(videoID: videoID, sourceID: sourceID, relativePath: relativePath)
+                try execute(unlinked ? "COMMIT" : "ROLLBACK")
+                return unlinked ? .unlinked : .onlyCopy
             }
-            if video.contentFingerprint == nil {
+            guard video.contentFingerprint != nil else {
                 let store = try prepare("UPDATE videos SET content_fingerprint = ? WHERE id = ? AND content_fingerprint IS NULL")
                 defer { sqlite3_finalize(store) }
                 bindData(fingerprint, to: 1, in: store)
                 bindText(videoID, to: 2, in: store)
                 guard sqlite3_step(store) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+                try execute("COMMIT")
+                return .kept
             }
             let dropMissing = try prepare("""
                 DELETE FROM video_locations
@@ -2290,7 +2306,7 @@ actor DatabaseStore {
             bindText(relativePath, to: 3, in: dropMissing)
             guard sqlite3_step(dropMissing) == SQLITE_DONE else { throw DatabaseError.statementFailed }
             try execute("COMMIT")
-            return true
+            return .kept
         } catch {
             try? execute("ROLLBACK")
             throw error

@@ -455,6 +455,7 @@ final class LibraryAccessCoordinator {
     private var relinkVerificationTask: Task<Void, Never>?
     private var pendingRelinkVerifications: [RelinkedCopy] = []
     private var relinkVerificationUnlinkedCount = 0
+    private var relinkVerificationUnlinkedSourceIDs = Set<String>()
     private var importRevision = 0
     private var isRestoringLibrary = false
     private var sourceScopeGenerations: [String: UUID] = [:]
@@ -2670,11 +2671,14 @@ final class LibraryAccessCoordinator {
             // A file that can't be read now is left as it is, like any copy.
             guard let fingerprint else { continue }
             do {
-                let kept = try await database.settleRelinkedCopy(
+                let settlement = try await database.settleRelinkedCopy(
                     videoID: copy.videoID, sourceID: copy.sourceID,
                     relativePath: copy.relativePath, fingerprint: fingerprint
                 )
-                if kept == false { relinkVerificationUnlinkedCount += 1 }
+                if settlement == .unlinked {
+                    relinkVerificationUnlinkedCount += 1
+                    relinkVerificationUnlinkedSourceIDs.insert(copy.sourceID)
+                }
             } catch {
                 AppLogger.database.error(
                     "Relinked copy check failed with category: \(String(describing: type(of: error)), privacy: .public)"
@@ -2682,10 +2686,17 @@ final class LibraryAccessCoordinator {
             }
         }
         let unlinked = relinkVerificationUnlinkedCount
+        let unlinkedSourceIDs = relinkVerificationUnlinkedSourceIDs
         relinkVerificationUnlinkedCount = 0
+        relinkVerificationUnlinkedSourceIDs = []
         relinkVerificationTask = nil
         guard unlinked > 0 else { return }
         do {
+            // A folder left with none of its files relinked keeps no access.
+            let removedSourceIDs = try await database.removeUnreferencedSourceAuthorizations(
+                candidateIDs: Array(unlinkedSourceIDs)
+            )
+            removedSourceIDs.forEach(disconnectSource)
             try await refreshResolvedVideoURLs()
             try await refreshVisibleVideosNow()
         } catch {

@@ -2019,7 +2019,7 @@ final class DatabaseStoreTests: XCTestCase {
         let (videoID, tagID) = try await makeTaggedVideo(in: store)
 
         let relinked = try await store.relinkVideos([videoID: backupCopy()], sourceAuthorization: makeSource(id: "source-b", name: "B"))
-        let kept = try await store.settleRelinkedCopy(
+        let settlement = try await store.settleRelinkedCopy(
             videoID: videoID, sourceID: "source-b", relativePath: "Day1/Shoot/Clip.mp4", fingerprint: Data("same".utf8)
         )
         let fetched = try await store.fetchVideo(id: videoID)
@@ -2029,7 +2029,7 @@ final class DatabaseStoreTests: XCTestCase {
         let states = try await store.tagAssignmentStates(videoIDs: [videoID], tags: tags)
 
         XCTAssertEqual(relinked, [videoID])
-        XCTAssertTrue(kept)
+        XCTAssertEqual(settlement, .kept)
         XCTAssertEqual(video.relativePath, "Day1/Shoot/Clip.mp4")
         XCTAssertEqual(video.contentFingerprint, Data("same".utf8))
         XCTAssertEqual(locations.filter(\.isPrimary).map(\.sourceID), ["source-b"])
@@ -2048,7 +2048,7 @@ final class DatabaseStoreTests: XCTestCase {
         _ = try await store.relinkVideos([videoID: backupCopy()], sourceAuthorization: makeSource(id: "source-b", name: "B"))
         let beforeCheck = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
         let relinkedVideo = try await store.fetchVideo(id: videoID)
-        try await store.settleRelinkedCopy(
+        _ = try await store.settleRelinkedCopy(
             videoID: videoID, sourceID: "source-b", relativePath: "Day1/Shoot/Clip.mp4", fingerprint: Data("same".utf8)
         )
         let afterCheck = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
@@ -2066,33 +2066,52 @@ final class DatabaseStoreTests: XCTestCase {
         _ = try await store.reconcileSource(sourceID: "source-a", discoveredVideos: [])
 
         _ = try await store.relinkVideos([videoID: backupCopy()], sourceAuthorization: makeSource(id: "source-b", name: "B"))
-        let kept = try await store.settleRelinkedCopy(
+        let settlement = try await store.settleRelinkedCopy(
             videoID: videoID, sourceID: "source-b", relativePath: "Day1/Shoot/Clip.mp4", fingerprint: Data("other".utf8)
         )
         let video = try await store.fetchVideo(id: videoID)
         let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
 
-        XCTAssertFalse(kept)
+        XCTAssertEqual(settlement, .unlinked)
         XCTAssertEqual(video?.availability, .unavailable)
         XCTAssertEqual(video?.relativePath, "Shoot/Clip.mp4")
         XCTAssertEqual(locations.map(\.sourceID), ["source-a"])
         XCTAssertEqual(locations.first?.isPrimary, true)
     }
 
-    func testFolderRelinkGivesAnUnreadVideoTheFilesFingerprint() async throws {
+    func testFolderRelinkCheckReportsACopyRemovedMeanwhileAsGone() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let (videoID, _) = try await makeTaggedVideo(in: store)
+        _ = try await store.relinkVideos([videoID: backupCopy()], sourceAuthorization: makeSource(id: "source-b", name: "B"))
+        try await store.removeLocation(videoID: videoID, sourceID: "source-b", relativePath: "Day1/Shoot/Clip.mp4")
+
+        let settlement = try await store.settleRelinkedCopy(
+            videoID: videoID, sourceID: "source-b", relativePath: "Day1/Shoot/Clip.mp4", fingerprint: Data("other".utf8)
+        )
+
+        XCTAssertEqual(settlement, .gone)
+    }
+
+    func testFolderRelinkGivesAnUnreadVideoTheFilesFingerprintButKeepsItsGoneCopy() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }
         let store = try DatabaseStore(databaseURL: fixture.databaseURL)
         let (videoID, _) = try await makeTaggedVideo(in: store, fingerprint: nil)
+        _ = try await store.reconcileSource(sourceID: "source-a", discoveredVideos: [])
 
         _ = try await store.relinkVideos([videoID: backupCopy()], sourceAuthorization: makeSource(id: "source-b", name: "B"))
-        let kept = try await store.settleRelinkedCopy(
+        let settlement = try await store.settleRelinkedCopy(
             videoID: videoID, sourceID: "source-b", relativePath: "Day1/Shoot/Clip.mp4", fingerprint: Data("read".utf8)
         )
         let video = try await store.fetchVideo(id: videoID)
+        let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
 
-        XCTAssertTrue(kept)
+        XCTAssertEqual(settlement, .kept)
         XCTAssertEqual(video?.contentFingerprint, Data("read".utf8))
+        // Nothing confirmed it is the same video, so the gone copy stays as a record of where it was.
+        XCTAssertEqual(Set(locations.map(\.sourceID)), ["source-a", "source-b"])
     }
 
     func testFolderRelinkLeavesAFileTheLibraryHasAsAnotherVideo() async throws {

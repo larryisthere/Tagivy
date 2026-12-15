@@ -887,7 +887,7 @@ final class InspectorViewController: NSViewController {
             let relinkButton = NSButton(
                 title: !isRelinking
                     ? String(localized: "unavailable.inspector.relink", defaultValue: "Relink…")
-                    : selectedVideo != nil
+                    : relinkingVideoIDs.count == 1
                     ? String(
                         localized: "unavailable.relink.checking",
                         defaultValue: "Checking the selected file…"
