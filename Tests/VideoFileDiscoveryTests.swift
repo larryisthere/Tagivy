@@ -40,7 +40,7 @@ final class VideoFileDiscoveryTests: XCTestCase {
         XCTAssertEqual(plan.notFoundVideoIDs, ["gone", "first-twin", "second-twin", "either"])
     }
 
-    func testUnavailableVideosAreGroupedByTheFolderTheyWereAddedFrom() {
+    func testUnavailableVideosAreGroupedByTheFolderTheyWereAddedFrom() throws {
         let locations = [
             // Added with its folder, which is on a disconnected drive.
             VideoLocationRecord(videoID: "in-folder", sourceID: "shoot", relativePath: "Day1/A.mp4",
