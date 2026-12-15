@@ -1054,6 +1054,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         updateInspectorBrowsingContext()
         videoGridViewController.setGroupsDuplicates(isBrowsingDuplicates)
+        videoGridViewController.setGroupsByAddedFolder(selectedCollection == nil && currentBaseFilter == .unavailable)
         refreshRuleBar()
         applyCurrentQuery()
     }
@@ -1066,6 +1067,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     var isBrowsingDuplicates: Bool {
         selectedCollection == nil && currentBaseFilter == .duplicates
+    }
+
+    var addedFolder: ((VideoRecord) -> VideoAddedFolder?)? {
+        get { videoGridViewController.addedFolder }
+        set { videoGridViewController.addedFolder = newValue }
     }
 
     var onMergeDuplicates: (([String]) -> Void)? {

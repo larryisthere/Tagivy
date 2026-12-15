@@ -294,6 +294,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             guard let coordinator = self?.libraryAccessCoordinator else { return completion(false) }
             coordinator.removeCopy(copy, completion: completion)
         }
+        libraryViewController.addedFolder = { [weak self] video in
+            self?.libraryAccessCoordinator?.addedFolder(for: video)
+        }
         libraryViewController.onMergeDuplicates = { [weak self] videoIDs in
             guard let self, lockCoordinator.state == .unlocked,
                   libraryViewController.canMergeAllDuplicateVideos else { return }

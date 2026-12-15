@@ -389,6 +389,27 @@ final class RecoveryReadBudget {
     }
 }
 
+/// A folder videos were added from, named as Finder's path bar would: the drive, then its folders.
+struct VideoAddedFolder: Equatable, Sendable {
+    let path: String
+
+    var title: String {
+        let components = path.split(separator: "/").map(String.init)
+        if components.first == "Volumes", components.count >= 2 {
+            return components.dropFirst().joined(separator: " › ")
+        }
+        if let home = Self.homeComponents, components.starts(with: home) {
+            return (["~"] + components.dropFirst(home.count)).joined(separator: " › ")
+        }
+        return components.isEmpty ? "/" : components.joined(separator: " › ")
+    }
+
+    /// The user's real home folder; inside the sandbox NSHomeDirectory() is the app's container.
+    private static let homeComponents: [String]? = getpwuid(getuid()).flatMap { entry in
+        entry.pointee.pw_dir.map { String(cString: $0).split(separator: "/").map(String.init) }
+    }
+}
+
 /// A file a folder relink chose by name, waiting to have its content confirmed.
 private struct RelinkedCopy: Sendable {
     let videoID: String
@@ -453,6 +474,7 @@ final class LibraryAccessCoordinator {
         didSet { if relinkingVideoIDs != oldValue { onRelinkingVideosChanged?(relinkingVideoIDs) } }
     }
     private var relinkVerificationTask: Task<Void, Never>?
+    private var addedFolderByVideoID: [String: VideoAddedFolder] = [:]
     private var pendingRelinkVerifications: [RelinkedCopy] = []
     private var relinkVerificationUnlinkedCount = 0
     private var relinkVerificationUnlinkedSourceIDs = Set<String>()
@@ -2563,6 +2585,40 @@ final class LibraryAccessCoordinator {
         }
     }
 
+    /// The folder each video was added from: the folder of its primary copy's source, or the
+    /// file's own folder when the file was added by itself.
+    nonisolated static func addedFolders(
+        for videos: [VideoRecord], locations: [VideoLocationRecord], sourceURLs: [String: URL]
+    ) -> [String: VideoAddedFolder] {
+        let wanted = Set(videos.map(\.id))
+        var chosen: [String: VideoLocationRecord] = [:]
+        for location in locations where wanted.contains(location.videoID) {
+            if location.isPrimary || chosen[location.videoID] == nil { chosen[location.videoID] = location }
+        }
+        var folders: [String: VideoAddedFolder] = [:]
+        for (videoID, location) in chosen {
+            let path: String?
+            if let source = sourceURLs[location.sourceID] {
+                let sourcePath = source.standardizedFileURL.path
+                path = location.relativePath.isEmpty ? (sourcePath as NSString).deletingLastPathComponent : sourcePath
+            } else if let lastKnownPath = location.lastKnownPath, lastKnownPath.hasPrefix("/") {
+                if location.relativePath.isEmpty {
+                    path = (lastKnownPath as NSString).deletingLastPathComponent
+                } else if lastKnownPath.hasSuffix("/" + location.relativePath) {
+                    path = String(lastKnownPath.dropLast(location.relativePath.count + 1))
+                } else {
+                    path = (lastKnownPath as NSString).deletingLastPathComponent
+                }
+            } else {
+                path = nil
+            }
+            if let path, path.isEmpty == false {
+                folders[videoID] = VideoAddedFolder(path: path)
+            }
+        }
+        return folders
+    }
+
     /// Where each video's file last was: its primary copy's path when Tagivy knows it.
     nonisolated static func folderRelinkTargets(
         for videos: [VideoRecord], locations: [VideoLocationRecord]
@@ -4317,6 +4373,8 @@ final class LibraryAccessCoordinator {
                 )
                 try Task.checkCancellation()
                 let videos = presentedVideos(records)
+                if filter == .unavailable { try await refreshAddedFolders(of: videos) }
+                try Task.checkCancellation()
                 onVideosChanged?(
                     filter == .unavailable
                         ? orderedUnavailableVideos(videos)
@@ -4434,12 +4492,31 @@ final class LibraryAccessCoordinator {
             )
         )
         let videos = presentedVideos(records)
+        if filter == .unavailable { try await refreshAddedFolders(of: videos) }
         onVideosChanged?(
             filter == .unavailable
                 ? orderedUnavailableVideos(videos)
                 : videos,
             generation
         )
+    }
+
+    /// The folder each unavailable video was added from, so Unavailable Videos can group them by it.
+    func addedFolder(for video: VideoRecord) -> VideoAddedFolder? {
+        addedFolderByVideoID[video.id]
+    }
+
+    private func refreshAddedFolders(of videos: [VideoRecord]) async throws {
+        let unavailable = videos.filter { $0.availability != .available }
+        guard unavailable.isEmpty == false else {
+            addedFolderByVideoID = [:]
+            return
+        }
+        let locations = try await database.fetchVideoLocations(includeUnavailable: true)
+        let sourceURLs = knownSourceURLs
+        addedFolderByVideoID = await Task.detached(priority: .userInitiated) {
+            Self.addedFolders(for: unavailable, locations: locations, sourceURLs: sourceURLs)
+        }.value
     }
 
     private func refreshRecoveryCandidates() async throws {
