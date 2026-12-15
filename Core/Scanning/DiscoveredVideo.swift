@@ -128,3 +128,88 @@ struct ScannedVideoCandidate: Identifiable, Equatable, Sendable {
         return Data(SHA256.hash(data: identity)).base64EncodedString()
     }
 }
+
+/// A video to find again in a folder: where its file last was and how big it was.
+struct FolderRelinkTarget: Equatable, Sendable {
+    let videoID: String
+    let lastKnownPath: String
+    let fileSize: Int64
+}
+
+/// Which file in a chosen folder is each video's, found by name and the folders around it, without
+/// reading any file's content.
+struct FolderRelinkPlan: Equatable, Sendable {
+    /// Video ID → the file found for it, its path relative to the chosen folder.
+    let matches: [String: DiscoveredVideo]
+    /// Videos whose name and folders match a file of another size.
+    let differentSizeVideoIDs: [String]
+    /// Videos with no file of their name, or with several equally likely ones.
+    let notFoundVideoIDs: [String]
+
+    init(targets: [FolderRelinkTarget], candidates: [DiscoveredVideo]) {
+        var candidatesByName: [String: [Int]] = [:]
+        for (index, candidate) in candidates.enumerated() {
+            candidatesByName[candidate.filename.lowercased(), default: []].append(index)
+        }
+        var proposals: [(videoID: String, candidate: Int, score: Int)] = []
+        var differentSize: [String] = []
+        var notFound: [String] = []
+        for target in targets {
+            let oldComponents = Self.components(target.lastKnownPath)
+            guard let name = oldComponents.last,
+                  let sameName = candidatesByName[name], sameName.isEmpty == false else {
+                notFound.append(target.videoID)
+                continue
+            }
+            let sameSize = sameName.filter { candidates[$0].fileSize == target.fileSize }
+            guard sameSize.isEmpty == false else {
+                differentSize.append(target.videoID)
+                continue
+            }
+            let scored = sameSize.map { index in
+                (index, Self.sharedTrailingCount(oldComponents, Self.components(candidates[index].relativePath)))
+            }
+            let best = scored.map(\.1).max() ?? 0
+            let top = scored.filter { $0.1 == best }
+            guard top.count == 1 else {
+                notFound.append(target.videoID)
+                continue
+            }
+            proposals.append((target.videoID, top[0].0, best))
+        }
+        // A file belongs to one video: the one whose folders match it best, and none on a tie.
+        var claims: [Int: [(videoID: String, score: Int)]] = [:]
+        for proposal in proposals {
+            claims[proposal.candidate, default: []].append((proposal.videoID, proposal.score))
+        }
+        var matches: [String: DiscoveredVideo] = [:]
+        for (candidate, claimants) in claims {
+            let best = claimants.map(\.score).max() ?? 0
+            let winners = claimants.filter { $0.score == best }
+            for claimant in claimants {
+                if winners.count == 1, claimant.videoID == winners[0].videoID {
+                    matches[claimant.videoID] = candidates[candidate]
+                } else {
+                    notFound.append(claimant.videoID)
+                }
+            }
+        }
+        self.matches = matches
+        let order = Dictionary(uniqueKeysWithValues: targets.enumerated().map { ($0.element.videoID, $0.offset) })
+        differentSizeVideoIDs = differentSize
+        notFoundVideoIDs = notFound.sorted { (order[$0] ?? 0) < (order[$1] ?? 0) }
+    }
+
+    private static func components(_ path: String) -> [String] {
+        path.split(separator: "/").map { $0.lowercased() }
+    }
+
+    private static func sharedTrailingCount(_ left: [String], _ right: [String]) -> Int {
+        var count = 0
+        while count < left.count, count < right.count,
+              left[left.count - 1 - count] == right[right.count - 1 - count] {
+            count += 1
+        }
+        return count
+    }
+}

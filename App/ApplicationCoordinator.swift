@@ -76,8 +76,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             }
             coordinator.removeVideos(ids: videoIDs, completion: completion)
         },
-        onRelinkVideo: { [weak self] video in
-            self?.libraryAccessCoordinator?.relinkVideo(video)
+        onRelinkVideos: { [weak self] videos in
+            self?.libraryAccessCoordinator?.relinkVideos(videos)
         },
         onRetryRelinkVideo: { [weak self] videoID in
             self?.libraryAccessCoordinator?.retryRelinkVideo(id: videoID)
@@ -294,6 +294,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             guard let coordinator = self?.libraryAccessCoordinator else { return completion(false) }
             coordinator.removeCopy(copy, completion: completion)
         }
+        libraryViewController.addedFolder = { [weak self] video in
+            self?.libraryAccessCoordinator?.addedFolder(for: video)
+        }
         libraryViewController.onMergeDuplicates = { [weak self] videoIDs in
             guard let self, lockCoordinator.state == .unlocked,
                   libraryViewController.canMergeAllDuplicateVideos else { return }
@@ -410,8 +413,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryAccessCoordinator?.onOperationStatusChanged = { [weak self] status in
             self?.libraryViewController.setOperationStatus(status)
         }
-        libraryAccessCoordinator?.onRelinkingVideoChanged = { [weak self] videoID in
-            self?.libraryViewController.setRelinkingVideoID(videoID)
+        libraryAccessCoordinator?.onRelinkingVideosChanged = { [weak self] videoIDs in
+            self?.libraryViewController.setRelinkingVideoIDs(videoIDs)
         }
 
         applyWindowPreferences()

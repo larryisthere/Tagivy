@@ -141,7 +141,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         onImportScannedVideos: @escaping ([String]) -> Void,
         onClearScanResults: @escaping () -> Void,
         onRemoveVideos: @escaping ([String], @escaping (Bool) -> Void) -> Void,
-        onRelinkVideo: @escaping (VideoRecord) -> Void,
+        onRelinkVideos: @escaping ([VideoRecord]) -> Void,
         onRetryRelinkVideo: @escaping (String) -> Void,
         onUndoLastMutation: @escaping () -> Void,
         onEndVideoRemovalUndo: @escaping () -> Void,
@@ -202,7 +202,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             loadTagStates: loadTagStates,
             filePath: filePath,
             offlineSourceName: offlineSourceName,
-            onRelinkVideo: onRelinkVideo,
+            onRelinkVideos: onRelinkVideos,
             onRemoveVideos: onRemoveVideos
         )
         inspectorViewController = inspector
@@ -225,7 +225,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             onOpenVideo: onOpenVideo,
             onRevealVideos: onRevealVideos,
             onCopyPaths: onCopyPaths,
-            onRelinkVideo: onRelinkVideo,
+            onRelinkVideos: onRelinkVideos,
             onRetryRelinkVideo: onRetryRelinkVideo,
             onPreviewVideos: onPreviewVideos,
             onSelectionChanged: { [weak inspector] videos in inspector?.setSelection(videos) },
@@ -468,9 +468,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         videoGridViewController.setOperationStatus(status)
     }
 
-    func setRelinkingVideoID(_ videoID: String?) {
-        videoGridViewController.setRelinkingVideoID(videoID)
-        inspectorViewController.setRelinkingVideoID(videoID)
+    func setRelinkingVideoIDs(_ videoIDs: Set<String>) {
+        videoGridViewController.setRelinkingVideoIDs(videoIDs)
+        inspectorViewController.setRelinkingVideoIDs(videoIDs)
     }
 
     func setSidebarFilterCounts(_ counts: SidebarFilterCounts) {
@@ -1054,6 +1054,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         updateInspectorBrowsingContext()
         videoGridViewController.setGroupsDuplicates(isBrowsingDuplicates)
+        videoGridViewController.setGroupsByAddedFolder(selectedCollection == nil && currentBaseFilter == .unavailable)
         refreshRuleBar()
         applyCurrentQuery()
     }
@@ -1066,6 +1067,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     var isBrowsingDuplicates: Bool {
         selectedCollection == nil && currentBaseFilter == .duplicates
+    }
+
+    var addedFolder: ((VideoRecord) -> VideoAddedFolder?)? {
+        get { videoGridViewController.addedFolder }
+        set { videoGridViewController.addedFolder = newValue }
     }
 
     var onMergeDuplicates: (([String]) -> Void)? {

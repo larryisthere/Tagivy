@@ -161,7 +161,7 @@ final class MainMenuTests: XCTestCase {
             onImportScannedVideos: { _ in },
             onClearScanResults: {},
             onRemoveVideos: { _, completion in completion(false) },
-            onRelinkVideo: { _ in },
+            onRelinkVideos: { _ in },
             onRetryRelinkVideo: { _ in },
             onUndoLastMutation: {},
             onEndVideoRemovalUndo: {},

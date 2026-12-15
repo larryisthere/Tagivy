@@ -18,6 +18,14 @@ enum LibraryOperationStatus: Equatable, Sendable {
     case relinkSucceeded(filename: String)
     case relinkExisting(existingVideoID: String, isUnavailable: Bool)
     case relinkFailed(videoID: String, message: String)
+    /// Videos relinked at once to the files found for them in a folder.
+    case folderRelinkSucceeded(count: Int)
+    /// Files a folder relink chose by name whose content turned out not to be the video's.
+    case folderRelinkUnlinked(count: Int)
+
+    var isFolderRelinkCheckResult: Bool {
+        if case .folderRelinkUnlinked = self { true } else { false }
+    }
 }
 
 struct LibraryImportSummary: Equatable, Sendable {
@@ -381,6 +389,40 @@ final class RecoveryReadBudget {
     }
 }
 
+/// A folder videos were added from, named as Finder's path bar would: the drive, then its folders.
+struct VideoAddedFolder: Equatable, Sendable {
+    let path: String
+
+    var title: String {
+        let components = path.split(separator: "/").map(String.init)
+        if components.first == "Volumes", components.count >= 2 {
+            return components.dropFirst().joined(separator: " › ")
+        }
+        if let home = Self.homeComponents, components.starts(with: home) {
+            let rest = components.dropFirst(home.count)
+            if rest.first == ".Trash" {
+                return ([String(localized: "unavailable.group.trash", defaultValue: "Trash")] + rest.dropFirst())
+                    .joined(separator: " › ")
+            }
+            return (["~"] + rest).joined(separator: " › ")
+        }
+        return components.isEmpty ? "/" : components.joined(separator: " › ")
+    }
+
+    /// The user's real home folder; inside the sandbox NSHomeDirectory() is the app's container.
+    private static let homeComponents: [String]? = getpwuid(getuid()).flatMap { entry in
+        entry.pointee.pw_dir.map { String(cString: $0).split(separator: "/").map(String.init) }
+    }
+}
+
+/// A file a folder relink chose by name, waiting to have its content confirmed.
+private struct RelinkedCopy: Sendable {
+    let videoID: String
+    let sourceID: String
+    let relativePath: String
+    let fileURL: URL
+}
+
 private enum RelinkFlowError: Error {
     case invalidVideo
     case fileChangedDuringReview
@@ -433,7 +475,14 @@ final class LibraryAccessCoordinator {
     private var scanSessionAddedVideoIDs: [String] = []
     private var scanSessionExistingVideoIDs: [String] = []
     private var relinkTask: Task<Void, Never>? { didSet { publishRecoveryStatus() } }
-    private var relinkingVideoID: String?
+    private var relinkingVideoIDs = Set<String>() {
+        didSet { if relinkingVideoIDs != oldValue { onRelinkingVideosChanged?(relinkingVideoIDs) } }
+    }
+    private var relinkVerificationTask: Task<Void, Never>?
+    private var addedFolderByVideoID: [String: VideoAddedFolder] = [:]
+    private var pendingRelinkVerifications: [RelinkedCopy] = []
+    private var relinkVerificationUnlinkedCount = 0
+    private var relinkVerificationUnlinkedSourceIDs = Set<String>()
     private var importRevision = 0
     private var isRestoringLibrary = false
     private var sourceScopeGenerations: [String: UUID] = [:]
@@ -499,7 +548,7 @@ final class LibraryAccessCoordinator {
     var onRestorePhaseChanged: ((String) -> Void)?
     var onOperationError: ((String) -> Void)?
     var onOperationStatusChanged: ((LibraryOperationStatus?) -> Void)?
-    var onRelinkingVideoChanged: ((String?) -> Void)?
+    var onRelinkingVideosChanged: ((Set<String>) -> Void)?
     var onVideoRemovalUndoDiscarded: (() -> Void)?
     private let undoManager = UndoManager()
     private var lastUndoMutation: LastUndoMutation? {
@@ -535,7 +584,6 @@ final class LibraryAccessCoordinator {
     }
 
     private func publishRecoveryStatus() {
-        recoveryStatus.showEntry = currentFilter == .unavailable
         recoveryStatus.canStart = recoveryTask == nil && importTask == nil && scanTask == nil && relinkTask == nil
         onRecoveryChanged?(recoveryStatus)
     }
@@ -2196,23 +2244,42 @@ final class LibraryAccessCoordinator {
         }
     }
 
+    /// One video is relinked to a file the person picks; several, to the files found for them in a
+    /// folder the person picks.
+    func relinkVideos(_ videos: [VideoRecord]) {
+        let relinkable = videos.filter { $0.availability != .available }
+        guard relinkable.count == videos.count else { return }
+        if relinkable.count == 1, let video = relinkable.first {
+            relinkVideo(video)
+            return
+        }
+        guard relinkable.isEmpty == false, recoveryTask == nil, relinkTask == nil else { return }
+        relinkingVideoIDs = Set(relinkable.map(\.id))
+        let previousImportTask = importTask
+        relinkTask = Task { [weak self] in
+            _ = await previousImportTask?.value
+            guard let self else { return }
+            await performFolderRelink(relinkable)
+            relinkingVideoIDs = []
+            relinkTask = nil
+        }
+    }
+
     func relinkVideo(_ video: VideoRecord, completion: ((Bool) -> Void)? = nil) {
-        guard recoveryTask == nil, video.availability == .unavailable,
+        guard recoveryTask == nil, video.availability != .available,
               relinkTask == nil else {
             completion?(false)
             return
         }
 
-        relinkingVideoID = video.id
-        onRelinkingVideoChanged?(video.id)
+        relinkingVideoIDs = [video.id]
         let previousImportTask = importTask
         relinkTask = Task { [weak self] in
             _ = await previousImportTask?.value
             guard let self else { return }
             let succeeded = await performRelink(video)
-            relinkingVideoID = nil
+            relinkingVideoIDs = []
             relinkTask = nil
-            onRelinkingVideoChanged?(nil)
             completion?(succeeded)
         }
     }
@@ -2262,11 +2329,7 @@ final class LibraryAccessCoordinator {
                     throw RelinkFlowError.invalidVideo
                 }
 
-                let allowAvailableRecord = RelocationRelinkEligibility.allowsAvailableRecord(
-                    reason: video.unavailableReason,
-                    hasRuntimeConflict: relocationConflictVideoIDs.contains(video.id),
-                    hasUsableLocation: resolvedVideoURLs[video.id] != nil || cloudPlaceholderURLs[video.id] != nil
-                )
+                let allowAvailableRecord = allowsRelinkingAvailableRecord(video)
                 if let existingVideoID = try await database.existingRelinkVideoID(
                     id: video.id,
                     sourceID: source.id,
@@ -2365,11 +2428,7 @@ final class LibraryAccessCoordinator {
                     id: video.id,
                     sourceID: source.id,
                     discoveredVideo: discoveredVideo,
-                    allowAvailableRecord: allowAvailableRecord && RelocationRelinkEligibility.allowsAvailableRecord(
-                        reason: video.unavailableReason,
-                        hasRuntimeConflict: relocationConflictVideoIDs.contains(video.id),
-                        hasUsableLocation: resolvedVideoURLs[video.id] != nil || cloudPlaceholderURLs[video.id] != nil
-                    ),
+                    allowAvailableRecord: allowAvailableRecord && allowsRelinkingAvailableRecord(video),
                     allowContentMismatch: allowContentMismatch
                 )
                 resolvedVideoURLs[restored.id] = source.url
@@ -2424,6 +2483,294 @@ final class LibraryAccessCoordinator {
                 return false
             }
         }
+    }
+
+    /// A video on a drive that isn't connected is still available in the library; so is one whose
+    /// access was lost, or whose file was replaced at its path.
+    private func allowsRelinkingAvailableRecord(_ video: VideoRecord) -> Bool {
+        let hasUsableLocation = resolvedVideoURLs[video.id] != nil || cloudPlaceholderURLs[video.id] != nil
+        if video.availability == .offline { return hasUsableLocation == false }
+        return RelocationRelinkEligibility.allowsAvailableRecord(
+            reason: video.unavailableReason,
+            hasRuntimeConflict: relocationConflictVideoIDs.contains(video.id),
+            hasUsableLocation: hasUsableLocation
+        )
+    }
+
+    private func performFolderRelink(_ videos: [VideoRecord]) async {
+        while true {
+            let folders = Set(videos.compactMap { addedFolderByVideoID[$0.id]?.path })
+            guard let url = picker.chooseFolderForRelinking(
+                videoCount: videos.count,
+                startingAt: folders.count == 1 ? folders.first.map { URL(fileURLWithPath: $0, isDirectory: true) } : nil
+            ),
+                  let root = VideoFileDiscovery.importRoot(for: url),
+                  root.kind == .directory else { return }
+            var preparedSource: PendingImportSource?
+            var sourceWasPersisted = false
+            do {
+                let source = try prepareImportSource(for: root, requestIndex: 0, forceNewSource: true)
+                preparedSource = source
+                let discovery = self.discovery
+                let found = try await Task.detached(priority: .userInitiated) {
+                    try discovery.discoverVideoResult(at: source.url).videos
+                }.value
+                let locations = try await database.fetchVideoLocations(includeUnavailable: true)
+                let targets = Self.folderRelinkTargets(for: videos, locations: locations)
+                let plan = await Task.detached(priority: .userInitiated) {
+                    FolderRelinkPlan(targets: targets, candidates: found)
+                }.value
+                let indexed = try await database.indexedVideoIDs(
+                    for: Array(plan.matches.values), sourceID: source.id
+                )
+                let matches = plan.matches.filter { videoID, file in
+                    indexed[file.relativePath].map { $0 == videoID } ?? true
+                }
+                let choice = await presentFolderRelinkPreview(
+                    folderName: FileManager.default.displayName(atPath: source.url.path),
+                    total: videos.count,
+                    found: matches.count,
+                    differentSize: plan.differentSizeVideoIDs.count,
+                    alreadyInLibrary: plan.matches.count - matches.count,
+                    notFound: plan.notFoundVideoIDs.count
+                )
+                guard choice == .connect else {
+                    disconnectSource(source.id)
+                    if choice == .reselect { continue }
+                    return
+                }
+                let relinked = try await database.relinkVideos(
+                    matches,
+                    sourceAuthorization: SourceAuthorizationRecord(
+                        id: source.id,
+                        libraryID: LibraryRecord.primaryID,
+                        displayName: source.url.lastPathComponent,
+                        rootBookmarkData: source.bookmark,
+                        createdAt: Date(),
+                        scansDescendants: false
+                    )
+                )
+                sourceWasPersisted = true
+                guard relinked.isEmpty == false else {
+                    await cleanupRelinkSource(source, wasPersisted: true)
+                    return
+                }
+                sourceDisplayNames[source.id] = source.url.lastPathComponent
+                sourceScansDescendants[source.id] = false
+                sourceScanPolicyExplicit[source.id] = true
+                do {
+                    try await refreshResolvedVideoURLs()
+                    try await refreshTags(libraryID: LibraryRecord.primaryID)
+                    try await refreshVisibleVideosNow()
+                } catch {
+                    AppLogger.database.error(
+                        "Folder relink refresh failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                    )
+                }
+                onOperationStatusChanged?(.folderRelinkSucceeded(count: relinked.count))
+                verifyRelinkedCopies(relinked.compactMap { videoID in
+                    matches[videoID].map {
+                        RelinkedCopy(videoID: videoID, sourceID: source.id, relativePath: $0.relativePath,
+                                     fileURL: source.url.appendingPathComponent($0.relativePath))
+                    }
+                })
+                return
+            } catch is CancellationError {
+                await cleanupRelinkSource(preparedSource, wasPersisted: sourceWasPersisted)
+                return
+            } catch {
+                await cleanupRelinkSource(preparedSource, wasPersisted: sourceWasPersisted)
+                let nsError = error as NSError
+                AppLogger.library.error(
+                    "Folder relink failed with domain: \(nsError.domain, privacy: .public), code: \(nsError.code, privacy: .public), category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+                onOperationError?(String(
+                    localized: "error.relinkFolder",
+                    defaultValue: "The videos could not be relinked. Choose the folder again and retry."
+                ))
+                return
+            }
+        }
+    }
+
+    /// The folder each video was added from: the folder of its primary copy's source, or the
+    /// file's own folder when the file was added by itself.
+    nonisolated static func addedFolders(
+        for videos: [VideoRecord], locations: [VideoLocationRecord], sourceURLs: [String: URL]
+    ) -> [String: VideoAddedFolder] {
+        let wanted = Set(videos.map(\.id))
+        var chosen: [String: VideoLocationRecord] = [:]
+        for location in locations where wanted.contains(location.videoID) {
+            if location.isPrimary || chosen[location.videoID] == nil { chosen[location.videoID] = location }
+        }
+        var folders: [String: VideoAddedFolder] = [:]
+        for (videoID, location) in chosen {
+            let path: String?
+            if let source = sourceURLs[location.sourceID] {
+                let sourcePath = source.standardizedFileURL.path
+                path = location.relativePath.isEmpty ? (sourcePath as NSString).deletingLastPathComponent : sourcePath
+            } else if let lastKnownPath = location.lastKnownPath, lastKnownPath.hasPrefix("/") {
+                if location.relativePath.isEmpty {
+                    path = (lastKnownPath as NSString).deletingLastPathComponent
+                } else {
+                    // As many folders up as the relative path is deep, even where the recorded
+                    // path spells them differently.
+                    let depth = location.relativePath.split(separator: "/").count
+                    let components = lastKnownPath.split(separator: "/")
+                    path = components.count > depth ? "/" + components.dropLast(depth).joined(separator: "/") : nil
+                }
+            } else {
+                path = nil
+            }
+            if let path, path.isEmpty == false {
+                folders[videoID] = VideoAddedFolder(path: path)
+            }
+        }
+        return folders
+    }
+
+    /// Where each video's file last was: its primary copy's path when Tagivy knows it.
+    nonisolated static func folderRelinkTargets(
+        for videos: [VideoRecord], locations: [VideoLocationRecord]
+    ) -> [FolderRelinkTarget] {
+        var lastKnownPaths: [String: String] = [:]
+        for location in locations {
+            guard let path = location.lastKnownPath, path.isEmpty == false else { continue }
+            if location.isPrimary || lastKnownPaths[location.videoID] == nil {
+                lastKnownPaths[location.videoID] = path
+            }
+        }
+        return videos.map { video in
+            FolderRelinkTarget(
+                videoID: video.id,
+                lastKnownPath: lastKnownPaths[video.id]
+                    ?? (video.relativePath.isEmpty ? video.filename : video.relativePath),
+                fileSize: video.fileSize
+            )
+        }
+    }
+
+    private func presentFolderRelinkPreview(
+        folderName: String, total: Int, found: Int, differentSize: Int, alreadyInLibrary: Int, notFound: Int
+    ) async -> RelinkConfirmationChoice {
+        let alert = NSAlert()
+        alert.alertStyle = .informational
+        if found > 0 {
+            alert.messageText = String(
+                format: String(localized: "unavailable.relinkFolder.preview.title",
+                               defaultValue: "Relink %lld of %lld Videos?"),
+                found, total
+            )
+            alert.informativeText = String(
+                format: String(localized: "unavailable.relinkFolder.preview.detail",
+                               defaultValue: "Found in “%@” by name, size and folder. Tags stay with each video."),
+                folderName
+            )
+        } else {
+            alert.messageText = String(
+                format: String(localized: "unavailable.relinkFolder.none.title",
+                               defaultValue: "No Matching Videos in “%@”"),
+                folderName
+            )
+            alert.informativeText = String(
+                localized: "unavailable.relinkFolder.none.detail",
+                defaultValue: "Choose the folder or drive that holds these videos now."
+            )
+        }
+        let rows: [(String, Int)] = [
+            (String(localized: "unavailable.relinkFolder.found", defaultValue: "Found"), found),
+            (String(localized: "unavailable.relinkFolder.differentSize", defaultValue: "Different size"), differentSize),
+            (String(localized: "unavailable.relinkFolder.alreadyInLibrary", defaultValue: "Already in Tagivy"), alreadyInLibrary),
+            (String(localized: "unavailable.relinkFolder.notFound", defaultValue: "Not found"), notFound),
+        ].filter { $0.1 > 0 }
+        if rows.count > 1 || found == 0 {
+            let grid = NSGridView(views: rows.map { row in
+                [relinkDifferenceLabel(row.0, emphasized: true), relinkDifferenceLabel(row.1.formatted(), emphasized: false)]
+            })
+            grid.rowSpacing = 5
+            grid.columnSpacing = 18
+            grid.column(at: 1).xPlacement = .trailing
+            alert.accessoryView = grid
+        }
+        if found > 0 {
+            alert.addButton(withTitle: String(localized: "unavailable.relink.confirm", defaultValue: "Relink"))
+        }
+        alert.addButton(withTitle: String(
+            localized: "unavailable.relinkFolder.chooseAnother",
+            defaultValue: "Choose Another Folder…"
+        ))
+        alert.addButton(withTitle: String(localized: .actionCancel))
+        alert.buttons.last?.keyEquivalent = "\u{1b}"
+        let mapResponse: (NSApplication.ModalResponse) -> RelinkConfirmationChoice = { response in
+            switch (found > 0, response) {
+            case (true, .alertFirstButtonReturn): .connect
+            case (true, .alertSecondButtonReturn), (false, .alertFirstButtonReturn): .reselect
+            default: .cancel
+            }
+        }
+        guard let window = NSApp.keyWindow ?? NSApp.mainWindow else {
+            return mapResponse(alert.runModal())
+        }
+        return await withCheckedContinuation { continuation in
+            alert.beginSheetModal(for: window) { response in
+                continuation.resume(returning: mapResponse(response))
+            }
+        }
+    }
+
+    /// Reads each relinked file whole, one at a time in the background, to confirm it is the
+    /// video's content; a file that isn't is unlinked again.
+    private func verifyRelinkedCopies(_ copies: [RelinkedCopy]) {
+        pendingRelinkVerifications += copies
+        guard relinkVerificationTask == nil, pendingRelinkVerifications.isEmpty == false else { return }
+        relinkVerificationTask = Task(priority: .utility) { [weak self] in
+            await self?.runRelinkVerifications()
+        }
+    }
+
+    private func runRelinkVerifications() async {
+        while pendingRelinkVerifications.isEmpty == false, Task.isCancelled == false {
+            let copy = pendingRelinkVerifications.removeFirst()
+            let fingerprint = try? await Task.detached(priority: .utility) {
+                try contentFingerprint(for: copy.fileURL)
+            }.value
+            // A file that can't be read now is left as it is, like any copy.
+            guard let fingerprint else { continue }
+            do {
+                let settlement = try await database.settleRelinkedCopy(
+                    videoID: copy.videoID, sourceID: copy.sourceID,
+                    relativePath: copy.relativePath, fingerprint: fingerprint
+                )
+                if settlement == .unlinked {
+                    relinkVerificationUnlinkedCount += 1
+                    relinkVerificationUnlinkedSourceIDs.insert(copy.sourceID)
+                }
+            } catch {
+                AppLogger.database.error(
+                    "Relinked copy check failed with category: \(String(describing: type(of: error)), privacy: .public)"
+                )
+            }
+        }
+        let unlinked = relinkVerificationUnlinkedCount
+        let unlinkedSourceIDs = relinkVerificationUnlinkedSourceIDs
+        relinkVerificationUnlinkedCount = 0
+        relinkVerificationUnlinkedSourceIDs = []
+        relinkVerificationTask = nil
+        guard unlinked > 0 else { return }
+        do {
+            // A folder left with none of its files relinked keeps no access.
+            let removedSourceIDs = try await database.removeUnreferencedSourceAuthorizations(
+                candidateIDs: Array(unlinkedSourceIDs)
+            )
+            removedSourceIDs.forEach(disconnectSource)
+            try await refreshResolvedVideoURLs()
+            try await refreshVisibleVideosNow()
+        } catch {
+            AppLogger.database.error(
+                "Relinked copy refresh failed with category: \(String(describing: type(of: error)), privacy: .public)"
+            )
+        }
+        onOperationStatusChanged?(.folderRelinkUnlinked(count: unlinked))
     }
 
     private func showExistingRelinkResult(existingVideoID: String) async {
@@ -4036,6 +4383,10 @@ final class LibraryAccessCoordinator {
                 )
                 try Task.checkCancellation()
                 let videos = presentedVideos(records)
+                var folders: [String: VideoAddedFolder] = [:]
+                if filter == .unavailable { folders = await addedFolders(of: videos) }
+                try Task.checkCancellation()
+                addedFolderByVideoID = folders
                 onVideosChanged?(
                     filter == .unavailable
                         ? orderedUnavailableVideos(videos)
@@ -4153,12 +4504,39 @@ final class LibraryAccessCoordinator {
             )
         )
         let videos = presentedVideos(records)
+        var folders: [String: VideoAddedFolder] = [:]
+        if filter == .unavailable { folders = await addedFolders(of: videos) }
+        addedFolderByVideoID = folders
         onVideosChanged?(
             filter == .unavailable
                 ? orderedUnavailableVideos(videos)
                 : videos,
             generation
         )
+    }
+
+    /// The folder each unavailable video was added from, so Unavailable Videos can group them by it.
+    func addedFolder(for video: VideoRecord) -> VideoAddedFolder? {
+        addedFolderByVideoID[video.id]
+    }
+
+    /// Grouping only: when the folders can't be read, the videos still show, under Unknown Folder.
+    private func addedFolders(of videos: [VideoRecord]) async -> [String: VideoAddedFolder] {
+        let unavailable = videos.filter { $0.availability != .available }
+        guard unavailable.isEmpty == false else { return [:] }
+        let locations: [VideoLocationRecord]
+        do {
+            locations = try await database.fetchVideoLocations(includeUnavailable: true)
+        } catch {
+            AppLogger.database.error(
+                "Added folder lookup failed with category: \(String(describing: type(of: error)), privacy: .public)"
+            )
+            return [:]
+        }
+        let sourceURLs = knownSourceURLs
+        return await Task.detached(priority: .userInitiated) {
+            Self.addedFolders(for: unavailable, locations: locations, sourceURLs: sourceURLs)
+        }.value
     }
 
     private func refreshRecoveryCandidates() async throws {
@@ -4511,7 +4889,6 @@ struct RecoveryStatus: Equatable {
     var total = 0
     var completed = 0
     var deferred = 0
-    var showEntry = false
     var canStart = true
     var message: String?
 }
