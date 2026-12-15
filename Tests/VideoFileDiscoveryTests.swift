@@ -19,14 +19,14 @@ final class VideoFileDiscoveryTests: XCTestCase {
                 FolderRelinkTarget(videoID: "gone", lastKnownPath: "/Volumes/A/Gone.mp4", fileSize: 1),
                 FolderRelinkTarget(videoID: "first-twin", lastKnownPath: "/Volumes/A/p/Same.mp4", fileSize: 3),
                 FolderRelinkTarget(videoID: "second-twin", lastKnownPath: "/Volumes/A/q/Same.mp4", fileSize: 3),
-                FolderRelinkTarget(videoID: "either", lastKnownPath: "/Volumes/A/Dup.mp4", fileSize: 2),
+                FolderRelinkTarget(videoID: "either", lastKnownPath: "/Volumes/Drive/Dup.mp4", fileSize: 2),
                 FolderRelinkTarget(videoID: "case", lastKnownPath: "/Volumes/A/CLIP2.MP4", fileSize: 4),
             ],
             candidates: [
                 file("Shoot/Day1/Clip.mp4", 10), file("Shoot/Day2/Clip.mp4", 10),
                 file("Other.mov", 6),
                 file("r/Same.mp4", 3),
-                file("a/Dup.mp4", 2), file("b/Dup.mp4", 2),
+                file("x/Dup.mp4", 2), file("y/Dup.mp4", 2),
                 file("Cards/clip2.mp4", 4),
             ]
         )
