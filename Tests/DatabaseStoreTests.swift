@@ -2582,7 +2582,7 @@ final class DatabaseStoreTests: XCTestCase {
         let mismatched = makeDiscoveredVideo(path: "test.m4v", size: 10, contentFingerprint: Data([4]))
         let imported = try await store.importVideos(sourceID: "synthetic", discoveredVideos: [exact])
         let record = try XCTUnwrap(imported.importedVideos.first)
-        try await store.protectRecoveryLocations(videoIDs: [record.id])
+        try await store.protectLostLocations(try await store.fetchVideoLocations(videoID: record.id))
         let locked = record.withAvailability(.unavailable, unavailableReason: .accessLost)
         XCTAssertEqual(locked.accessPresentation, .accessNeedsVerification)
         XCTAssertEqual(locked.accessPresentation.symbol, "exclamationmark.circle")
@@ -2619,14 +2619,14 @@ final class DatabaseStoreTests: XCTestCase {
         _ = try await store.updateMediaInfo(videoID: record.id, result: MediaProcessingResult(
             duration: nil, width: 64, height: 64, thumbnailID: "retained",
             metadataStatus: .completed, thumbnailStatus: .completed, contentFingerprint: fingerprint))
-        try await store.protectRecoveryLocations(videoIDs: [record.id])
-        let grant = makeSource(id: "new", name: "Ancestor")
+        try await store.protectLostLocations(try await store.fetchVideoLocations(videoID: record.id))
+        try await store.saveSourceAuthorization(makeSource(id: "new", name: "Ancestor"))
         let wrongPath = try await store.restoreOriginalPathAccess(videoID: record.id, recordedPath: "/other/test.m4v",
-            relativePath: "test.m4v", toSourceID: "new", authorization: grant)
+            relativePath: "test.m4v", toSourceID: "new")
         XCTAssertFalse(wrongPath)
         for _ in 0...1 {
             let restored = try await store.restoreOriginalPathAccess(videoID: record.id, recordedPath: path,
-                relativePath: "nested/test.m4v", toSourceID: "new", authorization: grant)
+                relativePath: "nested/test.m4v", toSourceID: "new")
             XCTAssertTrue(restored)
         }
         let observed = try await store.fetchVideo(id: record.id)
@@ -2650,7 +2650,7 @@ final class DatabaseStoreTests: XCTestCase {
             fileResourceIdentifier: nil, finderTags: [], lastKnownPath: path)
         let imported = try await store.importVideos(sourceID: "file", discoveredVideos: [input])
         let video = try XCTUnwrap(imported.importedVideos.first)
-        try await store.protectRecoveryLocations(videoIDs: [video.id])
+        try await store.protectLostLocations(try await store.fetchVideoLocations(videoID: video.id))
         let unspecified = try await store.restoreOriginalPathAccess(videoID: video.id, recordedPath: path,
             relativePath: "", toSourceID: "file")
         XCTAssertFalse(unspecified)

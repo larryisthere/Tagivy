@@ -1988,22 +1988,6 @@ actor DatabaseStore {
         } catch { try? execute("ROLLBACK"); throw error }
     }
 
-    func protectRecoveryLocations(videoIDs: [String]) throws {
-        try prepareIfNeeded()
-        try execute("BEGIN IMMEDIATE")
-        do {
-            let statement = try prepare("UPDATE video_locations SET requires_recovery_verification = 1 WHERE video_id = ?")
-            defer { sqlite3_finalize(statement) }
-            for id in videoIDs {
-                sqlite3_reset(statement)
-                sqlite3_clear_bindings(statement)
-                bindText(id, to: 1, in: statement)
-                guard sqlite3_step(statement) == SQLITE_DONE else { throw DatabaseError.statementFailed }
-            }
-            try execute("COMMIT")
-        } catch { try? execute("ROLLBACK"); throw error }
-    }
-
     // Move only one live, existing location within its original source.
     // Event inode alone cannot authorize the write; require the stored opaque file and volume identity.
     func moveIndexedVideoLocation(_ old: VideoLocationRecord, to path: String, relativePath: String,
@@ -2090,7 +2074,7 @@ actor DatabaseStore {
     // and must never refresh identity, content fingerprint, metadata or tags.
     func restoreOriginalPathAccess(
         videoID: String, recordedPath: String, relativePath: String, toSourceID: String,
-        authorizedFilePath: String? = nil, authorization: SourceAuthorizationRecord? = nil, verifiedAt: Date = Date()
+        authorizedFilePath: String? = nil, verifiedAt: Date = Date()
     ) throws -> Bool {
         try prepareIfNeeded()
         try Task.checkCancellation()
@@ -2099,15 +2083,13 @@ actor DatabaseStore {
             let matchesScope = relativePath.isEmpty ? authorizedFilePath == recordedPath :
                 authorizedFilePath == nil && !relativePath.hasPrefix("/") &&
                 !relativePath.split(separator: "/").contains("..") && recordedPath.hasSuffix("/" + relativePath)
-            guard let video = try fetchVideo(id: videoID), recordedPath.hasPrefix("/"), matchesScope,
-                  authorization == nil || (authorization?.id == toSourceID && authorization?.libraryID == video.libraryID)
+            guard try fetchVideo(id: videoID) != nil, recordedPath.hasPrefix("/"), matchesScope
             else { try execute("ROLLBACK"); return false }
             let original = try prepare("SELECT 1 FROM video_locations WHERE video_id = ? AND last_known_path = ? LIMIT 1")
             defer { sqlite3_finalize(original) }
             bindText(videoID, to: 1, in: original)
             bindText(recordedPath, to: 2, in: original)
             guard sqlite3_step(original) == SQLITE_ROW else { try execute("ROLLBACK"); return false }
-            if let authorization { try saveSourceAuthorization(authorization) }
             let repair = try prepare("""
                 INSERT INTO video_locations
                 (video_id, source_id, relative_path, fallback_path_key, last_known_path,
