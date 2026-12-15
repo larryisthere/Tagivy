@@ -343,6 +343,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         collectionView.onSelectionGesture = { [weak self] indexPath, modifiers in
             self?.handleSelectionGesture(at: indexPath, modifiers: modifiers) ?? false
         }
+        collectionView.onClickEnded = { [weak self] in
+            self?.finishNarrowingClick()
+        }
         collectionView.onRemoveSelection = { [weak self] in
             self?.requestRemoveSelectedVideos()
         }
@@ -1337,8 +1340,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         notifySelectionChanged()
     }
 
-    /// Arrow keys move the selection inside the collection view: a plain arrow starts a new range from
-    /// the video it lands on, and Shift-arrow moves the range's far end away from any lead set earlier.
+    /// Plain arrow keys move the selection inside the collection view, and the video they land on
+    /// starts a new range.
     private func noteKeyboardSelectionChange(selected indexPaths: Set<IndexPath>) {
         guard let event = NSApp.currentEvent, event.type == .keyDown else { return }
         if event.modifierFlags.contains(.shift) == false,
@@ -1818,8 +1821,16 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         return true
     }
 
-    /// Shift with Home, End, Page Up or Page Down: selects from the anchor to the first or last video,
-    /// or moves the far end of the range by a page, as Shift-click would.
+    /// A plain click on one of several selected videos leaves only that video selected once the button
+    /// comes up without a drag, as in Finder.
+    private func finishNarrowingClick() {
+        guard selectionBeforeClickNarrowed != nil else { return }
+        selectionBeforeClickNarrowed = nil
+        syncCollectionSelectionFromIDs()
+    }
+
+    /// Shift with an arrow key, Home, End, Page Up or Page Down: moves the far end of the range from the
+    /// anchor by one video, a row or a page, or to the first or last video, as Shift-click would.
     private func extendSelection(_ key: VideoGridScrollKey) {
         let visibleIndexPaths = visibleItemIndexPaths()
         guard visibleIndexPaths.isEmpty == false else { return }
@@ -1829,8 +1840,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         let anchorPosition = position(selectionAnchorVideoID)
             ?? visibleIndexPaths.firstIndex { collectionView.selectionIndexPaths.contains($0) }
-        // Shift-arrow keys grow the range inside the collection view, so without a lead of our own the
-        // far end of the selected run that holds the anchor is where the range last grew to.
+        // Without a lead of our own, as after a selection rectangle, the far end of the selected run
+        // that holds the anchor is where the range last grew to.
         let leadPosition = position(selectionLeadVideoID) ?? anchorPosition.map { anchor -> Int in
             let isSelected = { (index: Int) in
                 self.collectionView.selectionIndexPaths.contains(visibleIndexPaths[index])
@@ -2804,6 +2815,8 @@ private final class VideoCollectionView: NSCollectionView {
     var onContextMenuItem: ((IndexPath) -> NSMenu?)?
     var onPreviewSelection: (() -> Void)?
     var onSelectionGesture: ((IndexPath?, NSEvent.ModifierFlags) -> Bool)?
+    /// The mouse button came up after a click on the grid.
+    var onClickEnded: (() -> Void)?
     var onRemoveSelection: (() -> Void)?
     /// Delete or Forward Delete without modifiers; returns whether it was used.
     var onDeleteKey: (() -> Bool)?
@@ -2895,6 +2908,14 @@ private final class VideoCollectionView: NSCollectionView {
         onSelectAll()
     }
 
+    /// Only an item's picture and name count as the item; the room around them is the grid's empty
+    /// space, as in Finder, so a click there deselects or starts a selection rectangle.
+    override func indexPathForItem(at point: NSPoint) -> IndexPath? {
+        guard let indexPath = super.indexPathForItem(at: point) else { return nil }
+        guard let item = item(at: indexPath) as? VideoCollectionViewItem else { return indexPath }
+        return item.contentContains(item.view.convert(point, from: self)) ? indexPath : nil
+    }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let indexPath = indexPathForItem(at: point)
@@ -2903,9 +2924,16 @@ private final class VideoCollectionView: NSCollectionView {
             return
         }
         super.mouseDown(with: event)
+        // The collection view may follow the click until the button comes up.
+        if NSEvent.pressedMouseButtons & 1 == 0 { onClickEnded?() }
         guard event.clickCount == 2 else { return }
         guard let indexPath else { return }
         onDoubleClickItem?(indexPath)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        onClickEnded?()
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -3233,6 +3261,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
 
     override func loadView() {
         let container = VideoCollectionItemView()
+        container.contentContains = { [weak self] point in self?.contentContains(point) ?? false }
         container.wantsLayer = true
 
         thumbnailView.translatesAutoresizingMaskIntoConstraints = false
@@ -3417,6 +3446,11 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
             SharpThumbnails.remember(image, for: key)
             thumbnailView.setImage(image, reveal: .immediate)
         }
+    }
+
+    /// Whether `point`, in the item's view, is on its picture or on its name.
+    func contentContains(_ point: NSPoint) -> Bool {
+        thumbnailView.frame.contains(point) || (showsFileNames && filenamePillView.frame.contains(point))
     }
 
     private func updateSelectionAppearance() {
@@ -3838,6 +3872,14 @@ private final class VideoCollectionItemView: NSView {
     /// Laid out from the top, like the grid, so a zoom can resize the cell from its top-left corner
     /// while the picture and labels stay put.
     override var isFlipped: Bool { true }
+
+    /// Whether a point in this view is on the item's picture or name; elsewhere the grid takes the click.
+    var contentContains: ((NSPoint) -> Bool)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let contentContains, contentContains(convert(point, from: superview)) == false { return nil }
+        return super.hitTest(point)
+    }
 
     /// Keeps a dragged item in place. NSCollectionView otherwise fades the source items out while
     /// they are dragged and back in on drop, which reads as reordering, and the grid does not reorder.
