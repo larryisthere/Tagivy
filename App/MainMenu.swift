@@ -530,17 +530,26 @@ enum SidebarRenameKey {
 }
 
 /// Home, End, Page Up and Page Down scroll the grid without changing the selection, as in Finder.
-/// With Shift they extend the selection instead, to the first or last video or by a page.
+/// With Shift they extend the selection instead, to the first or last video or by a page, as Shift
+/// with an arrow key does by one video or one row, so every Shift key grows the same range.
 enum VideoGridScrollKey: Equatable {
     case top
     case bottom
     case pageUp
     case pageDown
+    case left
+    case right
+    case up
+    case down
 
     static let homeKeyCode: UInt16 = 115
     static let pageUpKeyCode: UInt16 = 116
     static let endKeyCode: UInt16 = 119
     static let pageDownKeyCode: UInt16 = 121
+    static let leftArrowKeyCode: UInt16 = 123
+    static let rightArrowKeyCode: UInt16 = 124
+    static let downArrowKeyCode: UInt16 = 125
+    static let upArrowKeyCode: UInt16 = 126
 
     init?(_ event: NSEvent) {
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return nil }
@@ -549,7 +558,15 @@ enum VideoGridScrollKey: Equatable {
 
     static func selectionExtension(_ event: NSEvent) -> VideoGridScrollKey? {
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift else { return nil }
-        return VideoGridScrollKey(keyDown: event)
+        if let key = VideoGridScrollKey(keyDown: event) { return key }
+        guard event.type == .keyDown else { return nil }
+        switch event.keyCode {
+        case leftArrowKeyCode: return .left
+        case rightArrowKeyCode: return .right
+        case upArrowKeyCode: return .up
+        case downArrowKeyCode: return .down
+        default: return nil
+        }
     }
 
     private init?(keyDown event: NSEvent) {
@@ -573,26 +590,31 @@ enum VideoGridScrollKey: Equatable {
         case .bottom: target = maximum
         case .pageUp: target = current - page
         case .pageDown: target = current + page
+        case .left, .right, .up, .down: target = current
         }
         return min(max(target, 0), maximum)
     }
 
     /// The position, among `frames` in grid order, that Shift with this key extends the selection
-    /// to from the video at `lead`: the first or last video, or the one about a page above or below
-    /// in the same column.
+    /// to from the video at `lead`: the first or last video, the one before or after it, or the one
+    /// a row or about a page above or below in the same column.
     func selectionTarget(from lead: Int, frames: [NSRect], pageHeight: CGFloat) -> Int? {
         guard frames.indices.contains(lead) else { return nil }
         switch self {
         case .top: return 0
         case .bottom: return frames.count - 1
-        case .pageUp, .pageDown:
+        case .left: return max(lead - 1, 0)
+        case .right: return min(lead + 1, frames.count - 1)
+        case .pageUp, .pageDown, .up, .down:
             let leadFrame = frames[lead]
-            let targetY = self == .pageDown ? leadFrame.midY + pageHeight : leadFrame.midY - pageHeight
+            let distance = self == .pageUp || self == .pageDown ? pageHeight : 0
+            let goesDown = self == .pageDown || self == .down
+            let targetY = goesDown ? leadFrame.midY + distance : leadFrame.midY - distance
             // The row nearest the target height without going past it, at least one row on; then the
             // nearest column in it. At the first or last row the lead stays where it is.
             let rowYs = Set(frames.map(\.midY))
             let rowY: CGFloat
-            if self == .pageDown {
+            if goesDown {
                 let below = rowYs.filter { $0 > leadFrame.midY }
                 rowY = below.filter { $0 <= targetY }.max() ?? below.min() ?? leadFrame.midY
             } else {
