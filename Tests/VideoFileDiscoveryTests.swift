@@ -71,6 +71,16 @@ final class VideoFileDiscoveryTests: XCTestCase {
         ])
         XCTAssertEqual(folders["in-folder"]?.title, "Drive A › Shoot")
         XCTAssertEqual(VideoAddedFolder(path: "/Library/Clips").title, "Library › Clips")
+        XCTAssertEqual(VideoAddedFolder(path: "/Volumes/Drive A/.Trashes/501/Shoot").title, "Drive A › Trash › Shoot")
+        XCTAssertEqual(VideoAddedFolder(path: "/Volumes/Drive A/.Trashes/501").title, "Drive A › Trash")
+        let home = String(cString: try XCTUnwrap(getpwuid(getuid())).pointee.pw_dir)
+        XCTAssertEqual(VideoAddedFolder(path: home + "/Movies/Shoot").title, "~ › Movies › Shoot")
+        XCTAssertEqual(VideoAddedFolder(path: home + "/.Trash/Shoot").title, "Trash › Shoot")
+        XCTAssertEqual(VideoAddedFolder(path: home + "/Library/Mobile Documents/.Trash/Shoot").title, "Trash › Shoot")
+        XCTAssertEqual(
+            VideoAddedFolder(path: home + "/Library/Mobile Documents/com~apple~CloudDocs/Clips/Day 1").title,
+            "iCloud Drive › Clips › Day 1"
+        )
     }
 
     @MainActor

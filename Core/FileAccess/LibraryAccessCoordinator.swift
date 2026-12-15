@@ -381,19 +381,28 @@ struct VideoAddedFolder: Equatable, Sendable {
 
     var title: String {
         let components = path.split(separator: "/").map(String.init)
+        if let trash = components.lastIndex(where: { $0 == ".Trash" || $0 == ".Trashes" }) {
+            // A volume's Trash keeps each user's items in a folder named by user ID.
+            let inside = components[(trash + 1)...].dropFirst(components[trash] == ".Trashes" ? 1 : 0)
+            let trashTitle = String(localized: "unavailable.group.trash", defaultValue: "Trash")
+            let drive = components.first == "Volumes" && trash > 1 ? [components[1]] : []
+            return (drive + [trashTitle] + inside).joined(separator: " › ")
+        }
         if components.first == "Volumes", components.count >= 2 {
             return components.dropFirst().joined(separator: " › ")
         }
         if let home = Self.homeComponents, components.starts(with: home) {
-            let rest = components.dropFirst(home.count)
-            if rest.first == ".Trash" {
-                return ([String(localized: "unavailable.group.trash", defaultValue: "Trash")] + rest.dropFirst())
-                    .joined(separator: " › ")
+            let rest = Array(components.dropFirst(home.count))
+            if rest.starts(with: Self.iCloudDriveComponents) {
+                return ([String(localized: "unavailable.group.iCloudDrive", defaultValue: "iCloud Drive")]
+                    + rest.dropFirst(Self.iCloudDriveComponents.count)).joined(separator: " › ")
             }
             return (["~"] + rest).joined(separator: " › ")
         }
         return components.isEmpty ? "/" : components.joined(separator: " › ")
     }
+
+    private static let iCloudDriveComponents = ["Library", "Mobile Documents", "com~apple~CloudDocs"]
 
     /// The user's real home folder; inside the sandbox NSHomeDirectory() is the app's container.
     private static let homeComponents: [String]? = getpwuid(getuid()).flatMap { entry in

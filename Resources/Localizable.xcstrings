@@ -1,6 +1,7 @@
 {
   "sourceLanguage" : "en",
   "strings" : {
+    "unavailable.group.iCloudDrive" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "iCloud Drive" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "iCloud Drive" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "iCloud 云盘" } } } },
     "unavailable.group.trash" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Trash" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ゴミ箱" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "废纸篓" } } } },
     "unavailable.group.unknownFolder" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Unknown Folder" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "不明なフォルダ" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "未知文件夹" } } } },
     "unavailable.group.relink.help" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Relink the videos in this group." } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "このグループのビデオを再リンクします。" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "重新链接这一组中的视频。" } } } },
