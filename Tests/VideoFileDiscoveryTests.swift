@@ -3,6 +3,58 @@ import XCTest
 @testable import Tagivy
 
 final class VideoFileDiscoveryTests: XCTestCase {
+    func testFolderRelinkFindsEachVideoByNameSizeAndTheFoldersAroundIt() {
+        func file(_ path: String, _ size: Int64) -> DiscoveredVideo {
+            DiscoveredVideo(
+                relativePath: path, filename: URL(fileURLWithPath: path).lastPathComponent,
+                fileExtension: URL(fileURLWithPath: path).pathExtension.lowercased(), fileSize: size,
+                creationDate: nil, modificationDate: nil, volumeIdentifier: nil, fileResourceIdentifier: nil,
+                finderTags: []
+            )
+        }
+        let plan = FolderRelinkPlan(
+            targets: [
+                FolderRelinkTarget(videoID: "day1", lastKnownPath: "/Volumes/A/Shoot/Day1/Clip.mp4", fileSize: 10),
+                FolderRelinkTarget(videoID: "resized", lastKnownPath: "/Volumes/A/Other.mov", fileSize: 5),
+                FolderRelinkTarget(videoID: "gone", lastKnownPath: "/Volumes/A/Gone.mp4", fileSize: 1),
+                FolderRelinkTarget(videoID: "first-twin", lastKnownPath: "/Volumes/A/p/Same.mp4", fileSize: 3),
+                FolderRelinkTarget(videoID: "second-twin", lastKnownPath: "/Volumes/A/q/Same.mp4", fileSize: 3),
+                FolderRelinkTarget(videoID: "either", lastKnownPath: "/Volumes/A/Dup.mp4", fileSize: 2),
+                FolderRelinkTarget(videoID: "case", lastKnownPath: "/Volumes/A/CLIP2.MP4", fileSize: 4),
+            ],
+            candidates: [
+                file("Shoot/Day1/Clip.mp4", 10), file("Shoot/Day2/Clip.mp4", 10),
+                file("Other.mov", 6),
+                file("r/Same.mp4", 3),
+                file("a/Dup.mp4", 2), file("b/Dup.mp4", 2),
+                file("Cards/clip2.mp4", 4),
+            ]
+        )
+
+        XCTAssertEqual(plan.matches.mapValues(\.relativePath), [
+            "day1": "Shoot/Day1/Clip.mp4",
+            "case": "Cards/clip2.mp4",
+        ])
+        XCTAssertEqual(plan.differentSizeVideoIDs, ["resized"])
+        // Equally likely files are left for the person to relink one at a time.
+        XCTAssertEqual(plan.notFoundVideoIDs, ["gone", "first-twin", "second-twin", "either"])
+    }
+
+    func testFolderRelinkLooksForAVideoWhereItsPrimaryCopyLastWas() {
+        let video = VideoRecord(
+            id: "video", libraryID: LibraryRecord.primaryID, relativePath: "Clip.mp4", filename: "Clip.mp4",
+            fileExtension: "mp4", fileSize: 7, creationDate: nil, modificationDate: nil, duration: nil,
+            width: nil, height: nil, thumbnailID: nil, metadataStatus: .completed, thumbnailStatus: .completed,
+            firstIndexedAt: Date(), availability: .offline
+        )
+        let targets = LibraryAccessCoordinator.folderRelinkTargets(for: [video], locations: [
+            VideoLocationRecord(videoID: "video", sourceID: "b", relativePath: "Clip.mp4", lastKnownPath: "/Volumes/B/Clip.mp4"),
+            VideoLocationRecord(videoID: "video", sourceID: "a", relativePath: "Clip.mp4", lastKnownPath: "/Volumes/A/Shoot/Clip.mp4", isPrimary: true),
+        ])
+
+        XCTAssertEqual(targets, [FolderRelinkTarget(videoID: "video", lastKnownPath: "/Volumes/A/Shoot/Clip.mp4", fileSize: 7)])
+    }
+
     func testDiscoveryFindsSupportedVideosAndSkipsExcludedLocations() throws {
         let fixture = try DiscoveryFixture()
         defer { fixture.remove() }

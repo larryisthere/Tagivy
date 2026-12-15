@@ -2199,6 +2199,104 @@ actor DatabaseStore {
         return restored
     }
 
+    /// Files of the chosen folder already in the library as some video's copy, by their path in
+    /// the folder, with that video's ID.
+    func indexedVideoIDs(for videos: [DiscoveredVideo], sourceID: String) throws -> [String: String] {
+        try prepareIfNeeded()
+        var owners: [String: String] = [:]
+        for video in videos {
+            if let owner = try existingVideoID(for: video, sourceID: sourceID) {
+                owners[video.relativePath] = owner
+            }
+        }
+        return owners
+    }
+
+    /// Points each video at the file found for it in one folder, all at once, and makes that file
+    /// the video's primary copy. The video keeps its tags, media and fingerprint, and the copies it
+    /// had stay until the new file's content is confirmed. A file the library already has as
+    /// another video is left alone. Returns the videos relinked.
+    func relinkVideos(
+        _ matches: [String: DiscoveredVideo],
+        sourceAuthorization: SourceAuthorizationRecord,
+        verifiedAt: Date = Date()
+    ) throws -> [String] {
+        try prepareIfNeeded()
+        try execute("BEGIN IMMEDIATE")
+        do {
+            try saveSourceAuthorization(sourceAuthorization)
+            let sourceID = sourceAuthorization.id
+            var relinked: [String] = []
+            let available = try prepare(
+                "UPDATE videos SET availability_status = 'available', invalidated_at = NULL, updated_at = ? WHERE id = ?"
+            )
+            defer { sqlite3_finalize(available) }
+            for (videoID, video) in matches.sorted(by: { $0.key < $1.key }) {
+                try Task.checkCancellation()
+                guard try fetchVideo(id: videoID) != nil else { continue }
+                if let owner = try existingVideoID(for: video, sourceID: sourceID), owner != videoID { continue }
+                try upsertLocation(videoID: videoID, sourceID: sourceID, video: video, verifiedAt: verifiedAt)
+                try markPrimaryLocation(videoID: videoID, sourceID: sourceID, relativePath: video.relativePath)
+                try adoptPrimaryLocationFileFacts(videoID: videoID)
+                sqlite3_reset(available)
+                sqlite3_clear_bindings(available)
+                sqlite3_bind_double(available, 1, verifiedAt.timeIntervalSince1970)
+                bindText(videoID, to: 2, in: available)
+                guard sqlite3_step(available) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+                relinked.append(videoID)
+            }
+            try execute("COMMIT")
+            return relinked
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
+    /// Settles a copy a folder relink chose by name: when its content is the video's, the copies
+    /// confirmed gone are dropped; when it isn't, the copy is forgotten and the video goes back to
+    /// the copies it had. A video Tagivy hadn't read yet takes the copy's fingerprint. Returns
+    /// whether the copy was kept.
+    @discardableResult
+    func settleRelinkedCopy(videoID: String, sourceID: String, relativePath: String, fingerprint: Data) throws -> Bool {
+        try prepareIfNeeded()
+        try execute("BEGIN IMMEDIATE")
+        do {
+            guard let video = try fetchVideo(id: videoID),
+                  try locationExists(videoID: videoID, sourceID: sourceID, relativePath: relativePath) else {
+                try execute("ROLLBACK")
+                return false
+            }
+            if let recorded = video.contentFingerprint, recorded != fingerprint {
+                let kept = try removeLocationInTransaction(videoID: videoID, sourceID: sourceID, relativePath: relativePath)
+                try execute(kept ? "COMMIT" : "ROLLBACK")
+                return false
+            }
+            if video.contentFingerprint == nil {
+                let store = try prepare("UPDATE videos SET content_fingerprint = ? WHERE id = ? AND content_fingerprint IS NULL")
+                defer { sqlite3_finalize(store) }
+                bindData(fingerprint, to: 1, in: store)
+                bindText(videoID, to: 2, in: store)
+                guard sqlite3_step(store) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+            }
+            let dropMissing = try prepare("""
+                DELETE FROM video_locations
+                WHERE video_id = ? AND is_available = 0 AND requires_recovery_verification = 0
+                  AND NOT (source_id = ? AND relative_path = ?)
+                """)
+            defer { sqlite3_finalize(dropMissing) }
+            bindText(videoID, to: 1, in: dropMissing)
+            bindText(sourceID, to: 2, in: dropMissing)
+            bindText(relativePath, to: 3, in: dropMissing)
+            guard sqlite3_step(dropMissing) == SQLITE_DONE else { throw DatabaseError.statementFailed }
+            try execute("COMMIT")
+            return true
+        } catch {
+            try? execute("ROLLBACK")
+            throw error
+        }
+    }
+
     private func markPrimaryLocation(videoID: String, sourceID: String, relativePath: String) throws {
         let statement = try prepare(
             """
@@ -2239,71 +2337,74 @@ actor DatabaseStore {
         try prepareIfNeeded()
         try execute("BEGIN IMMEDIATE")
         do {
-            let lookup = try prepare(
-                """
-                SELECT last_known_path FROM video_locations
-                WHERE video_id = ? AND source_id = ? AND relative_path = ?
-                """
-            )
-            bindText(videoID, to: 1, in: lookup)
-            bindText(sourceID, to: 2, in: lookup)
-            bindText(relativePath, to: 3, in: lookup)
-            guard sqlite3_step(lookup) == SQLITE_ROW else {
-                sqlite3_finalize(lookup)
-                try execute("ROLLBACK")
-                return false
-            }
-            let path = text(at: 0, in: lookup)
-            sqlite3_finalize(lookup)
-
-            let delete = try prepare(
-                """
-                DELETE FROM video_locations
-                WHERE video_id = ? AND ((source_id = ? AND relative_path = ?) OR last_known_path = ?)
-                """
-            )
-            bindText(videoID, to: 1, in: delete)
-            bindText(sourceID, to: 2, in: delete)
-            bindText(relativePath, to: 3, in: delete)
-            bindOptionalText(path, to: 4, in: delete)
-            guard sqlite3_step(delete) == SQLITE_DONE else {
-                sqlite3_finalize(delete)
-                throw DatabaseError.statementFailed
-            }
-            sqlite3_finalize(delete)
-
-            let remaining = try prepare("SELECT COUNT(*) FROM video_locations WHERE video_id = ?")
-            bindText(videoID, to: 1, in: remaining)
-            let remainingCount = sqlite3_step(remaining) == SQLITE_ROW ? sqlite3_column_int(remaining, 0) : 0
-            sqlite3_finalize(remaining)
-            guard remainingCount > 0 else {
-                try execute("ROLLBACK")
-                return false
-            }
-            if try primaryLocation(videoID: videoID) == nil {
-                let promote = try prepare(
-                    """
-                    UPDATE video_locations SET is_primary = 1 WHERE rowid = (
-                        SELECT rowid FROM video_locations WHERE video_id = ?
-                        ORDER BY is_available DESC, last_verified_at DESC LIMIT 1
-                    )
-                    """
-                )
-                bindText(videoID, to: 1, in: promote)
-                guard sqlite3_step(promote) == SQLITE_DONE else {
-                    sqlite3_finalize(promote)
-                    throw DatabaseError.statementFailed
-                }
-                sqlite3_finalize(promote)
-                try adoptPrimaryLocationFileFacts(videoID: videoID)
-            }
-            try markMissingIfUnlocated(videoID: videoID, at: Date())
-            try execute("COMMIT")
-            return true
+            let removed = try removeLocationInTransaction(videoID: videoID, sourceID: sourceID, relativePath: relativePath)
+            try execute(removed ? "COMMIT" : "ROLLBACK")
+            return removed
         } catch {
             try? execute("ROLLBACK")
             throw error
         }
+    }
+
+    /// Removes the copy inside the caller's transaction. False when there is no such copy or it is
+    /// the video's last one; the caller then rolls back.
+    private func removeLocationInTransaction(videoID: String, sourceID: String, relativePath: String) throws -> Bool {
+        let lookup = try prepare(
+            """
+            SELECT last_known_path FROM video_locations
+            WHERE video_id = ? AND source_id = ? AND relative_path = ?
+            """
+        )
+        bindText(videoID, to: 1, in: lookup)
+        bindText(sourceID, to: 2, in: lookup)
+        bindText(relativePath, to: 3, in: lookup)
+        guard sqlite3_step(lookup) == SQLITE_ROW else {
+            sqlite3_finalize(lookup)
+            return false
+        }
+        let path = text(at: 0, in: lookup)
+        sqlite3_finalize(lookup)
+
+        let delete = try prepare(
+            """
+            DELETE FROM video_locations
+            WHERE video_id = ? AND ((source_id = ? AND relative_path = ?) OR last_known_path = ?)
+            """
+        )
+        bindText(videoID, to: 1, in: delete)
+        bindText(sourceID, to: 2, in: delete)
+        bindText(relativePath, to: 3, in: delete)
+        bindOptionalText(path, to: 4, in: delete)
+        guard sqlite3_step(delete) == SQLITE_DONE else {
+            sqlite3_finalize(delete)
+            throw DatabaseError.statementFailed
+        }
+        sqlite3_finalize(delete)
+
+        let remaining = try prepare("SELECT COUNT(*) FROM video_locations WHERE video_id = ?")
+        bindText(videoID, to: 1, in: remaining)
+        let remainingCount = sqlite3_step(remaining) == SQLITE_ROW ? sqlite3_column_int(remaining, 0) : 0
+        sqlite3_finalize(remaining)
+        guard remainingCount > 0 else { return false }
+        if try primaryLocation(videoID: videoID) == nil {
+            let promote = try prepare(
+                """
+                UPDATE video_locations SET is_primary = 1 WHERE rowid = (
+                    SELECT rowid FROM video_locations WHERE video_id = ?
+                    ORDER BY is_available DESC, last_verified_at DESC LIMIT 1
+                )
+                """
+            )
+            bindText(videoID, to: 1, in: promote)
+            guard sqlite3_step(promote) == SQLITE_DONE else {
+                sqlite3_finalize(promote)
+                throw DatabaseError.statementFailed
+            }
+            sqlite3_finalize(promote)
+            try adoptPrimaryLocationFileFacts(videoID: videoID)
+        }
+        try markMissingIfUnlocated(videoID: videoID, at: Date())
+        return true
     }
 
     private func locationExists(videoID: String, sourceID: String, relativePath: String) throws -> Bool {

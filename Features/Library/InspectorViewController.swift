@@ -99,7 +99,7 @@ final class InspectorViewController: NSViewController {
     private let loadTagStates: ([String], @escaping ([String: TagAssignmentState]) -> Void) -> Void
     private let filePath: (VideoRecord) -> String?
     private let offlineSourceName: (VideoRecord) -> String?
-    private let onRelinkVideo: (VideoRecord) -> Void
+    private let onRelinkVideos: ([VideoRecord]) -> Void
     private let onRemoveVideos: ([String], @escaping (Bool) -> Void) -> Void
     private var selectedVideo: VideoRecord?
     private var selectedVideos: [VideoRecord] = []
@@ -130,7 +130,7 @@ final class InspectorViewController: NSViewController {
         return button
     }()
     private var browsingContext: InspectorBrowsingContext = .library
-    private var relinkingVideoID: String?
+    private var relinkingVideoIDs = Set<String>()
     var onVideoRemoved: ((Int) -> Void)?
     var onShowFormatsSettings: (() -> Void)?
     /// Reads where and with what the video was shot; nil when the file can't be read now.
@@ -189,14 +189,14 @@ final class InspectorViewController: NSViewController {
         loadTagStates: @escaping ([String], @escaping ([String: TagAssignmentState]) -> Void) -> Void,
         filePath: @escaping (VideoRecord) -> String?,
         offlineSourceName: @escaping (VideoRecord) -> String?,
-        onRelinkVideo: @escaping (VideoRecord) -> Void,
+        onRelinkVideos: @escaping ([VideoRecord]) -> Void,
         onRemoveVideos: @escaping ([String], @escaping (Bool) -> Void) -> Void
     ) {
         self.onApplyTagDraft = onApplyTagDraft
         self.loadTagStates = loadTagStates
         self.filePath = filePath
         self.offlineSourceName = offlineSourceName
-        self.onRelinkVideo = onRelinkVideo
+        self.onRelinkVideos = onRelinkVideos
         self.onRemoveVideos = onRemoveVideos
         super.init(nibName: nil, bundle: nil)
         // Installing a format extension changes whether Details asks for one.
@@ -324,9 +324,9 @@ final class InspectorViewController: NSViewController {
         scheduleInitialTagStateLoadIfNeeded()
     }
 
-    func setRelinkingVideoID(_ videoID: String?) {
-        guard relinkingVideoID != videoID else { return }
-        relinkingVideoID = videoID
+    func setRelinkingVideoIDs(_ videoIDs: Set<String>) {
+        guard relinkingVideoIDs != videoIDs else { return }
+        relinkingVideoIDs = videoIDs
         renderSelection()
     }
 
@@ -798,11 +798,11 @@ final class InspectorViewController: NSViewController {
                 videos.count
             ))
             addSecondaryText(String(
-                localized: "unavailable.resolve.selection.detail",
-                defaultValue: "Relinking requires confirming each original file individually. The current selection can only be removed in a batch."
+                localized: "unavailable.resolve.selection.relinkFolder",
+                defaultValue: "Relink finds these videos in a folder or drive you choose."
             ))
             addUnavailableSelectionCounts(videos)
-            addResolveActions(showsRelink: false)
+            addResolveActions(showsRelink: true)
             return
         }
 
@@ -833,7 +833,7 @@ final class InspectorViewController: NSViewController {
                     defaultValue: "The source is not connected"
                 )
             )])
-            addResolveActions(showsRelink: false)
+            addResolveActions(showsRelink: true)
         case .available:
             addSecondaryText(String(localized: .inspectorEmpty))
         }
@@ -883,19 +883,21 @@ final class InspectorViewController: NSViewController {
     private func addResolveActions(showsRelink: Bool) {
         var buttons: [NSButton] = []
         if showsRelink {
-            let isRelinking = selectedVideo.map { $0.id == relinkingVideoID } ?? false
+            let isRelinking = selectedVideos.contains { relinkingVideoIDs.contains($0.id) }
             let relinkButton = NSButton(
-                title: isRelinking
+                title: !isRelinking
+                    ? String(localized: "unavailable.inspector.relink", defaultValue: "Relink…")
+                    : selectedVideo != nil
                     ? String(
                         localized: "unavailable.relink.checking",
                         defaultValue: "Checking the selected file…"
                     )
-                    : String(localized: "unavailable.inspector.relink", defaultValue: "Relink…"),
+                    : String(localized: "unavailable.relinkFolder.finding", defaultValue: "Finding Videos…"),
                 target: self,
                 action: #selector(relinkSelectedVideo)
             )
             relinkButton.bezelColor = .controlAccentColor
-            relinkButton.isEnabled = isRelinking == false
+            relinkButton.isEnabled = relinkingVideoIDs.isEmpty
             buttons.append(relinkButton)
         }
         let removeButton = NSButton(
@@ -903,7 +905,7 @@ final class InspectorViewController: NSViewController {
             target: self,
             action: #selector(removeSelectedUnavailableVideos)
         )
-        removeButton.isEnabled = selectedVideos.contains { $0.id == relinkingVideoID } == false
+        removeButton.isEnabled = selectedVideos.contains { relinkingVideoIDs.contains($0.id) } == false
         buttons.append(removeButton)
         let row = NSStackView(views: buttons)
         row.orientation = .horizontal
@@ -917,10 +919,10 @@ final class InspectorViewController: NSViewController {
     }
 
     @objc private func relinkSelectedVideo() {
-        guard let selectedVideo,
-              selectedVideo.id != relinkingVideoID,
-              selectedVideo.availability == .unavailable else { return }
-        onRelinkVideo(selectedVideo)
+        let videos = selectedVideos
+        guard videos.isEmpty == false, relinkingVideoIDs.isEmpty,
+              videos.allSatisfy({ $0.availability != .available }) else { return }
+        onRelinkVideos(videos)
     }
 
     @objc private func removeSelectedUnavailableVideos() {

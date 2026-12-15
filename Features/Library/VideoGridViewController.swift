@@ -172,7 +172,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private let onOpenVideo: (VideoRecord) -> Void
     private let onRevealVideos: ([VideoRecord]) -> Void
     private let onCopyPaths: ([VideoRecord]) -> Void
-    private let onRelinkVideo: (VideoRecord) -> Void
+    private let onRelinkVideos: ([VideoRecord]) -> Void
     private let onRetryRelinkVideo: (String) -> Void
     private let onPreviewVideos: ([VideoRecord]) -> Void
     var onSelectionChanged: ([VideoRecord]) -> Void
@@ -192,7 +192,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     /// The removal notice, so it can be taken down once its removal can no longer be undone.
     private var videoRemovalNotice: TransientNotice.ID?
     private var relinkNotice: TransientNotice.ID?
-    private var relinkingVideoID: String?
+    private var relinkingVideoIDs = Set<String>()
     private var relinkBrowsingContextRevision: Int?
     private var browsingContextRevision = 0
     private var videos: [VideoRecord] = []
@@ -259,7 +259,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         onOpenVideo: @escaping (VideoRecord) -> Void,
         onRevealVideos: @escaping ([VideoRecord]) -> Void,
         onCopyPaths: @escaping ([VideoRecord]) -> Void,
-        onRelinkVideo: @escaping (VideoRecord) -> Void,
+        onRelinkVideos: @escaping ([VideoRecord]) -> Void,
         onRetryRelinkVideo: @escaping (String) -> Void,
         onPreviewVideos: @escaping ([VideoRecord]) -> Void,
         onSelectionChanged: @escaping ([VideoRecord]) -> Void,
@@ -277,7 +277,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         self.onOpenVideo = onOpenVideo
         self.onRevealVideos = onRevealVideos
         self.onCopyPaths = onCopyPaths
-        self.onRelinkVideo = onRelinkVideo
+        self.onRelinkVideos = onRelinkVideos
         self.onRetryRelinkVideo = onRetryRelinkVideo
         self.onPreviewVideos = onPreviewVideos
         self.onSelectionChanged = onSelectionChanged
@@ -764,7 +764,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     /// Relink results are one-off, so they appear as a notice that fades on its own; the import banner is left as it is.
     func setOperationStatus(_ status: LibraryOperationStatus?) {
         loadViewIfNeeded()
-        if status != nil,
+        // A content check finishing later reports wherever the person is now.
+        if let status, status.isFolderRelinkCheckResult == false,
            relinkBrowsingContextRevision != browsingContextRevision {
             return
         }
@@ -822,12 +823,39 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                     self?.onRetryRelinkVideo(videoID)
                 }
             )
+        case let .folderRelinkSucceeded(count):
+            relinkNotice = TransientNotice.show(
+                in: window,
+                title: String(localized: "unavailable.relink.succeeded", defaultValue: "Relinked"),
+                detail: String(
+                    format: String(
+                        localized: "unavailable.relinkFolder.succeeded.detail",
+                        defaultValue: "Videos accessible again: %lld"
+                    ),
+                    count
+                )
+            )
+        case let .folderRelinkUnlinked(count):
+            relinkNotice = TransientNotice.show(
+                in: window,
+                title: String(
+                    localized: "unavailable.relinkFolder.unlinked.title",
+                    defaultValue: "Some Relinked Files Were Different Videos"
+                ),
+                detail: String(
+                    format: String(
+                        localized: "unavailable.relinkFolder.unlinked.detail",
+                        defaultValue: "Unlinked again after checking their content: %lld"
+                    ),
+                    count
+                )
+            )
         }
     }
 
-    func setRelinkingVideoID(_ videoID: String?) {
-        relinkingVideoID = videoID
-        if videoID != nil {
+    func setRelinkingVideoIDs(_ videoIDs: Set<String>) {
+        relinkingVideoIDs = videoIDs
+        if videoIDs.isEmpty == false {
             relinkBrowsingContextRevision = browsingContextRevision
         } else {
             relinkBrowsingContextRevision = nil
@@ -1676,20 +1704,16 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        if selected.count == 1,
-           let video = selected.first,
-           video.availability == .unavailable {
+        if selected.isEmpty == false, selected.allSatisfy({ $0.availability != .available }) {
             let relinkItem = NSMenuItem(
-                title: String(
-                    localized: "unavailable.relink.action",
-                    defaultValue: "Relink Original…"
-                ),
-                action: #selector(relinkVideoFromContextMenu(_:)),
+                title: selected.count == 1
+                    ? String(localized: "unavailable.relink.action", defaultValue: "Relink Original…")
+                    : String(localized: "unavailable.relinkFolder.action", defaultValue: "Relink from Folder…"),
+                action: #selector(relinkVideosFromContextMenu(_:)),
                 keyEquivalent: ""
             )
             relinkItem.target = self
-            relinkItem.representedObject = video.id
-            relinkItem.isEnabled = relinkingVideoID != video.id
+            relinkItem.isEnabled = relinkingVideoIDs.isEmpty
             menu.addItem(relinkItem)
         }
         menu.addItem(makeContextMenuItem(
@@ -1890,10 +1914,10 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         copySelectedVideoFilenames()
     }
 
-    @objc private func relinkVideoFromContextMenu(_ sender: NSMenuItem) {
-        guard let video = video(from: sender),
-              video.availability == .unavailable else { return }
-        onRelinkVideo(video)
+    @objc private func relinkVideosFromContextMenu(_ sender: NSMenuItem) {
+        let selected = selectedVideos()
+        guard selected.isEmpty == false, selected.allSatisfy({ $0.availability != .available }) else { return }
+        onRelinkVideos(selected)
     }
 
     @objc private func removeVideosFromContextMenu(_ sender: NSMenuItem) {

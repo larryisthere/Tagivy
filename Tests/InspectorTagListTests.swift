@@ -76,7 +76,7 @@ final class InspectorTagListTests: XCTestCase {
             loadTagStates: { _, completion in completion([:]) },
             filePath: { _ in "/Volumes/Archive/Projects/2026/Interviews/Camera A/Card 3/CLIP0001.MXF" },
             offlineSourceName: { _ in "Archive" },
-            onRelinkVideo: { _ in },
+            onRelinkVideos: { _ in },
             onRemoveVideos: { _, completion in completion(false) }
         )
         let window = NSWindow(
@@ -111,7 +111,7 @@ final class InspectorTagListTests: XCTestCase {
             loadTagStates: { _, completion in completion([:]) },
             filePath: { _ in "/Movies/IMG_0001.MOV" },
             offlineSourceName: { _ in nil },
-            onRelinkVideo: { _ in },
+            onRelinkVideos: { _ in },
             onRemoveVideos: { _, completion in completion(false) }
         )
         var loaded = false

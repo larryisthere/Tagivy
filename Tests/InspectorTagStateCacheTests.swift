@@ -14,7 +14,7 @@ final class InspectorTagStateCacheTests: XCTestCase {
             },
             filePath: { _ in nil },
             offlineSourceName: { _ in nil },
-            onRelinkVideo: { _ in },
+            onRelinkVideos: { _ in },
             onRemoveVideos: { _, completion in completion(false) }
         )
         inspector.loadViewIfNeeded()
