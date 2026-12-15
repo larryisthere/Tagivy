@@ -13,6 +13,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 ### Changed
 
 - Large libraries open much faster. Tagivy shows your videos as soon as the library is read and checks their files in the background, updating any that went missing or offline. With about 8,000 videos the grid now appears in a fraction of a second instead of about ten seconds, and the check itself takes a few seconds instead of ten, longer on an external drive.
+- Clicking in the grid works as in Finder. Only a video's picture and name select it: a click in the space between pictures deselects everything or starts a selection rectangle. Clicking one of several selected videos leaves only that video selected when you release the button; dragging still carries all of them. Shift with an arrow key now grows or shrinks the same range as Shift with Page Up, Page Down, Home, or End, instead of starting over from where the selection began.
 
 ## [1.0.19] - 2026-12-14
 
