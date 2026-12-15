@@ -2604,10 +2604,12 @@ final class LibraryAccessCoordinator {
             } else if let lastKnownPath = location.lastKnownPath, lastKnownPath.hasPrefix("/") {
                 if location.relativePath.isEmpty {
                     path = (lastKnownPath as NSString).deletingLastPathComponent
-                } else if lastKnownPath.hasSuffix("/" + location.relativePath) {
-                    path = String(lastKnownPath.dropLast(location.relativePath.count + 1))
                 } else {
-                    path = (lastKnownPath as NSString).deletingLastPathComponent
+                    // As many folders up as the relative path is deep, even where the recorded
+                    // path spells them differently.
+                    let depth = location.relativePath.split(separator: "/").count
+                    let components = lastKnownPath.split(separator: "/")
+                    path = components.count > depth ? "/" + components.dropLast(depth).joined(separator: "/") : nil
                 }
             } else {
                 path = nil
@@ -4373,8 +4375,10 @@ final class LibraryAccessCoordinator {
                 )
                 try Task.checkCancellation()
                 let videos = presentedVideos(records)
-                if filter == .unavailable { try await refreshAddedFolders(of: videos) }
+                var folders: [String: VideoAddedFolder] = [:]
+                if filter == .unavailable { folders = await addedFolders(of: videos) }
                 try Task.checkCancellation()
+                addedFolderByVideoID = folders
                 onVideosChanged?(
                     filter == .unavailable
                         ? orderedUnavailableVideos(videos)
@@ -4492,7 +4496,9 @@ final class LibraryAccessCoordinator {
             )
         )
         let videos = presentedVideos(records)
-        if filter == .unavailable { try await refreshAddedFolders(of: videos) }
+        var folders: [String: VideoAddedFolder] = [:]
+        if filter == .unavailable { folders = await addedFolders(of: videos) }
+        addedFolderByVideoID = folders
         onVideosChanged?(
             filter == .unavailable
                 ? orderedUnavailableVideos(videos)
@@ -4506,15 +4512,21 @@ final class LibraryAccessCoordinator {
         addedFolderByVideoID[video.id]
     }
 
-    private func refreshAddedFolders(of videos: [VideoRecord]) async throws {
+    /// Grouping only: when the folders can't be read, the videos still show, under Unknown Folder.
+    private func addedFolders(of videos: [VideoRecord]) async -> [String: VideoAddedFolder] {
         let unavailable = videos.filter { $0.availability != .available }
-        guard unavailable.isEmpty == false else {
-            addedFolderByVideoID = [:]
-            return
+        guard unavailable.isEmpty == false else { return [:] }
+        let locations: [VideoLocationRecord]
+        do {
+            locations = try await database.fetchVideoLocations(includeUnavailable: true)
+        } catch {
+            AppLogger.database.error(
+                "Added folder lookup failed with category: \(String(describing: type(of: error)), privacy: .public)"
+            )
+            return [:]
         }
-        let locations = try await database.fetchVideoLocations(includeUnavailable: true)
         let sourceURLs = knownSourceURLs
-        addedFolderByVideoID = await Task.detached(priority: .userInitiated) {
+        return await Task.detached(priority: .userInitiated) {
             Self.addedFolders(for: unavailable, locations: locations, sourceURLs: sourceURLs)
         }.value
     }

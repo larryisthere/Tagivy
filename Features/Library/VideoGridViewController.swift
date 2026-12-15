@@ -917,7 +917,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     }
 
     func setRelinkingVideoIDs(_ videoIDs: Set<String>) {
+        let headersChange = groupsByAddedFolder && relinkingVideoIDs.isEmpty != videoIDs.isEmpty
         relinkingVideoIDs = videoIDs
+        if headersChange { reloadCollectionDataPreservingSelection() }
         if videoIDs.isEmpty == false {
             relinkBrowsingContextRevision = browsingContextRevision
         } else {
@@ -1032,7 +1034,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     func setVideos(_ videos: [VideoRecord], resetBrowsingState: Bool = false, isFilterChange: Bool = false) {
         loadViewIfNeeded()
-        if !resetBrowsingState, self.videos.map(\.id) == videos.map(\.id),
+        // Folder groups come from the library, not from the videos, so each new list regroups.
+        if !resetBrowsingState, groupsByAddedFolder == false, self.videos.map(\.id) == videos.map(\.id),
            zip(self.videos, videos).allSatisfy({ groupBucket(for: $0.0).id == groupBucket(for: $0.1).id }) {
             for video in videos { updateVideo(video, refreshThumbnail: false) }
             return
@@ -1409,9 +1412,14 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                     title: String(localized: "unavailable.inspector.relink", defaultValue: "Relink…"),
                     help: String(
                         localized: "unavailable.group.relink.help",
-                        defaultValue: "Find these videos in the folder or drive that holds them now."
-                    )
-                ) { [weak self] in self?.onRelinkVideos(section.videos) }
+                        defaultValue: "Relink the videos in this group."
+                    ),
+                    isEnabled: relinkingVideoIDs.isEmpty
+                ) { [weak self] in
+                    let videos = section.videos.filter { $0.availability != .available }
+                    guard videos.isEmpty == false else { return }
+                    self?.onRelinkVideos(videos)
+                }
                 : nil
         )
         return header

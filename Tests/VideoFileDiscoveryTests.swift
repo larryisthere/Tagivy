@@ -47,6 +47,9 @@ final class VideoFileDiscoveryTests: XCTestCase {
                                 lastKnownPath: "/Volumes/Drive A/Shoot/Day1/A.mp4", isPrimary: true),
             VideoLocationRecord(videoID: "in-folder-too", sourceID: "shoot", relativePath: "B.mp4",
                                 lastKnownPath: "/Volumes/Drive A/Shoot/B.mp4", isPrimary: true),
+            // Recorded with another spelling of its folder: still the same added folder.
+            VideoLocationRecord(videoID: "respelled", sourceID: "shoot", relativePath: "Day2/E.mp4",
+                                lastKnownPath: "/Volumes/Drive A/Shoot/day2/E.mp4", isPrimary: true),
             // Added by itself: its own folder.
             VideoLocationRecord(videoID: "single", sourceID: "file", relativePath: "",
                                 lastKnownPath: "/Volumes/Drive A/Loose/C.mp4", isPrimary: true),
@@ -54,7 +57,7 @@ final class VideoFileDiscoveryTests: XCTestCase {
             VideoLocationRecord(videoID: "known", sourceID: "known", relativePath: "D.mp4",
                                 lastKnownPath: "/old/D.mp4", isPrimary: true),
         ]
-        let videos = ["in-folder", "in-folder-too", "single", "known", "nowhere"].map { makeVideo(id: $0) }
+        let videos = ["in-folder", "in-folder-too", "respelled", "single", "known", "nowhere"].map { makeVideo(id: $0) }
         let folders = LibraryAccessCoordinator.addedFolders(
             for: videos, locations: locations, sourceURLs: ["known": URL(fileURLWithPath: "/Volumes/Backup/Clips")]
         )
@@ -62,6 +65,7 @@ final class VideoFileDiscoveryTests: XCTestCase {
         XCTAssertEqual(folders.mapValues(\.path), [
             "in-folder": "/Volumes/Drive A/Shoot",
             "in-folder-too": "/Volumes/Drive A/Shoot",
+            "respelled": "/Volumes/Drive A/Shoot",
             "single": "/Volumes/Drive A/Loose",
             "known": "/Volumes/Backup/Clips",
         ])
