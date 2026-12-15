@@ -296,20 +296,6 @@ enum OriginalRecoveryExistence {
     }
 }
 
-struct RecoveryMaintenanceReplay {
-    private var pending = false
-
-    mutating func shouldSchedule(recovering: Bool) -> Bool {
-        if recovering { pending = true }
-        return !recovering
-    }
-
-    mutating func takePending() -> Bool {
-        defer { pending = false }
-        return pending
-    }
-}
-
 enum RecoveryReadDeferral: Error, Equatable {
     case metadataUnavailable
     case deadlineExceeded
@@ -441,7 +427,6 @@ struct RecoveryFileObservation: Equatable, Sendable {
     }
 }
 
-
 @MainActor
 final class LibraryAccessCoordinator {
     private let database: DatabaseStore
@@ -463,18 +448,14 @@ final class LibraryAccessCoordinator {
     private var offlineSourceNameByVideoID: [String: String] = [:]
     private var accessLostSourceNameByVideoID: [String: String] = [:]
     private var reachableSourceIDs = Set<String>()
-    private var recoveryTask: Task<Void, Never>?
     private let recoveryReadBudget = RecoveryReadBudget()
-    private var recoveryCandidates: [VideoRecord] = []
-    private var recoveryStatus = RecoveryStatus()
-    var onRecoveryChanged: ((RecoveryStatus) -> Void)?
-    private var importTask: Task<Void, Never>? { didSet { publishRecoveryStatus() } }
-    private var scanTask: Task<Void, Never>? { didSet { publishRecoveryStatus() } }
+    private var importTask: Task<Void, Never>?
+    private var scanTask: Task<Void, Never>?
     private var scanRevision = 0
     private var scanResults: LibraryScanResults?
     private var scanSessionAddedVideoIDs: [String] = []
     private var scanSessionExistingVideoIDs: [String] = []
-    private var relinkTask: Task<Void, Never>? { didSet { publishRecoveryStatus() } }
+    private var relinkTask: Task<Void, Never>?
     private var relinkingVideoIDs = Set<String>() {
         didSet { if relinkingVideoIDs != oldValue { onRelinkingVideosChanged?(relinkingVideoIDs) } }
     }
@@ -499,9 +480,7 @@ final class LibraryAccessCoordinator {
 
     private let relocationReadBudget = RecoveryReadBudget()
     private var relocationCaptureTask: Task<Void, Never>?
-    private var maintenanceReplay = RecoveryMaintenanceReplay()
     private var recoveredMediaExclusions = RecoveryMediaExclusions()
-    private var clearsThumbnailCacheAfterRecovery = false
     private var maintenanceGeneration: UUID?
     private var maintenanceTask: Task<Void, Never>?
     private var maintenanceDebounceTask: Task<Void, Never>?
@@ -581,198 +560,6 @@ final class LibraryAccessCoordinator {
         self.discovery = discovery
         self.resolveFolderImportMethod = resolveFolderImportMethod
         self.mediaService = mediaService
-    }
-
-    private func publishRecoveryStatus() {
-        recoveryStatus.canStart = recoveryTask == nil && importTask == nil && scanTask == nil && relinkTask == nil
-        onRecoveryChanged?(recoveryStatus)
-    }
-
-    func dismissRecoveryResult() {
-        guard recoveryTask == nil else { return }
-        recoveryStatus.message = nil
-        publishRecoveryStatus()
-    }
-
-    func stopAccessRecovery() { recoveryTask?.cancel() }
-
-    func recoverVideoAccess() {
-        guard !isRestoringLibrary, recoveryTask == nil, importTask == nil, relinkTask == nil, scanTask == nil,
-              pendingTagMutationCount == 0, !recoveryCandidates.isEmpty else { return }
-        let candidates = recoveryCandidates
-        recoveredMediaExclusions.beginRecovery(candidates.map(\.id))
-        discardVideoRemovalUndo()
-        recoveryStatus = RecoveryStatus(candidateCount: candidates.count, running: true, total: candidates.count)
-        publishRecoveryStatus()
-        recoveryTask = Task { [weak self] in
-            guard let self else { return }
-            let maintenance = maintenanceTask
-            relocationCaptureTask?.cancel()
-            relocationCaptureTask = nil
-            for key in Array(relocationEvents.keys) {
-                relocationEvents[key]?.holdForRecovery(at: ContinuousClock().now)
-            }
-            if maintenanceDebounceTask != nil || maintenanceGeneration != nil {
-                _ = maintenanceReplay.shouldSchedule(recovering: true)
-            }
-            maintenanceDebounceTask?.cancel()
-            maintenanceDebounceTask = nil
-            maintenance?.cancel()
-            await maintenance?.value
-            // Access-only recovery owns no media work. Existing unrelated queued
-            // processing continues, without enqueueing recovered originals.
-            var succeeded = 0
-            var checked = 0
-            var failures = 0
-            var deferred = 0
-            var needsReview = 0
-            var stopped = false
-            var localSources: [URL: SourceAuthorizationRecord] = [:]
-            var localResources: [URL: SecurityScopedResource] = [:]
-            do {
-                try Task.checkCancellation()
-                try await database.protectRecoveryLocations(videoIDs: candidates.map(\.id))
-                try await refreshResolvedVideoURLs()
-                let locations = try await database.fetchVideoLocations(includeUnavailable: true)
-                for video in candidates {
-                    try Task.checkCancellation()
-                    var restored = false
-                    var requiresReview = false
-                    var deferredRead = false
-                    let paths = Set(locations.filter { $0.videoID == video.id }.compactMap(\.lastKnownPath))
-                        .filter { $0.hasPrefix("/") }
-                    for path in paths.sorted() {
-                        try Task.checkCancellation()
-                        let file = URL(fileURLWithPath: path).standardizedFileURL
-                        guard !Self.isURLInTrash(file), !Self.isOnUnmountedExternalVolume(file) else { continue }
-                            do {
-                            let source: SourceAuthorizationRecord
-                            let root: URL
-                            let cachedRoot = localSources.keys.filter {
-                                RecoveryScope.recordedRelativePath(file: file, inside: $0, checkResolvedPaths: false) != nil
-                            }.max { $0.pathComponents.count < $1.pathComponents.count }
-                            if let cachedRoot, let cached = localSources[cachedRoot] {
-                                root = cachedRoot
-                                source = cached
-                            } else {
-                                let current = sourceURLs.filter { id, folder in
-                                    resources[id] != nil && RecoveryScope.recordedRelativePath(file: file, inside: folder, checkResolvedPaths: false, allowExactFileScope: true) != nil
-                                }.max { $0.value.pathComponents.count < $1.value.pathComponents.count }
-                                if let current {
-                                    root = current.value.standardizedFileURL
-                                } else {
-                                    guard let selected = picker.authorizeRecoveryDirectory(for: file) else {
-                                        throw CancellationError()
-                                    }
-                                    root = selected
-                                    guard let resource = SecurityScopedResource(url: root) else {
-                                        throw CocoaError(.fileReadNoPermission)
-                                    }
-                                    localResources[root] = resource
-                                }
-                                let bookmark = try makeBookmark(for: root)
-                                let priorDirectoryID = locations.first { location in
-                                    guard !location.relativePath.isEmpty, let previousPath = location.lastKnownPath else { return false }
-                                    let components = location.relativePath.split(separator: "/")
-                                    guard !components.contains("..") else { return false }
-                                    let previousRoot = components.reduce(URL(fileURLWithPath: previousPath)) { url, _ in url.deletingLastPathComponent() }
-                                    return previousRoot.standardizedFileURL == root
-                                }?.sourceID
-                                let id = current?.key ?? knownSourceURLs.first { $0.value.standardizedFileURL == root }?.key
-                                    ?? priorDirectoryID ?? UUID().uuidString
-                                source = SourceAuthorizationRecord(id: id, libraryID: LibraryRecord.primaryID,
-                                    displayName: root.lastPathComponent, rootBookmarkData: bookmark,
-                                    createdAt: Date(), scansDescendants: sourceScansDescendants[id] ?? false)
-                                localSources[root] = source
-                            }
-                            guard let relativePath = RecoveryScope.recordedRelativePath(file: file, inside: root, checkResolvedPaths: false, allowExactFileScope: true) else {
-                                throw RelinkFlowError.invalidVideo
-                            }
-                            let scopes = [localResources[root], resources[source.id]].compactMap { $0 }
-                            guard try await verifyOriginalRecoveryPath(file: file, recordedPath: path,
-                                root: root, retaining: scopes, allowExactFileScope: relativePath.isEmpty) else { requiresReview = true; continue }
-                            try Task.checkCancellation()
-                            guard try await database.restoreOriginalPathAccess(videoID: video.id,
-                                recordedPath: path, relativePath: relativePath,
-                                toSourceID: source.id, authorizedFilePath: relativePath.isEmpty ? root.path : nil,
-                                authorization: source) else { requiresReview = true; continue }
-                            excludeRecoveredMedia(id: video.id)
-                            // Count the committed result before any cancellable refresh.
-                            succeeded += 1
-                            restored = true
-                            let captureKey = source.id + "|" + path
-                            relocationConflictPaths.remove(captureKey)
-                            watchedRelocations.removeValue(forKey: captureKey)
-                            sourceBookmarks[source.id] = source.rootBookmarkData
-                            sourceDisplayNames[source.id] = source.displayName
-                            sourceScansDescendants[source.id] = source.scansDescendants
-                            sourceScanPolicyExplicit[source.id] = true
-                            try connect(sourceID: source.id, url: root)
-                            break
-                        } catch is CancellationError { throw CancellationError() }
-                        catch is RecoveryReadDeferral { deferredRead = true; continue }
-                        catch {
-                            if restored { break }
-                            // Keep the recorded location; a permission or metadata error
-                            // does not prove the original was moved or deleted.
-                        }
-                    }
-                    checked += 1
-                    if !restored {
-                        if deferredRead { deferred += 1 } else { failures += 1 }
-                        if requiresReview { needsReview += 1 }
-                    }
-                    recoveryStatus.completed = checked
-                    recoveryStatus.deferred = deferred
-                    publishRecoveryStatus()
-                }
-            } catch is CancellationError { stopped = true }
-            catch { failures += 1 }
-            // Task cancellation must not suppress the final state refresh.
-            let finalSucceeded = succeeded
-            let finalChecked = checked
-            let finalStopped = stopped
-            let finalFailures = failures
-            let finalDeferred = deferred
-            recoveryStatus.running = false
-            recoveryStatus.message = String(localized: "recovery.result", defaultValue: "Restored \(finalSucceeded); not restored \(max(0, finalChecked - finalSucceeded - finalDeferred)); unchecked \(max(0, candidates.count - finalChecked)).")
-            if finalStopped {
-                recoveryStatus.message = String(localized: "recovery.stopped", defaultValue: "Recovery stopped.") + " " + (recoveryStatus.message ?? "")
-            }
-            if deferred > 0 {
-                recoveryStatus.message = (recoveryStatus.message ?? "") + " " +
-                    String(localized: "recovery.deferred.result", defaultValue: "\(deferred) videos could not be checked because their file locations did not respond. You can retry later.")
-            }
-            if needsReview > 0 {
-                recoveryStatus.message = (recoveryStatus.message ?? "") + " " + String(localized: "recovery.reviewCount", defaultValue: "\(needsReview) videos require individual relinking to confirm their original files.")
-            } else if finalFailures > 0 {
-                recoveryStatus.message = (recoveryStatus.message ?? "") + " " + String(localized: "recovery.remaining", defaultValue: "Remaining videos can be relinked individually or retried.")
-            }
-            publishRecoveryStatus()
-            _ = localResources
-            Task { [weak self] in
-                guard let self else { return }
-                try? await refreshResolvedVideoURLs()
-                recoveredMediaExclusions.finishRecovery()
-                recoveryTask = nil
-                drainReadyDeferredMedia()
-                retryUnreadMedia(fileExtensions: unreadMediaRetries.takePending())
-                for key in Array(relocationEvents.keys) {
-                    relocationEvents[key]?.resumeAfterRecovery(at: ContinuousClock().now)
-                }
-                if maintenanceReplay.takePending() { scheduleMaintenance() }
-                if clearsThumbnailCacheAfterRecovery {
-                    clearsThumbnailCacheAfterRecovery = false
-                    await clearThumbnailCache()
-                }
-                publishRecoveryStatus()
-                if let locations = try? await database.fetchVideoLocations() {
-                    scheduleIndexedRelocationCapture(locations: locations, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys))
-                }
-                try? await refreshVisibleVideosNow()
-                // Recovery associates existing locations; it does not enqueue content reads.
-            }
-        }
     }
 
     func restoreLibrary() {
@@ -878,9 +665,6 @@ final class LibraryAccessCoordinator {
                 if await restoreSupplementalData("smart-collections", operation: {
                     try await refreshCollections(libraryID: LibraryRecord.primaryID)
                 }) == false { didFailSupplementalRead = true }
-                if await restoreSupplementalData("recovery-candidates", operation: refreshRecoveryCandidates) == false {
-                    didFailSupplementalRead = true
-                }
                 restorePhase = "thumbnail-cache"
                 await sweepThumbnailCache()
                 if await restoreSupplementalData("media-queue", operation: {
@@ -904,7 +688,6 @@ final class LibraryAccessCoordinator {
     }
 
     func importVideos() {
-        guard recoveryTask == nil else { return }
         guard let urls = picker.chooseImportItems() else { return }
         Task { [weak self] in
             await self?.importItems(urls, entryPoint: .picker)
@@ -912,19 +695,18 @@ final class LibraryAccessCoordinator {
     }
 
     func importDroppedItems(_ urls: [URL]) {
-        guard recoveryTask == nil else { return }
         Task { [weak self] in
             await self?.importItems(urls, entryPoint: .drop)
         }
     }
 
     func scanForNewVideos() {
-        guard recoveryTask == nil, importTask == nil else { return }
+        guard importTask == nil else { return }
         beginScanForNewVideos(resetImportedHistory: true)
     }
 
     func clearScanResults() {
-        guard recoveryTask == nil, importTask == nil else { return }
+        guard importTask == nil else { return }
         scanTask?.cancel()
         scanTask = nil
         scanRevision += 1
@@ -935,7 +717,7 @@ final class LibraryAccessCoordinator {
     }
 
     func chooseAdditionalScanFolders() {
-        guard recoveryTask == nil, importTask == nil,
+        guard importTask == nil,
               let urls = picker.chooseScanFolders() else { return }
         let roots = VideoFileDiscovery.importPlan(for: urls).roots.filter {
             $0.kind == .directory
@@ -1027,7 +809,7 @@ final class LibraryAccessCoordinator {
     }
 
     func importScannedVideos(ids: [String]) {
-        guard recoveryTask == nil, importTask == nil,
+        guard importTask == nil,
               let scanResults else { return }
         let requestedIDs = Set(ids)
         let candidates = scanResults.candidates.filter { requestedIDs.contains($0.id) }
@@ -1176,7 +958,6 @@ final class LibraryAccessCoordinator {
     }
 
     private func importItems(_ urls: [URL], entryPoint: LibraryImportEntryPoint) async {
-        guard recoveryTask == nil else { return }
         let plan = VideoFileDiscovery.importPlan(for: urls)
         guard plan.roots.isEmpty == false else {
             discardVideoRemovalUndo()
@@ -1666,9 +1447,7 @@ final class LibraryAccessCoordinator {
 
     func applyQuery(_ query: LibraryQueryRequest, debounceSearch: Bool = false, generation: Int) {
         currentQueryGeneration = generation
-        if currentFilter != query.baseFilter && recoveryTask == nil { recoveryStatus.message = nil }
         currentFilter = query.baseFilter
-        publishRecoveryStatus()
         currentSearch = query.temporaryFilenameSearch
         currentRule = query.rule.normalized()
         refreshVisibleVideos(
@@ -2043,13 +1822,8 @@ final class LibraryAccessCoordinator {
 
     /// Removes the cached thumbnails and creates them again for the videos that can be read now.
     /// The rest get theirs back when they become available, as with any missing thumbnail.
-    /// Access recovery holds media work, so a clear during recovery runs when recovery ends, and
-    /// videos that recovery restored keep their thumbnails, since they stay out of background reads.
+    /// Videos that recovery restored keep their thumbnails, since they stay out of background reads.
     func clearThumbnailCache() async {
-        guard recoveryTask == nil else {
-            clearsThumbnailCacheAfterRecovery = true
-            return
-        }
         guard let mediaService,
               let videos = try? await database.fetchVideos(libraryID: LibraryRecord.primaryID, includeMissing: true)
         else { return }
@@ -2065,11 +1839,6 @@ final class LibraryAccessCoordinator {
             AppLogger.library.error(
                 "Clearing the thumbnail cache failed with category: \(String(describing: type(of: error)), privacy: .public)"
             )
-        }
-        // Recovery may have started while the files were removed; queue the videos once it ends.
-        guard recoveryTask == nil else {
-            clearsThumbnailCacheAfterRecovery = true
-            return
         }
         startMediaProcessing(videos: videos)
     }
@@ -2193,7 +1962,7 @@ final class LibraryAccessCoordinator {
 
     func removeVideos(ids: [String], completion: ((Bool) -> Void)? = nil) {
         let videoIDs = Array(Set(ids))
-        guard recoveryTask == nil, videoIDs.isEmpty == false else {
+        guard videoIDs.isEmpty == false else {
             completion?(false)
             return
         }
@@ -2253,7 +2022,7 @@ final class LibraryAccessCoordinator {
             relinkVideo(video)
             return
         }
-        guard relinkable.isEmpty == false, recoveryTask == nil, relinkTask == nil else { return }
+        guard relinkable.isEmpty == false, relinkTask == nil else { return }
         relinkingVideoIDs = Set(relinkable.map(\.id))
         let previousImportTask = importTask
         relinkTask = Task { [weak self] in
@@ -2266,8 +2035,7 @@ final class LibraryAccessCoordinator {
     }
 
     func relinkVideo(_ video: VideoRecord, completion: ((Bool) -> Void)? = nil) {
-        guard recoveryTask == nil, video.availability != .available,
-              relinkTask == nil else {
+        guard video.availability != .available, relinkTask == nil else {
             completion?(false)
             return
         }
@@ -3068,12 +2836,6 @@ final class LibraryAccessCoordinator {
             watchedRelocations.removeValue(forKey: key)
             relocationConflictPaths.remove(key)
         }
-        let candidateCount = recoveryCandidates.count
-        recoveryCandidates.removeAll { videoIDs.contains($0.id) }
-        if recoveryCandidates.count != candidateCount, recoveryTask == nil {
-            recoveryStatus.candidateCount = recoveryCandidates.count
-            publishRecoveryStatus()
-        }
     }
 
     private func registerVideoRemovalUndo(_ snapshot: VideoRemovalSnapshot) {
@@ -3187,11 +2949,7 @@ final class LibraryAccessCoordinator {
                     path == watchPath && sourceScansDescendants[id] == false &&
                     sourceURLs[id]?.hasDirectoryPath == true
                 }) {
-                    let now = ContinuousClock().now
-                    if recoveryTask != nil {
-                        relocationEvents[watchPath, default: IndexedRelocationHints()].holdForRecovery(at: now)
-                    }
-                    relocationEvents[watchPath, default: IndexedRelocationHints()].append(events, now: now)
+                    relocationEvents[watchPath, default: IndexedRelocationHints()].append(events, now: ContinuousClock().now)
                 }
                 scheduleMaintenance()
             }
@@ -3371,7 +3129,6 @@ final class LibraryAccessCoordinator {
     private func scheduleIndexedRelocationCapture(
         locations: [VideoLocationRecord], resolved: [String: URL], cloud: Set<String>
     ) {
-        guard recoveryTask == nil else { return }
         relocationCaptureTask?.cancel()
         relocationCaptureTask = Task(priority: .utility) { [weak self] in
             await self?.captureIndexedRelocations(locations: locations, resolved: resolved, cloud: cloud)
@@ -3382,7 +3139,7 @@ final class LibraryAccessCoordinator {
         locations: [VideoLocationRecord], resolved: [String: URL], cloud: Set<String>
     ) async {
         for location in locations where !location.requiresRecoveryVerification && !cloud.contains(location.videoID) {
-            guard !Task.isCancelled, recoveryTask == nil else { return }
+            guard !Task.isCancelled else { return }
             guard sourceScansDescendants[location.sourceID] == false,
                   let root = sourceURLs[location.sourceID], root.hasDirectoryPath,
                   let scope = resources[location.sourceID],
@@ -3393,11 +3150,11 @@ final class LibraryAccessCoordinator {
             if watchedRelocations[key]?.generation == generation { continue }
             guard let observed = try? await relocationReadBudget.run(retaining: [scope], {
                 IndexedFileIdentity.read(at: file, inside: root)
-            }), !Task.isCancelled, recoveryTask == nil,
+            }), !Task.isCancelled,
                 sourceScopeGenerations[location.sourceID] == generation else { continue }
             watchedRelocations[key] = WatchedRelocation(location: location, generation: generation, identity: observed)
         }
-        guard !Task.isCancelled, recoveryTask == nil else { return }
+        guard !Task.isCancelled else { return }
         let indexedPaths = Set(locations.compactMap { location in
             location.lastKnownPath.map { location.sourceID + "|" + $0 }
         })
@@ -3487,8 +3244,7 @@ final class LibraryAccessCoordinator {
     }
 
     private func scheduleMaintenance() {
-        guard !isRestoringLibrary,
-              maintenanceReplay.shouldSchedule(recovering: recoveryTask != nil) else { return }
+        guard !isRestoringLibrary else { return }
         maintenanceDebounceTask?.cancel()
         maintenanceDebounceTask = Task { [weak self] in
             do {
@@ -3501,9 +3257,7 @@ final class LibraryAccessCoordinator {
     }
 
     private func startMaintenance() {
-        guard !isRestoringLibrary,
-              maintenanceReplay.shouldSchedule(recovering: recoveryTask != nil),
-              importTask == nil, relinkTask == nil else { return }
+        guard !isRestoringLibrary, importTask == nil, relinkTask == nil else { return }
         maintenanceTask?.cancel()
         let discovery = self.discovery
         let database = self.database
@@ -3688,14 +3442,12 @@ final class LibraryAccessCoordinator {
             lastKnownVideoPaths.merge(lastKnownResolution.paths) { _, new in new }
             offlineSourceNameByVideoID.merge(resolution.offlineSourceNames) { _, new in new }
             accessLostSourceNameByVideoID.merge(resolution.accessLostSourceNames) { _, new in new }
-            if recoveryTask == nil {
-                // Relocation watching covers the whole library at once; files already watched are
-                // not read again, so this reads only the videos in scope.
-                let everyLocation = try await database.fetchVideoLocations()
-                scheduleIndexedRelocationCapture(
-                    locations: everyLocation, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys)
-                )
-            }
+            // Relocation watching covers the whole library at once; files already watched are
+            // not read again, so this reads only the videos in scope.
+            let everyLocation = try await database.fetchVideoLocations()
+            scheduleIndexedRelocationCapture(
+                locations: everyLocation, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys)
+            )
             return
         }
         resolvedVideoURLs = resolution.resolvedURLs
@@ -3705,10 +3457,8 @@ final class LibraryAccessCoordinator {
         offlineSourceNameByVideoID = resolution.offlineSourceNames
         accessLostSourceNameByVideoID = resolution.accessLostSourceNames
         reachableSourceIDs = resolution.reachableSourceIDs
-        if recoveryTask == nil {
-            scheduleIndexedRelocationCapture(locations: locations, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys))
-            drainReadyDeferredMedia()
-        }
+        scheduleIndexedRelocationCapture(locations: locations, resolved: resolvedVideoURLs, cloud: Set(cloudPlaceholderURLs.keys))
+        drainReadyDeferredMedia()
     }
 
     nonisolated private static func resolveLastKnownVideoPaths(
@@ -4133,7 +3883,7 @@ final class LibraryAccessCoordinator {
     func retryUnreadMedia(fileExtensions: Set<String>) {
         guard let fileExtensions = unreadMediaRetries.request(
             fileExtensions,
-            canRunNow: isRestoringLibrary == false && recoveryTask == nil
+            canRunNow: isRestoringLibrary == false
         ) else { return }
         let database = self.database
         Task { [weak self] in
@@ -4144,11 +3894,6 @@ final class LibraryAccessCoordinator {
                 )
                 guard let self, videos.isEmpty == false else { return }
                 AppLogger.library.info("Retrying media that could not be read: \(videos.count, privacy: .public)")
-                // Recovery holds media work; retry when it finishes.
-                guard recoveryTask == nil else {
-                    unreadMediaRetries.hold(fileExtensions)
-                    return
-                }
                 mediaRetryVideoIDs.formUnion(videos.map(\.id))
                 startMediaProcessing(videos: videos)
             } catch {
@@ -4162,7 +3907,6 @@ final class LibraryAccessCoordinator {
     }
 
     private func startMediaProcessing(videos: [VideoRecord], explicitIntent: Bool = false) {
-        guard recoveryTask == nil else { return }
         guard let mediaService else { return }
         for video in videos {
             guard recoveredMediaExclusions.admit(video.id, explicitIntent: explicitIntent) else { continue }
@@ -4488,7 +4232,6 @@ final class LibraryAccessCoordinator {
         try await publishVisibleVideosNow()
         try await refreshSidebarFilterCounts()
         try await refreshCollections(libraryID: LibraryRecord.primaryID)
-        try await refreshRecoveryCandidates()
     }
 
     private func publishVisibleVideosNow() async throws {
@@ -4537,14 +4280,6 @@ final class LibraryAccessCoordinator {
         return await Task.detached(priority: .userInitiated) {
             Self.addedFolders(for: unavailable, locations: locations, sourceURLs: sourceURLs)
         }.value
-    }
-
-    private func refreshRecoveryCandidates() async throws {
-        guard recoveryTask == nil else { return }
-        recoveryCandidates = try await database.fetchVideos(libraryID: LibraryRecord.primaryID)
-            .map { presentedVideo($0) }.filter { $0.unavailableReason == .accessLost }
-        recoveryStatus.candidateCount = recoveryCandidates.count
-        publishRecoveryStatus()
     }
 
     private func refreshSidebarFilterCounts() async throws {
@@ -4693,10 +4428,6 @@ extension LibraryAccessCoordinator {
         completion: @escaping (Bool) -> Void,
         change: @escaping (DatabaseStore) async throws -> Bool
     ) {
-        guard recoveryTask == nil else {
-            completion(false)
-            return
-        }
         let previousTask = tagMutationTask
         pendingTagMutationCount += 1
         tagMutationTask = Task { [weak self] in
@@ -4725,7 +4456,6 @@ extension LibraryAccessCoordinator {
 
     /// Looks for videos with the same content and shows them in the sidebar.
     func findDuplicateVideos() {
-        guard recoveryTask == nil else { return }
         let previousTask = tagMutationTask
         pendingTagMutationCount += 1
         tagMutationTask = Task { [weak self] in
@@ -4748,7 +4478,6 @@ extension LibraryAccessCoordinator {
 
     /// Merges the groups of duplicates that hold any of these videos, or every group when nil.
     func mergeDuplicateVideos(containing videoIDs: [String]? = nil) {
-        guard recoveryTask == nil else { return }
         let previousTask = tagMutationTask
         let previousImportTask = importTask
         pendingTagMutationCount += 1
@@ -4812,10 +4541,6 @@ extension LibraryAccessCoordinator {
     }
 
     private func undoDuplicateMerges(_ snapshots: [VideoMergeSnapshot]) {
-        guard recoveryTask == nil else {
-            installDuplicateMergeUndo(snapshots)
-            return
-        }
         let previousTask = tagMutationTask
         let previousImportTask = importTask
         pendingTagMutationCount += 1
@@ -4883,25 +4608,10 @@ extension LibraryAccessCoordinator {
     }
 }
 
-struct RecoveryStatus: Equatable {
-    var candidateCount = 0
-    var running = false
-    var total = 0
-    var completed = 0
-    var deferred = 0
-    var canStart = true
-    var message: String?
-}
-
-
 // Recovery is not an intent to read video bytes. Only subsequent explicit
 // import/relink of this exact item lifts its in-session exclusion.
 struct RecoveryMediaExclusions {
     private var restoredIDs: Set<String> = []
-    private var provisionalIDs: Set<String> = []
-
-    mutating func beginRecovery(_ ids: [String]) { provisionalIDs = Set(ids) }
-    mutating func finishRecovery() { provisionalIDs.removeAll() }
     private var automaticCounts: [String: Int] = [:]
 
     mutating func beginAutomaticRecovery(_ id: String) { automaticCounts[id, default: 0] += 1 }
@@ -4910,9 +4620,9 @@ struct RecoveryMediaExclusions {
         else { automaticCounts.removeValue(forKey: id) }
     }
 
-    var blockedIDs: Set<String> { restoredIDs.union(provisionalIDs).union(automaticCounts.keys) }
+    var blockedIDs: Set<String> { restoredIDs.union(automaticCounts.keys) }
     func isProvisional(_ id: String) -> Bool {
-        !restoredIDs.contains(id) && (provisionalIDs.contains(id) || automaticCounts[id] != nil)
+        !restoredIDs.contains(id) && automaticCounts[id] != nil
     }
 
     mutating func recordRestored(_ id: String) { restoredIDs.insert(id) }
@@ -4934,8 +4644,8 @@ enum RelocationRelinkEligibility {
 }
 
 // Record only unresolved work; permission and identity are rechecked by the worker once resolved.
-/// Formats whose unread videos should be read again. A request waits while the library restores
-/// or access recovery runs, and one that couldn't run is kept, since the format already counts as
+/// Formats whose unread videos should be read again. A request waits while the library restores,
+/// and one that couldn't run is kept, since the format already counts as
 /// readable and won't be requested again.
 struct UnreadMediaRetryQueue {
     private(set) var pending = Set<String>()

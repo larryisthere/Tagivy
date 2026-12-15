@@ -375,16 +375,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         splitView.autosaveName = Self.splitViewAutosaveName
     }
 
-    func configureRecovery(onRecover: @escaping () -> Void, onStop: @escaping () -> Void, onDismiss: @escaping () -> Void) {
-        libraryContentViewController.onRecover = onRecover
-        libraryContentViewController.onStopRecovery = onStop
-        libraryContentViewController.onDismissRecovery = onDismiss
-    }
-
-    func setRecoveryStatus(_ status: RecoveryStatus) {
-        libraryContentViewController.setRecoveryStatus(status)
-    }
-
     func makeToolbar() -> NSToolbar { libraryToolbar }
 
     func setSidebarBottomAccessory(_ accessory: NSView) {

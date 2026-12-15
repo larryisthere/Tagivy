@@ -203,13 +203,6 @@ final class RecoveryReadBudgetTests: XCTestCase {
         let next = now.advanced(by: .seconds(2))
         held.append([events[1]], now: next)
         XCTAssertEqual(destination(held.retained(at: next)), moved)
-        var duringRecovery = IndexedRelocationHints()
-        duringRecovery.append([events[0]], now: now)
-        duringRecovery.holdForRecovery(at: now)
-        let finish = now.advanced(by: .seconds(40))
-        duringRecovery.append([events[1]], now: finish)
-        duringRecovery.resumeAfterRecovery(at: finish)
-        XCTAssertEqual(destination(duringRecovery.retained(at: finish)), moved)
         held.append([.unreliable], now: next)
         XCTAssertNil(destination(held.retained(at: next)))
         XCTAssertTrue(held.retained(at: next.advanced(by: .seconds(5))).isEmpty)
@@ -368,22 +361,21 @@ final class RecoveryReadBudgetTests: XCTestCase {
         var value = "changed"
     }
 
-    func testRecoveryMediaExclusionSurvivesReplayAndStopUntilExactExplicitIntent() {
-        for restoreBeforeStop in [false, true] {
+    func testAutomaticRecoveryExclusionLastsUntilExactExplicitIntent() {
+        for restores in [false, true] {
             var exclusion = RecoveryMediaExclusions()
-            exclusion.beginRecovery(["recover", "other-candidate"])
+            exclusion.beginAutomaticRecovery("recover")
             XCTAssertFalse(exclusion.permitsAutomaticWork("recover"))
             XCTAssertTrue(exclusion.isProvisional("recover"))
             XCTAssertTrue(exclusion.permitsAutomaticWork("unrelated"))
-            if restoreBeforeStop { exclusion.recordRestored("recover") }
-            exclusion.finishRecovery()
+            if restores { exclusion.recordRestored("recover") }
+            exclusion.finishAutomaticRecovery("recover")
             for _ in 0..<2 {
-                XCTAssertEqual(exclusion.admit("recover", explicitIntent: false), !restoreBeforeStop)
-                XCTAssertTrue(exclusion.admit("other-candidate", explicitIntent: false))
+                XCTAssertEqual(exclusion.admit("recover", explicitIntent: false), !restores)
                 XCTAssertTrue(exclusion.admit("unrelated", explicitIntent: false))
             }
             XCTAssertTrue(exclusion.admit("unrelated", explicitIntent: true))
-            XCTAssertEqual(exclusion.permitsAutomaticWork("recover"), !restoreBeforeStop)
+            XCTAssertEqual(exclusion.permitsAutomaticWork("recover"), !restores)
             XCTAssertTrue(exclusion.admit("recover", explicitIntent: true))
             XCTAssertTrue(exclusion.permitsAutomaticWork("recover"))
         }
@@ -403,21 +395,6 @@ final class RecoveryReadBudgetTests: XCTestCase {
         XCTAssertTrue(RelocationRelinkEligibility.allowsAvailableRecord(
             reason: .accessLost, hasRuntimeConflict: false, hasUsableLocation: false
         ))
-    }
-
-    func testRecoveryMaintenanceReplayCoalescesRequestsAndStopsWithoutSchedulingExtras() {
-        var replay = RecoveryMaintenanceReplay()
-        XCTAssertFalse(replay.takePending())
-        XCTAssertTrue(replay.shouldSchedule(recovering: false))
-        XCTAssertFalse(replay.takePending())
-        // Both normal completion and Stop use the same teardown and drain.
-        for _ in 0..<2 {
-            XCTAssertFalse(replay.shouldSchedule(recovering: true))
-            XCTAssertFalse(replay.shouldSchedule(recovering: true))
-            XCTAssertTrue(replay.takePending())
-            XCTAssertTrue(replay.shouldSchedule(recovering: false))
-            XCTAssertFalse(replay.takePending())
-        }
     }
 
     func testRecoveryScopeCoversNestedFilesWithoutAcceptingPrefixOrSymlink() throws {

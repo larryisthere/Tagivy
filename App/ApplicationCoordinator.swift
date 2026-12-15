@@ -402,14 +402,6 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryAccessCoordinator?.onOperationError = { [weak self] message in
             self?.libraryViewController.setOperationError(message)
         }
-        libraryViewController.configureRecovery(
-            onRecover: { [weak self] in self?.libraryAccessCoordinator?.recoverVideoAccess() },
-            onStop: { [weak self] in self?.libraryAccessCoordinator?.stopAccessRecovery() },
-            onDismiss: { [weak self] in self?.libraryAccessCoordinator?.dismissRecoveryResult() }
-        )
-        libraryAccessCoordinator?.onRecoveryChanged = { [weak self] status in
-            self?.libraryViewController.setRecoveryStatus(status)
-        }
         libraryAccessCoordinator?.onOperationStatusChanged = { [weak self] status in
             self?.libraryViewController.setOperationStatus(status)
         }
