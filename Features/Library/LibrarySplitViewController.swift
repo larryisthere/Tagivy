@@ -2266,9 +2266,26 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             let typed = LibrarySearchSuggestion(action: .filename, remainingText: temporaryFilenameSearch)
             guard let suggestion = searchSuggestions.highlighted
                 ?? (temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : typed)
-            else { return false }
+            else {
+                // After tags added with Tab, Return on the empty field ends the search and goes to its videos.
+                guard searchStartRule != nil else { return false }
+                searchSuggestions.hide()
+                endSearch()
+                focusVideoGrid()
+                return true
+            }
             chooseSearchSuggestion(suggestion)
             return true
+        case #selector(NSResponder.insertTab(_:)):
+            // Tab adds the highlighted tag and keeps the search going, so more tags or filename words join it.
+            guard searchSuggestions.isShown, let suggestion = searchSuggestions.highlighted else { return false }
+            switch suggestion.action {
+            case .tag, .tags:
+                chooseSearchSuggestion(suggestion, keepsSearching: true)
+                return true
+            case .filename, .goTo, .clearRecentSearches:
+                return false
+            }
         case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
             // Option-Return takes a highlighted tag as one the videos must not have.
             guard let suggestion = searchSuggestions.highlighted else { return true }
@@ -2496,7 +2513,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     private func chooseSearchSuggestion(
         _ suggestion: LibrarySearchSuggestion,
         excludingTag: Bool = false,
-        focusesGrid: Bool = true
+        focusesGrid: Bool = true,
+        keepsSearching: Bool = false
     ) {
         if excludingTag {
             let tagIDs: [String] = switch suggestion.action {
@@ -2562,7 +2580,9 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         }
         currentRule = currentRule.normalized()
         setTemporaryFilenameSearch(suggestion.remainingText, refreshesSuggestions: false)
-        if suggestion.remainingText.isEmpty {
+        if suggestion.remainingText.isEmpty, keepsSearching {
+            searchSuggestions.hide()
+        } else if suggestion.remainingText.isEmpty {
             searchSuggestions.hide()
             endSearch()
             if focusesGrid { focusVideoGrid() }
