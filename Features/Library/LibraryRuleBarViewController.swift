@@ -403,8 +403,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     private func removableChip(_ title: String, action: Selector) -> NSView {
         removableChipView(
             mainButton: chipButton(title),
-            removeAction: action,
-            appearance: .accent
+            removeAction: action
         )
     }
 
