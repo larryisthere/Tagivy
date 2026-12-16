@@ -2291,14 +2291,30 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     }
 
     private func previewSearchSuggestion(_ suggestion: LibrarySearchSuggestion?) {
-        // The filename suggestion is what the grid already shows for the words in the field.
-        let preview = suggestion?.action == .filename ? nil : suggestion
+        // The filename suggestion is what the grid already shows for the words in the field. A place
+        // keeps to its count: the grid stays where it is, so a click on a video lands where it was aimed.
+        let preview: LibrarySearchSuggestion? = switch suggestion?.action {
+        case .tag?, .tags?: suggestion
+        case .filename?, .goTo?, nil: nil
+        }
         guard preview != searchPreview else { return }
         searchPreview = preview
         applyCurrentQuery(debounce: true)
     }
 
     private func chooseSearchSuggestion(_ suggestion: LibrarySearchSuggestion, excludingTag: Bool = false) {
+        if excludingTag {
+            let tagIDs: [String] = switch suggestion.action {
+            case let .tag(id, _): [id]
+            case let .tags(included, _): included
+            case .filename, .goTo: []
+            }
+            // Excluding the tag being browsed would leave nothing to show.
+            guard tagIDs.allSatisfy({ searchTagFitsCurrentPlace($0, isExcluded: true) }) else {
+                NSSound.beep()
+                return
+            }
+        }
         searchPreview = nil
         switch suggestion.action {
         case .filename:
