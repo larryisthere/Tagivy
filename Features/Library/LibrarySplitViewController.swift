@@ -119,6 +119,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var searchPreview: LibrarySearchSuggestion?
     private var searchCountTask: Task<Void, Never>?
     private var searchFocusObservation: NSKeyValueObservation?
+    private var searchResignKeyObserver: NSObjectProtocol?
     /// The videos selected when the search list opened. Previews narrow the grid's selection to what they
     /// show; it comes back once the grid shows the chosen result.
     private var selectionBeforeSearch: [String]?
@@ -987,16 +988,21 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         )
     }
 
+    /// `refreshesSuggestions` false when the search list is about to close anyway.
     private func setTemporaryFilenameSearch(
         _ value: String,
-        applyQuery: Bool = true
+        applyQuery: Bool = true,
+        refreshesSuggestions: Bool = true
     ) {
         temporaryFilenameSearch = value
         if searchToolbarItem?.searchField.stringValue != value {
             searchToolbarItem?.searchField.stringValue = value
         }
+        // Suggestions and their preview were for the words that were in the field.
+        searchPreview = nil
         refreshRuleBar()
         if applyQuery { applyCurrentQuery(debounce: true) }
+        if refreshesSuggestions, searchSuggestions.isShown { updateSearchSuggestions() }
     }
 
     private func requestNavigation(to target: NavigationTarget) {
@@ -1257,6 +1263,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         validationMessage: String? = nil
     ) {
         guard canSaveCurrentContext else { return }
+        // What gets saved is what is chosen, not a suggestion being looked at.
+        searchSuggestions.hide()
         guard let window = view.window else { return }
         let alert = NSAlert()
         alert.messageText = String(
@@ -2172,7 +2180,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             // Escape clears the words first, then gives the keyboard back to the videos, which keep their selection.
             if temporaryFilenameSearch.isEmpty == false {
                 // The cleared query starts first, so the selection comes back once all videos show again.
-                setTemporaryFilenameSearch("")
+                setTemporaryFilenameSearch("", refreshesSuggestions: false)
                 searchSuggestions.hide()
             } else {
                 searchSuggestions.hide()
@@ -2217,14 +2225,33 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     /// The list closes when the search field loses the keyboard, by a click or Tab.
     private func observeSearchFocus() {
         guard searchFocusObservation == nil, let window = view.window else { return }
-        searchFocusObservation = window.observe(\.firstResponder) { [weak self] _, _ in
+        searchFocusObservation = window.observe(\.firstResponder) { [weak self] window, _ in
             MainActor.assumeIsolated {
                 guard let self, self.isEditingSearch == false, self.searchSuggestions.isShown else { return }
-                // A click elsewhere, such as on a video, makes its own selection.
-                self.selectionBeforeSearch = nil
-                self.searchSuggestions.hide()
+                self.searchLostFocus(to: window.firstResponder)
             }
         }
+        // A sheet, an alert or another window takes the keyboard: the grid goes back to what is chosen.
+        searchResignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.searchSuggestions.hide() }
+        }
+    }
+
+    /// A click in the grid takes what it previews, so the click lands on the videos it was aimed at and
+    /// makes its own selection. Tab or a click elsewhere leaves the search as typed.
+    private func searchLostFocus(to responder: NSResponder?) {
+        let isInGrid = (responder as? NSView)?.isDescendant(of: videoGridViewController.view) == true
+        guard isInGrid else {
+            searchSuggestions.hide()
+            return
+        }
+        selectionBeforeSearch = nil
+        if let suggestion = searchSuggestions.highlighted, suggestion.action != .filename {
+            chooseSearchSuggestion(suggestion)
+        }
+        searchSuggestions.hide()
     }
 
     private func endSearchSelectionKeeping() {
@@ -2270,8 +2297,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         searchPreview = nil
         switch suggestion.action {
         case .filename:
+            setTemporaryFilenameSearch(suggestion.remainingText, refreshesSuggestions: false)
             searchSuggestions.hide()
-            setTemporaryFilenameSearch(suggestion.remainingText)
             focusVideoGrid()
             return
         case let .tags(included, excluded):
@@ -2283,7 +2310,11 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         case let .goTo(destination):
             // A smart collection opens without search words, also when it is the one already open.
             let isSmartCollection = if case .smartCollection = destination.target { true } else { false }
-            setTemporaryFilenameSearch(isSmartCollection ? "" : suggestion.remainingText, applyQuery: false)
+            setTemporaryFilenameSearch(
+                isSmartCollection ? "" : suggestion.remainingText,
+                applyQuery: false,
+                refreshesSuggestions: false
+            )
             // The grid shows the place previewed: if it is already open, or leaving is cancelled, show the current one again.
             applyCurrentQuery()
             searchSuggestions.hide()
@@ -2299,7 +2330,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             return
         }
         currentRule = currentRule.normalized()
-        setTemporaryFilenameSearch(suggestion.remainingText)
+        setTemporaryFilenameSearch(suggestion.remainingText, refreshesSuggestions: false)
         if suggestion.remainingText.isEmpty {
             searchSuggestions.hide()
             focusVideoGrid()

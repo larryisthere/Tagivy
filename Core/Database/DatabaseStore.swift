@@ -1614,6 +1614,29 @@ actor DatabaseStore {
         return Int(sqlite3_column_int64(statement, 0))
     }
 
+    /// The videos a query lists and whether the library last recorded each one's file as there,
+    /// without reading the rest of their records.
+    func fetchVideoAvailability(
+        libraryID: String,
+        query: LibraryQueryRequest,
+        now: Date = Date()
+    ) throws -> [(id: String, isRecordedAvailable: Bool)] {
+        try prepareIfNeeded()
+        let rule = query.rule.normalized().removingUnboundedRanges()
+        let (conditions, bindings) = videoQueryConditions(libraryID: libraryID, query: query, rule: rule, now: now)
+        let statement = try prepare(
+            "SELECT videos.id, videos.availability_status FROM videos WHERE \(conditions.joined(separator: " AND "))"
+        )
+        defer { sqlite3_finalize(statement) }
+        bind(bindings, to: statement)
+        var rows: [(id: String, isRecordedAvailable: Bool)] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let id = text(at: 0, in: statement) else { throw DatabaseError.statementFailed }
+            rows.append((id, text(at: 1, in: statement) == "available"))
+        }
+        return rows
+    }
+
     /// The WHERE terms that pick a query's videos, ANDed, and the values they bind in order.
     private func videoQueryConditions(
         libraryID: String,

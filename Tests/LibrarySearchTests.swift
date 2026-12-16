@@ -36,6 +36,7 @@ final class LibrarySearchTests: XCTestCase {
         XCTAssertEqual(typedInChinese.map(\.text), ["red car", "drone", "夕阳 海边"])
         XCTAssertEqual(typedInChinese.map(\.isExcluded), [false, true, false])
         XCTAssertEqual(LibrarySearchText.filenameWords(in: "clip －2023"), ["clip", "－2023"])
+        XCTAssertEqual(LibrarySearchText.filenameWords(in: " - "), ["-"])
         XCTAssertEqual(LibrarySearchText.filenameWords(in: "\"unclosed quote"), ["unclosed quote"])
         XCTAssertEqual(LibrarySearchText.filenameWords(in: "a-b"), ["a-b"])
     }

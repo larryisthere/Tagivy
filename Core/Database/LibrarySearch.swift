@@ -49,7 +49,10 @@ enum LibrarySearchText {
     /// The words a video's filename must all contain, a minus kept as typed: a minus excludes only
     /// once a tag is chosen for its word.
     static func filenameWords(in text: String) -> [String] {
-        rawTokens(in: text).map { $0.isExcluded ? String($0.typed.prefix(1)) + $0.text : $0.text }
+        let words = rawTokens(in: text).map { $0.isExcluded ? String($0.typed.prefix(1)) + $0.text : $0.text }
+        // Only marks, such as "-": the marks are what the filename should contain.
+        let typed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        return words.isEmpty && typed.isEmpty == false ? [typed] : words
     }
 
     /// The field's text once the given words are used up.
