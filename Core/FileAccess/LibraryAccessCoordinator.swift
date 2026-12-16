@@ -505,6 +505,8 @@ final class LibraryAccessCoordinator {
     private var unreadMediaRetries = UnreadMediaRetryQueue()
     private var deferredMediaVideos = DeferredMediaVideos()
     private var cloudPlaceholderURLs: [String: URL] = [:]
+    /// Copies of a video with several that can't be found where they were, by video.
+    private var missingCopyCountByVideoID: [String: Int] = [:]
     private var queryTask: Task<Void, Never>?
     private var collectionTask: Task<Void, Never>?
     private var tagMutationTask: Task<Void, Never>?
@@ -3463,6 +3465,9 @@ final class LibraryAccessCoordinator {
         let lastKnownResolution = await Task.detached(priority: .utility) {
             Self.resolveLastKnownVideoPaths(locations: lastKnownCandidates, sourceURLs: knownURLs)
         }.value
+        let missingCopyCounts = await Task.detached(priority: .utility) {
+            Self.missingCopyCounts(locations: lastKnownCandidates, sourceURLs: knownURLs, activeSourceIDs: activeSourceIDs)
+        }.value
         restorePhase = "locations.update-last-known-paths"
         try await database.updateVideoLocationLastKnownPaths(lastKnownResolution.updates)
         if let scope {
@@ -3471,6 +3476,8 @@ final class LibraryAccessCoordinator {
             cloudPlaceholderURLs.merge(resolution.cloudPlaceholderURLs) { _, new in new }
             relocationConflictVideoIDs.formUnion(conflictVideoIDs)
             lastKnownVideoPaths.merge(lastKnownResolution.paths) { _, new in new }
+            missingCopyCountByVideoID = missingCopyCountByVideoID.filter { scope.contains($0.key) == false }
+            missingCopyCountByVideoID.merge(missingCopyCounts) { _, new in new }
             offlineSourceNameByVideoID.merge(resolution.offlineSourceNames) { _, new in new }
             accessLostSourceNameByVideoID.merge(resolution.accessLostSourceNames) { _, new in new }
             // Relocation watching covers the whole library at once; files already watched are
@@ -3485,6 +3492,7 @@ final class LibraryAccessCoordinator {
         cloudPlaceholderURLs = resolution.cloudPlaceholderURLs
         relocationConflictVideoIDs = conflictVideoIDs
         lastKnownVideoPaths = lastKnownResolution.paths
+        missingCopyCountByVideoID = missingCopyCounts
         offlineSourceNameByVideoID = resolution.offlineSourceNames
         accessLostSourceNameByVideoID = resolution.accessLostSourceNames
         reachableSourceIDs = resolution.reachableSourceIDs
@@ -4351,11 +4359,16 @@ final class LibraryAccessCoordinator {
     }
 
     private func presentedVideo(_ video: VideoRecord) -> VideoRecord {
+        let presented: VideoRecord
         if let change = presentedAvailabilityChange(forVideoID: video.id) {
-            return video.withAvailability(change.availability, unavailableReason: change.reason)
+            presented = video.withAvailability(change.availability, unavailableReason: change.reason)
+        } else if cloudPlaceholderURLs[video.id] != nil {
+            presented = video.withAvailability(video.availability, isCloudPlaceholder: true)
+        } else {
+            presented = video
         }
-        let cloud = cloudPlaceholderURLs[video.id] != nil
-        return cloud ? video.withAvailability(video.availability, isCloudPlaceholder: true) : video
+        guard let missingCopies = missingCopyCountByVideoID[video.id] else { return presented }
+        return presented.withMissingCopyCount(missingCopies)
     }
 
     /// What this session found out about a video's file since the library recorded it, if anything.
@@ -4388,8 +4401,53 @@ extension LibraryAccessCoordinator {
         sourceURLs: [String: URL],
         activeSourceIDs: Set<String>
     ) -> [VideoCopy] {
+        videoCopies(
+            locations: locations,
+            sourceURLs: sourceURLs,
+            activeSourceIDs: activeSourceIDs,
+            mountedVolumes: mountedVolumeIdentifiers(),
+            mounts: MountedVolumeNames(),
+            trash: TrashDirectories()
+        )
+    }
+
+    /// How many copies of each video with more than one copy Details shows as can't be found, for
+    /// videos with any. Counts them the way Details does, so the grid and Details agree.
+    nonisolated static func missingCopyCounts(
+        locations: [VideoLocationRecord],
+        sourceURLs: [String: URL],
+        activeSourceIDs: Set<String>
+    ) -> [String: Int] {
+        let locationsByVideo = Dictionary(grouping: locations, by: \.videoID).filter { $0.value.count > 1 }
+        guard locationsByVideo.isEmpty == false else { return [:] }
         let mountedVolumes = mountedVolumeIdentifiers()
         let mounts = MountedVolumeNames()
+        let trash = TrashDirectories()
+        var counts: [String: Int] = [:]
+        for (videoID, videoLocations) in locationsByVideo {
+            let copies = videoCopies(
+                locations: videoLocations,
+                sourceURLs: sourceURLs,
+                activeSourceIDs: activeSourceIDs,
+                mountedVolumes: mountedVolumes,
+                mounts: mounts,
+                trash: trash
+            )
+            guard copies.count > 1 else { continue }
+            let missing = copies.filter { $0.status == .missing }.count
+            if missing > 0 { counts[videoID] = missing }
+        }
+        return counts
+    }
+
+    nonisolated private static func videoCopies(
+        locations: [VideoLocationRecord],
+        sourceURLs: [String: URL],
+        activeSourceIDs: Set<String>,
+        mountedVolumes: Set<Data>,
+        mounts: MountedVolumeNames,
+        trash: TrashDirectories
+    ) -> [VideoCopy] {
         var shownPaths = Set<String>()
         var copies: [VideoCopy] = []
         for location in locations {
@@ -4413,7 +4471,7 @@ extension LibraryAccessCoordinator {
                 status = .notConnected
             } else if location.requiresRecoveryVerification || activeSourceIDs.contains(location.sourceID) == false {
                 status = .noAccess
-            } else if let url, FileManager.default.fileExists(atPath: url.path), isURLInTrash(url) == false {
+            } else if let url, FileManager.default.fileExists(atPath: url.path), isURLInTrash(url, trash: trash) == false {
                 status = .available
             } else {
                 status = .missing

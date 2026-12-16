@@ -119,6 +119,38 @@ final class VideoFileDiscoveryTests: XCTestCase {
         XCTAssertEqual(targets, [FolderRelinkTarget(videoID: "video", lastKnownPath: "/Volumes/A/Shoot/Clip.mp4", fileSize: 7)])
     }
 
+    func testMissingCopiesAreCountedOnlyForVideosWithSeveralCopiesAsDetailsShowsThem() throws {
+        let fixture = try DiscoveryFixture()
+        defer { fixture.remove() }
+        try fixture.createFile(at: "A.mp4")
+        try fixture.createFile(at: "B.mp4")
+        try fixture.createFile(at: "C.mp4")
+        let sourceURLs = ["shoot": fixture.rootURL, "locked": fixture.rootURL]
+        let locations = [
+            VideoLocationRecord(videoID: "one-gone", sourceID: "shoot", relativePath: "A.mp4", isPrimary: true),
+            VideoLocationRecord(videoID: "one-gone", sourceID: "shoot", relativePath: "Deleted.mp4"),
+            VideoLocationRecord(videoID: "confirmed-gone", sourceID: "shoot", relativePath: "B.mp4", isPrimary: true),
+            VideoLocationRecord(videoID: "confirmed-gone", sourceID: "shoot", relativePath: "Old.mp4", isAvailable: false),
+            VideoLocationRecord(videoID: "intact", sourceID: "shoot", relativePath: "C.mp4", isPrimary: true),
+            VideoLocationRecord(videoID: "intact", sourceID: "locked", relativePath: "Elsewhere.mp4"),
+            VideoLocationRecord(videoID: "single", sourceID: "shoot", relativePath: "Gone.mp4", isPrimary: true),
+        ]
+
+        let counts = LibraryAccessCoordinator.missingCopyCounts(
+            locations: locations, sourceURLs: sourceURLs, activeSourceIDs: ["shoot"]
+        )
+
+        // A copy Tagivy has no access to isn't reported as gone, and a video's only file is
+        // Unavailable Videos' concern.
+        XCTAssertEqual(counts, ["one-gone": 1, "confirmed-gone": 1])
+        for (videoID, count) in counts {
+            let copies = LibraryAccessCoordinator.videoCopies(
+                locations: locations.filter { $0.videoID == videoID }, sourceURLs: sourceURLs, activeSourceIDs: ["shoot"]
+            )
+            XCTAssertEqual(copies.filter { $0.status == .missing }.count, count)
+        }
+    }
+
     func testDiscoveryFindsSupportedVideosAndSkipsExcludedLocations() throws {
         let fixture = try DiscoveryFixture()
         defer { fixture.remove() }

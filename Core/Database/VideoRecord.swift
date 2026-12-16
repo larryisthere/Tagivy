@@ -99,6 +99,8 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
     let isCloudPlaceholder: Bool
     /// Files of this same content the library knows of; more than one are copies of the video.
     let copyCount: Int
+    /// Copies that can't be found where they were, on a drive that is connected.
+    let missingCopyCount: Int
 
     init(
         id: String,
@@ -122,7 +124,8 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
         mediaSourceInfo: MediaSourceInfo? = nil,
         contentFingerprint: Data? = nil,
         isCloudPlaceholder: Bool = false,
-        copyCount: Int = 1
+        copyCount: Int = 1,
+        missingCopyCount: Int = 0
     ) {
         self.id = id
         self.libraryID = libraryID
@@ -146,6 +149,7 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
         self.contentFingerprint = contentFingerprint
         self.isCloudPlaceholder = isCloudPlaceholder
         self.copyCount = copyCount
+        self.missingCopyCount = missingCopyCount
     }
 
     var accessPresentation: VideoThumbnailStatus {
@@ -156,6 +160,29 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
         _ availability: Availability,
         unavailableReason: UnavailableReason? = nil,
         isCloudPlaceholder: Bool = false
+    ) -> VideoRecord {
+        replacing(
+            availability: availability,
+            unavailableReason: unavailableReason,
+            isCloudPlaceholder: isCloudPlaceholder,
+            missingCopyCount: missingCopyCount
+        )
+    }
+
+    func withMissingCopyCount(_ missingCopyCount: Int) -> VideoRecord {
+        replacing(
+            availability: availability,
+            unavailableReason: unavailableReason,
+            isCloudPlaceholder: isCloudPlaceholder,
+            missingCopyCount: missingCopyCount
+        )
+    }
+
+    private func replacing(
+        availability: Availability,
+        unavailableReason: UnavailableReason?,
+        isCloudPlaceholder: Bool,
+        missingCopyCount: Int
     ) -> VideoRecord {
         VideoRecord(
             id: id,
@@ -179,7 +206,8 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
             mediaSourceInfo: mediaSourceInfo,
             contentFingerprint: contentFingerprint,
             isCloudPlaceholder: isCloudPlaceholder,
-            copyCount: copyCount
+            copyCount: copyCount,
+            missingCopyCount: missingCopyCount
         )
     }
 }

@@ -1894,7 +1894,7 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(videos.map(\.copyCount), [1])
     }
 
-    func testCopiesCountOncePerFileAndLeaveOutOnesConfirmedGone() async throws {
+    func testCopiesCountOncePerFileAndKeepOnesConfirmedGoneUntilRemoved() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }
         let store = try DatabaseStore(databaseURL: fixture.databaseURL)
@@ -1907,7 +1907,11 @@ final class DatabaseStoreTests: XCTestCase {
             UPDATE video_locations SET is_available = 0 WHERE relative_path = 'Backup/Clip.mp4';
             """)
         let afterLoss = try await store.fetchVideo(id: videoID)
-        XCTAssertEqual(afterLoss?.copyCount, 1)
+        XCTAssertEqual(afterLoss?.copyCount, 2)
+
+        _ = try await store.removeLocation(videoID: videoID, sourceID: "source-a", relativePath: "Backup/Clip.mp4")
+        let afterRemoval = try await store.fetchVideo(id: videoID)
+        XCTAssertEqual(afterRemoval?.copyCount, 1)
     }
 
     func testScanningAnotherCopyKeepsTheVideosMediaAndFileFacts() async throws {
@@ -1974,7 +1978,7 @@ final class DatabaseStoreTests: XCTestCase {
         let locations = try await store.fetchVideoLocations(includeUnavailable: true, videoID: videoID)
 
         XCTAssertEqual(video?.availability, .available)
-        XCTAssertEqual(video?.copyCount, 1)
+        XCTAssertEqual(video?.copyCount, 2)
         XCTAssertEqual(locations.first { $0.sourceID == "source-a" }?.isAvailable, false)
     }
 
