@@ -2175,7 +2175,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             // Nothing highlighted, as right after opening the field: Return keeps the words as a filename search.
             let typed = LibrarySearchSuggestion(action: .filename, remainingText: temporaryFilenameSearch)
             guard let suggestion = searchSuggestions.highlighted
-                ?? (temporaryFilenameSearch.isEmpty ? nil : typed) else { return false }
+                ?? (temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : typed)
+            else { return false }
             chooseSearchSuggestion(suggestion)
             return true
         case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
