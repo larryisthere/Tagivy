@@ -43,18 +43,14 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
     /// Shortcut hints outside the menus, after the shortcuts changed in Settings.
     func refreshShortcutHints() {
-        searchToolbarItem?.toolTip = Self.searchToolTip()
         toolbarShortcutHints.removeAll { $0.item == nil }
         toolbarShortcutHints.forEach { $0.apply() }
         ruleBarViewController.refreshShortcutHints()
         sidebarViewController.refreshShortcutHints()
     }
 
-    private static func searchToolTip() -> String {
-        guard let shortcut = ShortcutHints.text(for: #selector(MainMenuActions.focusFilenameSearch), default: "⌘F") else {
-            return String(localized: "filter.searchTooltip", defaultValue: "Search filenames, tags and collections")
-        }
-        return String(localized: "filter.searchShortcutTooltip", defaultValue: "Search filenames, tags and collections (\(shortcut))")
+    private static var searchLabel: String {
+        String(localized: "filter.searchTooltip", defaultValue: "Search filenames, tags and collections")
     }
 
     var removeShortcut: () -> KeyShortcut? {
@@ -113,7 +109,26 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var didApplyInitialLayout = false
     private var shouldApplyInitialLayout = false
     private var isLibraryAvailable = true
-    private weak var searchToolbarItem: NSSearchToolbarItem?
+    private weak var searchToolbarItem: NSToolbarItem?
+    /// The toolbar shows this button until a search is used, then the field in its place.
+    private lazy var searchButton = makeToolbarIconButton(
+        symbolName: "magnifyingglass",
+        label: Self.searchLabel,
+        target: self,
+        action: #selector(openSearchFromToolbar(_:)),
+        buttonType: .momentaryPushIn
+    )
+    private lazy var searchField: NSSearchField = {
+        let field = NSSearchField()
+        field.placeholderString = String(localized: .toolbarSearch)
+        field.sendsSearchStringImmediately = true
+        field.target = self
+        field.action = #selector(searchChanged(_:))
+        field.delegate = self
+        field.setAccessibilityLabel(Self.searchLabel)
+        field.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        return field
+    }()
     private let searchSuggestions = LibrarySearchSuggestionsController()
     /// The suggestion highlighted under the search field, which the grid shows until another is chosen.
     private var searchPreview: LibrarySearchSuggestion?
@@ -121,9 +136,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var searchFocusObservation: NSKeyValueObservation?
     private var searchResignKeyObserver: NSObjectProtocol?
     private let recentSearches = LibraryRecentSearchStore()
-    private weak var searchFieldWidth: NSLayoutConstraint?
-    private static let searchFieldRestingWidth: CGFloat = 140
-    private static let searchFieldEditingWidth: CGFloat = 300
     /// The videos selected when the search list opened. Previews narrow the grid's selection to what they
     /// show; it comes back once the grid shows the chosen result.
     private var selectionBeforeSearch: [String]?
@@ -364,7 +376,16 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     var canFocusFilenameSearch: Bool { true }
 
     func focusFilenameSearch() {
-        guard canFocusFilenameSearch, let searchField = searchToolbarItem?.searchField else { return }
+        guard canFocusFilenameSearch else { return }
+        showsSearchField(true)
+        guard searchField.window != nil else {
+            // The toolbar puts the field in the window on its next layout.
+            DispatchQueue.main.async { [weak self] in
+                guard let self, self.searchField.window != nil else { return }
+                self.focusFilenameSearch()
+            }
+            return
+        }
         view.window?.makeFirstResponder(searchField)
         searchField.selectText(nil)
         updateSearchSuggestions(highlightsFirst: false)
@@ -625,7 +646,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         )
         contextTagID = nil
         contextStatus = nil
-        searchToolbarItem?.searchField.stringValue = scanSearchText
+        searchField.stringValue = scanSearchText
+        updateSearchToolbarItem()
         scanResultsViewController.setSearchText(scanSearchText)
         if selectSidebar { sidebarViewController.selectScanResults() }
         updateWindowTitle()
@@ -642,7 +664,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             contextStatus = previous.status
         }
         contextBeforeScan = nil
-        searchToolbarItem?.searchField.stringValue = temporaryFilenameSearch
+        searchField.stringValue = temporaryFilenameSearch
+        updateSearchToolbarItem()
         updateInspectorBrowsingContext()
         restoreCurrentSidebarSelection()
         updateWindowTitle()
@@ -1000,8 +1023,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         refreshesSuggestions: Bool = true
     ) {
         temporaryFilenameSearch = value
-        if searchToolbarItem?.searchField.stringValue != value {
-            searchToolbarItem?.searchField.stringValue = value
+        if searchField.stringValue != value {
+            searchField.stringValue = value
+            updateSearchToolbarItem()
         }
         // Suggestions and their preview were for the words that were in the field.
         searchPreview = nil
@@ -1570,23 +1594,13 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         case Self.contextTitleItemIdentifier:
             return makeContextTitleToolbarItem(identifier: itemIdentifier)
         case Self.searchItemIdentifier:
-            let item = NSSearchToolbarItem(itemIdentifier: itemIdentifier)
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
             item.label = String(localized: .toolbarSearch)
             item.paletteLabel = String(localized: .toolbarSearchVideos)
-            item.toolTip = Self.searchToolTip()
-            item.searchField.placeholderString = String(localized: .toolbarSearch)
-            item.searchField.sendsSearchStringImmediately = true
-            item.searchField.stringValue = temporaryFilenameSearch
-            item.searchField.target = self
-            item.searchField.action = #selector(searchChanged(_:))
-            item.searchField.delegate = self
-            // Narrow until used and wide while in use, as in Mail; with room to spare the toolbar would
-            // otherwise stretch the field all the way.
-            let width = item.searchField.widthAnchor.constraint(equalToConstant: Self.searchFieldRestingWidth)
-            width.isActive = true
-            searchFieldWidth = width
-            item.preferredWidthForSearchField = Self.searchFieldEditingWidth
+            searchField.stringValue = isShowingScanResults ? scanSearchText : temporaryFilenameSearch
             searchToolbarItem = item
+            updateSearchToolbarItem()
+            hintShortcut(of: #selector(MainMenuActions.focusFilenameSearch), default: "⌘F", on: item, searchButton)
             return item
         case Self.scanItemIdentifier:
             let label = String(
@@ -2165,7 +2179,7 @@ struct ToolbarShortcutHint {
 
 extension LibrarySplitViewController: NSSearchFieldDelegate {
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
-        guard control === searchToolbarItem?.searchField, isShowingScanResults == false else { return false }
+        guard control === searchField, isShowingScanResults == false else { return false }
         switch commandSelector {
         case #selector(NSResponder.moveDown(_:)):
             if searchSuggestions.isShown {
@@ -2208,7 +2222,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     }
 
     private var isEditingSearch: Bool {
-        guard let field = searchToolbarItem?.searchField,
+        guard let field = searchField,
               let editor = view.window?.firstResponder as? NSText else { return false }
         return editor.delegate === field
     }
@@ -2217,7 +2231,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     /// previewed or chosen until someone types or moves through the list.
     private func updateSearchSuggestions(highlightsFirst: Bool = true) {
         guard isShowingScanResults == false, isLibraryAvailable, isEditingSearch,
-              let field = searchToolbarItem?.searchField else {
+              let field = searchField else {
             searchSuggestions.hide()
             return
         }
@@ -2258,7 +2272,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         searchFocusObservation = window.observe(\.firstResponder) { [weak self] window, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
-                self.updateSearchFieldWidth()
+                self.updateSearchToolbarItem()
                 if self.isEditingSearch {
                     // A click into the field opens the list too, with recent searches when it is empty.
                     if self.searchSuggestions.isShown == false { self.updateSearchSuggestions(highlightsFirst: false) }
@@ -2276,15 +2290,20 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         }
     }
 
-    private func updateSearchFieldWidth() {
-        let width = isEditingSearch ? Self.searchFieldEditingWidth : Self.searchFieldRestingWidth
-        guard let constraint = searchFieldWidth, constraint.constant != width else { return }
-        NSAnimationContext.runAnimationGroup { context in
-            context.duration = 0.2
-            context.allowsImplicitAnimation = true
-            constraint.animator().constant = width
-            searchToolbarItem?.searchField.superview?.layoutSubtreeIfNeeded()
-        }
+    @objc private func openSearchFromToolbar(_ sender: Any?) {
+        focusFilenameSearch()
+    }
+
+    /// A button until a search is used. The field stays while it has the keyboard or holds words, so a
+    /// grid narrowed by typed words always shows them.
+    private func updateSearchToolbarItem() {
+        showsSearchField(isEditingSearch || searchField.stringValue.isEmpty == false)
+    }
+
+    private func showsSearchField(_ showsField: Bool) {
+        guard let item = searchToolbarItem else { return }
+        let view: NSView = showsField ? searchField : searchButton
+        if item.view !== view { item.view = view }
     }
 
     /// A click in the grid takes what it previews, so the click lands on the videos it was aimed at and
