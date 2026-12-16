@@ -138,6 +138,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private let recentSearches = LibraryRecentSearchStore()
     /// While ⌘F or the button waits for the toolbar to place the field, nothing closes it.
     private var isOpeningSearchField = false
+    /// Counts ⌘F presses, so only the latest one keeps waiting for the field.
+    private var searchFieldOpenCount = 0
     /// The videos selected when the search list opened. Previews narrow the grid's selection to what they
     /// show; it comes back once the grid shows the chosen result.
     private var selectionBeforeSearch: [String]?
@@ -380,11 +382,19 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     func focusFilenameSearch() {
         guard canFocusFilenameSearch else { return }
         if let toolbar = view.window?.toolbar, toolbar.isVisible == false { toolbar.isVisible = true }
+        searchFieldOpenCount &+= 1
         isOpeningSearchField = true
-        focusShownSearchField(attemptsLeft: 5)
+        focusShownSearchField(open: searchFieldOpenCount, from: view.window?.firstResponder, attemptsLeft: 5)
     }
 
-    private func focusShownSearchField(attemptsLeft: Int) {
+    private func focusShownSearchField(open: Int, from responder: NSResponder?, attemptsLeft: Int) {
+        guard open == searchFieldOpenCount else { return }
+        // Someone moved on before the field arrived: leave the keyboard where they put it.
+        guard view.window?.firstResponder === responder else {
+            isOpeningSearchField = false
+            updateSearchToolbarItem()
+            return
+        }
         // The toolbar may have made a new search item since the last attempt.
         showsSearchField(true)
         if searchField.window == nil { view.window?.layoutIfNeeded() }
@@ -397,7 +407,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                self?.focusShownSearchField(attemptsLeft: attemptsLeft - 1)
+                self?.focusShownSearchField(open: open, from: responder, attemptsLeft: attemptsLeft - 1)
             }
             return
         }
