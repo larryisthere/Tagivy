@@ -179,7 +179,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
                 conditionLabel(condition),
                 tag: index,
                 editAction: #selector(editRequiredCondition(_:)),
-                removeAction: #selector(removeRequiredCondition(_:))
+                removeAction: #selector(removeRequiredCondition(_:)),
+                tagOperatorAction: #selector(showRequiredTagOperatorMenu(_:)),
+                condition: condition
             )
             chipStack.addArrangedSubview(conditionView)
             hasPreviousRule = true
@@ -209,7 +211,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
                     conditionLabel(condition),
                     tag: index,
                     editAction: #selector(editCondition(_:)),
-                    removeAction: #selector(removeCondition(_:))
+                    removeAction: #selector(removeCondition(_:)),
+                    tagOperatorAction: #selector(showConditionTagOperatorMenu(_:)),
+                    condition: condition
                 )
                 conditionView.setAccessibilityIdentifier("filter.condition.\(index)")
                 chipStack.addArrangedSubview(conditionView)
@@ -357,9 +361,10 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
 
     private func chipButton(
         _ title: String,
-        style: RuleBarButton.Style = .plain
+        style: RuleBarButton.Style = .plain,
+        showsMenuIndicator: Bool = false
     ) -> RuleBarButton {
-        let button = RuleBarButton(title: title, style: style)
+        let button = RuleBarButton(title: title, style: style, showsMenuIndicator: showsMenuIndicator)
         button.setContentHuggingPriority(.required, for: .horizontal)
         return button
     }
@@ -398,22 +403,46 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     private func removableChip(_ title: String, action: Selector) -> NSView {
         removableChipView(
             mainButton: chipButton(title),
-            removeAction: action,
-            appearance: .accent
+            removeAction: action
         )
     }
 
+    /// A tag condition splits into its relationship, which pops a menu to switch it in one step, and
+    /// its tags, which open the editor.
     private func removableEditableChip(
         _ title: String,
         tag: Int? = nil,
         editAction: Selector,
-        removeAction: Selector
+        removeAction: Selector,
+        tagOperatorAction: Selector? = nil,
+        condition: LibraryFilterCondition? = nil
     ) -> NSView {
-        let button = chipButton(title)
+        var relationshipButton: NSButton?
+        var buttonTitle = title
+        if let tagOperatorAction, case let .tags(tagOperator, tagIDs) = condition {
+            let relationship = chipButton(tagOperator.chipTitle, showsMenuIndicator: true)
+            if let tag { relationship.tag = tag }
+            relationship.target = self
+            relationship.action = tagOperatorAction
+            relationship.toolTip = String(
+                localized: "filter.changeRelationship",
+                defaultValue: "Change Relationship"
+            )
+            relationship.setAccessibilityRole(.popUpButton)
+            relationship.setAccessibilityLabel(tagOperator.chipTitle)
+            relationshipButton = relationship
+            buttonTitle = joinedTagNames(tagIDs)
+        }
+        let button = chipButton(buttonTitle)
         if let tag { button.tag = tag }
         button.target = self
         button.action = editAction
+        if relationshipButton != nil {
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
+        }
         return removableChipView(
+            leadingButton: relationshipButton,
             mainButton: button,
             removeAction: removeAction,
             tag: tag
@@ -421,6 +450,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     }
 
     private func removableChipView(
+        leadingButton: NSButton? = nil,
         mainButton: NSButton,
         removeAction: Selector,
         tag: Int? = nil,
@@ -438,7 +468,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         remove.action = removeAction
         remove.toolTip = removeTitle
         remove.setAccessibilityLabel(removeTitle)
-        let stack = NSStackView(views: [mainButton, remove])
+        let stack = NSStackView(views: [leadingButton, mainButton, remove].compactMap { $0 })
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 0
@@ -820,6 +850,51 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         presentNewConditionEditor(condition)
     }
 
+    @objc private func showRequiredTagOperatorMenu(_ sender: NSButton) {
+        showTagOperatorMenu(for: .requiredCondition(sender.tag), under: sender)
+    }
+
+    @objc private func showConditionTagOperatorMenu(_ sender: NSButton) {
+        showTagOperatorMenu(for: .condition(sender.tag), under: sender)
+    }
+
+    private func showTagOperatorMenu(for mode: LibraryRuleEditorViewController.Mode, under button: NSButton) {
+        // A click that closes an open editor only closes it, since closing redraws the bar under the click.
+        guard activePopover == nil else {
+            activePopover?.close()
+            return
+        }
+        guard button.window != nil,
+              let condition = context.rule.condition(at: mode),
+              case let .tags(current, _) = condition else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for tagOperator in LibraryTagConditionOperator.allCases {
+            let item = NSMenuItem(title: tagOperator.title, action: #selector(chooseTagOperator(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = tagOperator == current ? .on : .off
+            item.representedObject = TagOperatorChoice(mode: mode, condition: condition, tagOperator: tagOperator)
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
+    }
+
+    @objc private func chooseTagOperator(_ sender: NSMenuItem) {
+        // The rule can change while the menu is open; the choice applies only to the condition it was made for.
+        guard let choice = sender.representedObject as? TagOperatorChoice,
+              context.rule.condition(at: choice.mode) == choice.condition,
+              case let .tags(current, tagIDs) = choice.condition,
+              current != choice.tagOperator else { return }
+        var rule = context.rule
+        rule.setCondition(.tags(operator: choice.tagOperator, tagIDs: tagIDs), at: choice.mode)
+        // Switching into a condition that is already there would only repeat it.
+        guard hasDuplicateCondition(in: rule, editing: choice.mode) == false else {
+            NSSound.beep()
+            return
+        }
+        mutateRule { $0 = rule }
+    }
+
     @objc private func editFilename(_ sender: NSButton) {
         presentEditor(.filename(sender.tag), relativeTo: sender)
     }
@@ -975,10 +1050,19 @@ private final class RuleBarButton: NSButton {
     private var trackingArea: NSTrackingArea?
     private var isHovered = false
 
-    init(title: String, style: Style) {
+    private let showsMenuIndicator: Bool
+
+    init(title: String, style: Style, showsMenuIndicator: Bool = false) {
         ruleBarStyle = style
+        self.showsMenuIndicator = showsMenuIndicator
         super.init(frame: .zero)
         self.title = title
+        if showsMenuIndicator {
+            image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
+            imagePosition = .imageTrailing
+            imageHugsTitle = true
+        }
         isBordered = false
         bezelStyle = .regularSquare
         controlSize = .small
@@ -1001,7 +1085,8 @@ private final class RuleBarButton: NSButton {
         let titleSize = (title as NSString).size(withAttributes: [
             .font: font ?? NSFont.systemFont(ofSize: 11),
         ])
-        return NSSize(width: ceil(titleSize.width) + 16, height: 27)
+        let indicatorWidth = showsMenuIndicator ? ceil(image?.size.width ?? 0) + 4 : 0
+        return NSSize(width: ceil(titleSize.width) + indicatorWidth + 16, height: 27)
     }
 
     override var isEnabled: Bool {
@@ -2064,7 +2149,46 @@ private final class TagChoiceRow: NSView {
     }
 }
 
+private struct TagOperatorChoice {
+    let mode: LibraryRuleEditorViewController.Mode
+    let condition: LibraryFilterCondition
+    let tagOperator: LibraryTagConditionOperator
+}
+
+private extension LibraryQueryRule {
+    func condition(at mode: LibraryRuleEditorViewController.Mode) -> LibraryFilterCondition? {
+        switch mode {
+        case let .requiredCondition(index):
+            requiredConditions.indices.contains(index) ? requiredConditions[index] : nil
+        case let .condition(index):
+            conditions.indices.contains(index) ? conditions[index] : nil
+        case .filename, .requiredTags, .matchMode:
+            nil
+        }
+    }
+
+    mutating func setCondition(_ condition: LibraryFilterCondition, at mode: LibraryRuleEditorViewController.Mode) {
+        switch mode {
+        case let .requiredCondition(index) where requiredConditions.indices.contains(index):
+            requiredConditions[index] = condition
+        case let .condition(index) where conditions.indices.contains(index):
+            conditions[index] = condition
+        default:
+            break
+        }
+    }
+}
+
 extension LibraryTagConditionOperator {
+    /// The start of a tag condition's chip, before its tag names.
+    var chipTitle: String {
+        switch self {
+        case .all: String(localized: "filter.tagsRelationship.all", defaultValue: "Tags include all")
+        case .any: String(localized: "filter.tagsRelationship.any", defaultValue: "Tags include any")
+        case .exclude: String(localized: "filter.tagsRelationship.exclude", defaultValue: "Exclude tags")
+        }
+    }
+
     var title: String {
         switch self {
         case .all: String(localized: "filter.operator.all", defaultValue: "Include All")

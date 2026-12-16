@@ -98,15 +98,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         didSet { if oldValue != currentBaseFilter { forgetSearch() } }
     }
     private var temporaryFilenameSearch = ""
-    private var currentRule = LibraryQueryRule.standard {
-        didSet {
-            // Conditions changed by hand, or by going somewhere, are no longer the last search's to take back.
-            guard isSettingSearchRule == false else { return }
-            var unsorted = oldValue
-            unsorted.sort = currentRule.sort
-            if unsorted.normalized() != currentRule.normalized() { forgetSearch() }
-        }
-    }
+    private var currentRule = LibraryQueryRule.standard
     private var currentGrouping = VideoGroupingPreference.persisted()
     private var groupingBeforeRecent: VideoGroupingPreference?
     private var selectedCollection: CollectionRecord? {
@@ -158,7 +150,6 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     /// The conditions the search being typed started from, until the field gives up the keyboard.
     private var searchStartRule: LibraryQueryRule?
     private var lastSearchConditions = LastSearchConditions()
-    private var isSettingSearchRule = false
     private var restoresSelectionAtGeneration: Int?
     private var shownQueryGeneration = 0
     /// How many videos each query lists, for the search suggestions.
@@ -911,6 +902,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 if currentRule.normalized() == selected.rule.normalized(),
                    updated.rule.normalized() != selected.rule.normalized() {
                     currentRule = updated.rule
+                    forgetSearch()
                     needsQuery = true
                 }
                 selectedCollection = updated
@@ -965,6 +957,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         ruleBarViewController.onClearRules = { [weak self] in
             guard let self else { return }
             currentRule = LibraryQueryRule(sort: defaultSort)
+            forgetSearch()
             setTemporaryFilenameSearch("", applyQuery: false)
             refreshRuleBar()
             applyCurrentQuery()
@@ -975,6 +968,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         ruleBarViewController.onRevert = { [weak self] in
             guard let self, let selectedCollection else { return }
             currentRule = selectedCollection.rule
+            forgetSearch()
             refreshRuleBar()
             applyCurrentQuery()
         }
@@ -1172,6 +1166,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         case let .filter(filter):
             if selectedCollection != nil {
                 currentRule = .standard
+                forgetSearch()
             }
             selectedCollection = nil
             currentBaseFilter = filter
@@ -1182,6 +1177,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             selectedCollection = collection
             currentBaseFilter = .all
             currentRule = collection.rule
+            forgetSearch()
             setTemporaryFilenameSearch("", applyQuery: false)
             sidebarViewController.selectCollection(id: collection.id)
             setContextTitle(collection.name, tagID: nil)
@@ -2272,8 +2268,26 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             let typed = LibrarySearchSuggestion(action: .filename, remainingText: temporaryFilenameSearch)
             guard let suggestion = searchSuggestions.highlighted
                 ?? (temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : typed)
-            else { return false }
+            else {
+                // After tags added with Tab, Return on the empty field ends the search and goes to its videos.
+                guard searchStartRule != nil else { return false }
+                searchSuggestions.hide()
+                endSearch()
+                focusVideoGrid()
+                return true
+            }
             chooseSearchSuggestion(suggestion)
+            return true
+        case #selector(NSResponder.insertTab(_:)):
+            // While the list is open, Tab stays in the search: it adds a highlighted tag and keeps the search
+            // going, so more tags or filename words join it; on other rows it does nothing.
+            guard searchSuggestions.isShown else { return false }
+            if let suggestion = searchSuggestions.highlighted {
+                switch suggestion.action {
+                case .tag, .tags: chooseSearchSuggestion(suggestion, keepsSearching: true)
+                case .filename, .goTo, .clearRecentSearches: break
+                }
+            }
             return true
         case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
             // Option-Return takes a highlighted tag as one the videos must not have.
@@ -2422,16 +2436,10 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         guard searchStartRule == nil else { return }
         let start = lastSearchConditions.ruleForNewSearch(from: currentRule)
         if start != currentRule {
-            setSearchRule(start)
+            currentRule = start
             refreshRuleBar()
         }
         searchStartRule = start
-    }
-
-    private func setSearchRule(_ rule: LibraryQueryRule) {
-        isSettingSearchRule = true
-        currentRule = rule
-        isSettingSearchRule = false
     }
 
     private func forgetSearch() {
@@ -2508,7 +2516,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     private func chooseSearchSuggestion(
         _ suggestion: LibrarySearchSuggestion,
         excludingTag: Bool = false,
-        focusesGrid: Bool = true
+        focusesGrid: Bool = true,
+        keepsSearching: Bool = false
     ) {
         if excludingTag {
             let tagIDs: [String] = switch suggestion.action {
@@ -2544,11 +2553,11 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             let chosen: (included: [String], excluded: [String]) = excludingTag
                 ? ([], excluded + included)
                 : (included, excluded)
-            setSearchRule(Self.rule(currentRule, adding: chosen.included, excluding: chosen.excluded))
+            currentRule = Self.rule(currentRule, adding: chosen.included, excluding: chosen.excluded)
             recentSearches.add(.tags(included: chosen.included, excluded: chosen.excluded))
         case let .tag(tagID, isExcluded):
             let excludes = isExcluded || excludingTag
-            setSearchRule(currentRule.addingSearchTag(tagID, isExcluded: excludes))
+            currentRule = currentRule.addingSearchTag(tagID, isExcluded: excludes)
             recentSearches.add(excludes ? .tags(included: [], excluded: [tagID]) : .tags(included: [tagID], excluded: []))
         case let .goTo(destination):
             // A smart collection opens without search words, also when it is the one already open.
@@ -2572,9 +2581,11 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             if focusesGrid { focusVideoGrid() }
             return
         }
-        setSearchRule(currentRule.normalized())
+        currentRule = currentRule.normalized()
         setTemporaryFilenameSearch(suggestion.remainingText, refreshesSuggestions: false)
-        if suggestion.remainingText.isEmpty {
+        if suggestion.remainingText.isEmpty, keepsSearching {
+            searchSuggestions.hide()
+        } else if suggestion.remainingText.isEmpty {
             searchSuggestions.hide()
             endSearch()
             if focusesGrid { focusVideoGrid() }
