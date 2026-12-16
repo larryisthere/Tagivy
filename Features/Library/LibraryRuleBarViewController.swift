@@ -77,6 +77,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         return String(localized: "filter.addShortcutTooltip", defaultValue: "Add Filter Condition (\(shortcut))")
     }
     private var activePopover: NSPopover?
+    /// A menu command's menu, which pops up once the editor it closed is gone.
+    private var menuAfterPopoverCloses: (() -> Void)?
     private weak var activeEditor: LibraryRuleEditorViewController?
     private var videoCodecTags: [String] = []
     private weak var codecSubmenu: NSMenu?
@@ -143,6 +145,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             onRuleChanged?(rule)
         }
         render()
+        let menu = menuAfterPopoverCloses
+        menuAfterPopoverCloses = nil
+        menu?()
     }
 
     private func render() {
@@ -623,12 +628,17 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         _ show: @escaping (LibraryRuleBarViewController, NSButton) -> Void
     ) {
         loadViewIfNeeded()
-        activePopover?.close()
-        // Closing an editor redraws the bar, so find the button once that is done.
-        DispatchQueue.main.async { [weak self] in
+        let popUp = { [weak self] in
             guard let self, let target = self[keyPath: button], target.isEnabled else { return }
             target.scrollToVisible(target.bounds)
             show(self, target)
+        }
+        // Closing an editor redraws the bar once its animation ends, so find the button after that.
+        if let activePopover {
+            menuAfterPopoverCloses = popUp
+            activePopover.close()
+        } else {
+            DispatchQueue.main.async(execute: popUp)
         }
     }
 
