@@ -69,6 +69,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     private var activePopover: NSPopover?
     private weak var activeEditor: LibraryRuleEditorViewController?
     private var videoCodecTags: [String] = []
+    private weak var codecSubmenu: NSMenu?
 
     override func loadView() {
         let root = RuleBarBackgroundView()
@@ -695,6 +696,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
                 submenu.autoenablesItems = false
                 submenu.delegate = self
                 item.submenu = submenu
+                codecSubmenu = submenu
             default:
                 break
             }
@@ -880,6 +882,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         guard tags != videoCodecTags else { return }
         videoCodecTags = tags
         activeEditor?.updateVideoCodecTags(tags)
+        // The Codec submenu may already be open with the list read before.
+        if let codecSubmenu { menuNeedsUpdate(codecSubmenu) }
     }
 
     /// Edits in the popover filter the library as they happen; closing it keeps the last valid edit.
@@ -1482,7 +1486,8 @@ private final class LibraryRuleEditorViewController: NSViewController, NSSearchF
         scroll.layer?.masksToBounds = true
         let list = FlippedRuleEditorStackView()
         list.orientation = .vertical
-        list.alignment = .leading
+        // Rows span the list, also after the search hides and shows them again.
+        list.alignment = .width
         list.spacing = 0
         for tag in tags {
             let checkbox = NSButton(
@@ -1494,7 +1499,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSSearchF
             checkbox.state = selected.contains(tag.id) ? .on : .off
             let row = TagChoiceRow(checkbox: checkbox, searchKey: LibrarySearchText.fold(tag.name))
             list.addArrangedSubview(row)
-            row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
             tagRows.append(row)
         }
         tagList = list
