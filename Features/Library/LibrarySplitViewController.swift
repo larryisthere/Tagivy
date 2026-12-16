@@ -121,6 +121,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var searchFocusObservation: NSKeyValueObservation?
     private var searchResignKeyObserver: NSObjectProtocol?
     private let recentSearches = LibraryRecentSearchStore()
+    private weak var searchFieldWidth: NSLayoutConstraint?
+    private static let searchFieldRestingWidth: CGFloat = 140
+    private static let searchFieldEditingWidth: CGFloat = 300
     /// The videos selected when the search list opened. Previews narrow the grid's selection to what they
     /// show; it comes back once the grid shows the chosen result.
     private var selectionBeforeSearch: [String]?
@@ -1577,8 +1580,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             item.searchField.target = self
             item.searchField.action = #selector(searchChanged(_:))
             item.searchField.delegate = self
-            // The toolbar keeps the field narrow until it is used and widens it while typing.
-            item.preferredWidthForSearchField = 300
+            // Narrow until used and wide while in use, as in Mail; with room to spare the toolbar would
+            // otherwise stretch the field all the way.
+            let width = item.searchField.widthAnchor.constraint(equalToConstant: Self.searchFieldRestingWidth)
+            width.isActive = true
+            searchFieldWidth = width
+            item.preferredWidthForSearchField = Self.searchFieldEditingWidth
             searchToolbarItem = item
             return item
         case Self.scanItemIdentifier:
@@ -2251,6 +2258,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         searchFocusObservation = window.observe(\.firstResponder) { [weak self] window, _ in
             MainActor.assumeIsolated {
                 guard let self else { return }
+                self.updateSearchFieldWidth()
                 if self.isEditingSearch {
                     // A click into the field opens the list too, with recent searches when it is empty.
                     if self.searchSuggestions.isShown == false { self.updateSearchSuggestions(highlightsFirst: false) }
@@ -2265,6 +2273,17 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             forName: NSWindow.didResignKeyNotification, object: window, queue: .main
         ) { [weak self] _ in
             MainActor.assumeIsolated { self?.searchSuggestions.hide() }
+        }
+    }
+
+    private func updateSearchFieldWidth() {
+        let width = isEditingSearch ? Self.searchFieldEditingWidth : Self.searchFieldRestingWidth
+        guard let constraint = searchFieldWidth, constraint.constant != width else { return }
+        NSAnimationContext.runAnimationGroup { context in
+            context.duration = 0.2
+            context.allowsImplicitAnimation = true
+            constraint.animator().constant = width
+            searchToolbarItem?.searchField.superview?.layoutSubtreeIfNeeded()
         }
     }
 
