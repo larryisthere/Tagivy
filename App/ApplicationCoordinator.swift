@@ -438,6 +438,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             settingsWasKeyBeforePrivacyHide = nil
             presentedSettingsWindow?.close()
             libraryViewController.setPresetShortcutHintsVisible(false)
+            libraryViewController.hideSearchSuggestions()
             quickLookCoordinator.close()
             if !lockCoordinator.canUseTouchID {
                 stopTouchID()

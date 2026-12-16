@@ -32,6 +32,8 @@ final class LibrarySearchSuggestionsController: NSObject, NSTableViewDataSource,
     var onHighlight: (LibrarySearchSuggestion?) -> Void = { _ in }
     /// A suggestion was clicked.
     var onChoose: (LibrarySearchSuggestion) -> Void = { _ in }
+    /// The list closed, after its highlight was cleared.
+    var onHide: () -> Void = {}
 
     private var rows: [Row] = []
     private var counts: [Int?] = []
@@ -49,6 +51,8 @@ final class LibrarySearchSuggestionsController: NSObject, NSTableViewDataSource,
 
     /// Shows the groups under the view, with the first suggestion highlighted.
     func show(_ groups: [Group], below anchor: NSView) {
+        // The table gets its column and data source with the panel.
+        _ = panel
         rows = groups.filter { $0.items.isEmpty == false }.flatMap { group -> [Row] in
             (group.title.map { [Row.header($0)] } ?? []) + group.items.map { Row.item($0, countIndex: 0) }
         }
@@ -93,6 +97,7 @@ final class LibrarySearchSuggestionsController: NSObject, NSTableViewDataSource,
         rows = []
         tableView.reloadData()
         onHighlight(nil)
+        onHide()
     }
 
     /// Moves the highlight to the next or previous suggestion, past group titles, stopping at the ends.

@@ -49,7 +49,7 @@ enum LibrarySearchText {
     /// The words a video's filename must all contain, a minus kept as typed: a minus excludes only
     /// once a tag is chosen for its word.
     static func filenameWords(in text: String) -> [String] {
-        rawTokens(in: text).map { $0.isExcluded ? "-" + $0.text : $0.text }
+        rawTokens(in: text).map { $0.isExcluded ? String($0.typed.prefix(1)) + $0.text : $0.text }
     }
 
     /// The field's text once the given words are used up.
@@ -238,7 +238,14 @@ extension LibraryQueryRule {
             }
         }
         copy.requiredConditions = removingTag(copy.requiredConditions)
-        copy.conditions = removingTag(copy.conditions)
+        // Conditions from Add Filter Condition lose the tag only where they would contradict it: a required
+        // tag leaves an exclusion, an excluded one leaves the conditions that want it.
+        let contradicts: (LibraryTagConditionOperator) -> Bool = isExcluded ? { $0 != .exclude } : { $0 == .exclude }
+        copy.conditions = copy.conditions.compactMap { condition in
+            guard case let .tags(tagOperator, tagIDs) = condition, contradicts(tagOperator) else { return condition }
+            let others = tagIDs.filter { $0 != tagID }
+            return others.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: others)
+        }
         if isExcluded { copy.requiredTagIDs.removeAll { $0 == tagID } }
         let joins: (LibraryTagConditionOperator) -> Bool = isExcluded
             ? { $0 == .exclude }

@@ -119,6 +119,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var searchPreview: LibrarySearchSuggestion?
     private var searchCountTask: Task<Void, Never>?
     private var searchFocusObservation: NSKeyValueObservation?
+    /// The videos selected when the search list opened. Previews narrow the grid's selection to what they
+    /// show; it comes back once the grid shows the chosen result.
+    private var selectionBeforeSearch: [String]?
+    private var restoresSelectionAtGeneration: Int?
+    private var shownQueryGeneration = 0
     /// How many videos each query lists, for the search suggestions.
     var countVideos: ([LibraryQueryRequest]) async -> [Int?] = { queries in queries.map { _ in nil } }
     private weak var scanToolbarButton: NSButton?
@@ -328,6 +333,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         searchSuggestions.onChoose = { [weak self] suggestion in
             self?.chooseSearchSuggestion(suggestion)
         }
+        searchSuggestions.onHide = { [weak self] in
+            self?.endSearchSelectionKeeping()
+        }
     }
 
     func showRestoredVideos(_ videoIDs: [String]) {
@@ -336,6 +344,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     func removeVideoRemovalUndoOffer() {
         videoGridViewController.removeVideoRemovalUndoOffer()
+    }
+
+    /// Before the window shows something else, such as the lock screen.
+    func hideSearchSuggestions() {
+        searchSuggestions.hide()
     }
 
     var canUseRuleCommands: Bool {
@@ -440,6 +453,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
            videoGridViewController.selectAndRevealVideos(ids: request.videoIDs) {
             pendingVideoRevealRequest = nil
         }
+        shownQueryGeneration = max(shownQueryGeneration, queryGeneration)
+        restoreSelectionBeforeSearchIfShown()
         updateWindowTitle()
     }
 
@@ -1023,6 +1038,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     private func performNavigation(to target: NavigationTarget, endsNotificationLifecycle: Bool = true) {
+        // A new place starts its own selection, and the list's suggestions were for the old one.
+        searchPreview = nil
+        searchSuggestions.hide()
+        selectionBeforeSearch = nil
+        restoresSelectionAtGeneration = nil
         leaveScanResults()
         pendingNavigationTarget = nil
         if endsNotificationLifecycle {
@@ -2185,6 +2205,10 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             searchSuggestions.hide()
             return
         }
+        if selectionBeforeSearch == nil {
+            selectionBeforeSearch = videoGridViewController.selectedVideos().map(\.id)
+        }
+        restoresSelectionAtGeneration = nil
         searchSuggestions.show(searchSuggestionGroups(suggestions), below: field)
         countSearchSuggestions(suggestions.all)
     }
@@ -2197,6 +2221,25 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
                 guard let self, self.isEditingSearch == false, self.searchSuggestions.isShown else { return }
                 self.searchSuggestions.hide()
             }
+        }
+    }
+
+    private func endSearchSelectionKeeping() {
+        guard selectionBeforeSearch != nil else { return }
+        restoresSelectionAtGeneration = filterQueryGenerations.latest
+        restoreSelectionBeforeSearchIfShown()
+    }
+
+    /// While the list is open, each preview selects the earlier selection's videos it shows; once the list
+    /// closes, the first result of the chosen query gets the earlier selection back and ends the keeping.
+    private func restoreSelectionBeforeSearchIfShown() {
+        guard let selectionBeforeSearch else { return }
+        if searchSuggestions.isShown {
+            videoGridViewController.setSelectedVideoIDs(selectionBeforeSearch)
+        } else if let generation = restoresSelectionAtGeneration, shownQueryGeneration >= generation {
+            videoGridViewController.setSelectedVideoIDs(selectionBeforeSearch)
+            self.selectionBeforeSearch = nil
+            restoresSelectionAtGeneration = nil
         }
     }
 

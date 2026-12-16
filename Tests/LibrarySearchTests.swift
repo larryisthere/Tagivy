@@ -35,6 +35,7 @@ final class LibrarySearchTests: XCTestCase {
         let typedInChinese = LibrarySearchText.terms(in: "“red car” －drone 「夕阳 海边」")
         XCTAssertEqual(typedInChinese.map(\.text), ["red car", "drone", "夕阳 海边"])
         XCTAssertEqual(typedInChinese.map(\.isExcluded), [false, true, false])
+        XCTAssertEqual(LibrarySearchText.filenameWords(in: "clip －2023"), ["clip", "－2023"])
         XCTAssertEqual(LibrarySearchText.filenameWords(in: "\"unclosed quote"), ["unclosed quote"])
         XCTAssertEqual(LibrarySearchText.filenameWords(in: "a-b"), ["a-b"])
     }
@@ -126,5 +127,9 @@ final class LibrarySearchTests: XCTestCase {
         let required = fromFilterMenu.addingSearchTag("a", isExcluded: false)
         XCTAssertEqual(required.conditions, [.tags(operator: .exclude, tagIDs: ["b"])])
         XCTAssertEqual(fromFilterMenu.addingSearchTag("a", isExcluded: true).requiredTagIDs, [])
+        // A condition that wants any of its tags doesn't contradict one of them being required.
+        let anyOf = LibraryQueryRule(conditions: [.tags(operator: .any, tagIDs: ["a", "m"])])
+        XCTAssertEqual(anyOf.addingSearchTag("a", isExcluded: false).conditions, anyOf.conditions)
+        XCTAssertEqual(anyOf.addingSearchTag("a", isExcluded: true).conditions, [.tags(operator: .any, tagIDs: ["m"])])
     }
 }

@@ -1468,6 +1468,11 @@ final class LibraryAccessCoordinator {
     func countVideos(_ queries: [LibraryQueryRequest]) async -> [Int?] {
         var counts: [Int?] = []
         for query in queries {
+            // Words typed since make these counts moot.
+            guard Task.isCancelled == false else {
+                counts.append(nil)
+                continue
+            }
             guard query.baseFilter != .unavailable else {
                 // Which videos are unavailable is known only here, as Unavailable Videos lists them.
                 let records = try? await database.fetchVideos(libraryID: LibraryRecord.primaryID, query: query)
