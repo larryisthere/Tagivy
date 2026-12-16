@@ -549,7 +549,7 @@ final class InspectorViewController: NSViewController {
     /// The copies of a video with more than one, or nil while they load; Details redraws once they arrive.
     private func videoCopies(for video: VideoRecord) -> [VideoCopy]? {
         guard video.copyCount > 1, let loadVideoCopies else { return nil }
-        let key = "\(video.id)|\(video.copyCount)|\(video.relativePath)|\(video.availability)|\(videoCopiesRevision)"
+        let key = "\(video.id)|\(video.copyCount)|\(video.missingCopyCount)|\(video.relativePath)|\(video.availability)|\(videoCopiesRevision)"
         // Until the new statuses arrive, the same video keeps showing its list instead of flickering.
         let shownWhileLoading = videoCopiesCache.flatMap { $0.key.hasPrefix("\(video.id)|") ? $0.copies : nil }
         if let cached = videoCopiesCache, cached.key == key { return cached.copies }
