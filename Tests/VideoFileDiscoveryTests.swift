@@ -125,7 +125,10 @@ final class VideoFileDiscoveryTests: XCTestCase {
         try fixture.createFile(at: "A.mp4")
         try fixture.createFile(at: "B.mp4")
         try fixture.createFile(at: "C.mp4")
-        let sourceURLs = ["shoot": fixture.rootURL, "locked": fixture.rootURL]
+        // A folder moved to the Trash, which Tagivy can no longer open.
+        let trashedFolder = FileManager.default.homeDirectoryForCurrentUser
+            .appendingPathComponent(".Trash/Shoot-\(UUID().uuidString)", isDirectory: true)
+        let sourceURLs = ["shoot": fixture.rootURL, "locked": fixture.rootURL, "trashed": trashedFolder]
         let locations = [
             VideoLocationRecord(videoID: "one-gone", sourceID: "shoot", relativePath: "A.mp4", isPrimary: true),
             VideoLocationRecord(videoID: "one-gone", sourceID: "shoot", relativePath: "Deleted.mp4"),
@@ -134,15 +137,20 @@ final class VideoFileDiscoveryTests: XCTestCase {
             VideoLocationRecord(videoID: "intact", sourceID: "shoot", relativePath: "C.mp4", isPrimary: true),
             VideoLocationRecord(videoID: "intact", sourceID: "locked", relativePath: "Elsewhere.mp4"),
             VideoLocationRecord(videoID: "single", sourceID: "shoot", relativePath: "Gone.mp4", isPrimary: true),
+            VideoLocationRecord(videoID: "trashed-folder", sourceID: "shoot", relativePath: "A.mp4", isPrimary: true),
+            VideoLocationRecord(
+                videoID: "trashed-folder", sourceID: "trashed", relativePath: "Clip.mp4",
+                lastKnownPath: trashedFolder.appendingPathComponent("Clip.mp4").path
+            ),
         ]
 
         let counts = LibraryAccessCoordinator.missingCopyCounts(
             locations: locations, sourceURLs: sourceURLs, activeSourceIDs: ["shoot"]
         )
 
-        // A copy Tagivy has no access to isn't reported as gone, and a video's only file is
-        // Unavailable Videos' concern.
-        XCTAssertEqual(counts, ["one-gone": 1, "confirmed-gone": 1])
+        // A copy Tagivy has no access to isn't reported as gone unless it is in the Trash, and a
+        // video's only file is Unavailable Videos' concern.
+        XCTAssertEqual(counts, ["one-gone": 1, "confirmed-gone": 1, "trashed-folder": 1])
         for (videoID, count) in counts {
             let copies = LibraryAccessCoordinator.videoCopies(
                 locations: locations.filter { $0.videoID == videoID }, sourceURLs: sourceURLs, activeSourceIDs: ["shoot"]

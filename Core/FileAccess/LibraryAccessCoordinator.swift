@@ -4469,6 +4469,9 @@ extension LibraryAccessCoordinator {
             let status: VideoCopy.Status
             if isOffline {
                 status = .notConnected
+            } else if let path, isURLInTrash(URL(fileURLWithPath: path), trash: trash) {
+                // A file or folder in the Trash is gone, whether or not Tagivy can still open it.
+                status = .missing
             } else if location.requiresRecoveryVerification || activeSourceIDs.contains(location.sourceID) == false {
                 status = .noAccess
             } else if let url, FileManager.default.fileExists(atPath: url.path), isURLInTrash(url, trash: trash) == false {
