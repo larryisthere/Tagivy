@@ -1166,6 +1166,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         case let .filter(filter):
             if selectedCollection != nil {
                 currentRule = .standard
+                forgetSearch()
             }
             selectedCollection = nil
             currentBaseFilter = filter
@@ -1176,6 +1177,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             selectedCollection = collection
             currentBaseFilter = .all
             currentRule = collection.rule
+            forgetSearch()
             setTemporaryFilenameSearch("", applyQuery: false)
             sidebarViewController.selectCollection(id: collection.id)
             setContextTitle(collection.name, tagID: nil)
