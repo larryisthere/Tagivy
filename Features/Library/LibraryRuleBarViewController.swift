@@ -77,8 +77,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         return String(localized: "filter.addShortcutTooltip", defaultValue: "Add Filter Condition (\(shortcut))")
     }
     private var activePopover: NSPopover?
-    /// A menu command's menu, which pops up once the editor it closed is gone.
-    private var menuAfterPopoverCloses: (() -> Void)?
+    /// A menu command, which acts once the editor it closed is gone.
+    private var actionAfterPopoverCloses: (() -> Void)?
     private weak var activeEditor: LibraryRuleEditorViewController?
     private var videoCodecTags: [String] = []
     private weak var codecSubmenu: NSMenu?
@@ -145,9 +145,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             onRuleChanged?(rule)
         }
         render()
-        let menu = menuAfterPopoverCloses
-        menuAfterPopoverCloses = nil
-        menu?()
+        let action = actionAfterPopoverCloses
+        actionAfterPopoverCloses = nil
+        action?()
     }
 
     private func render() {
@@ -618,8 +618,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
 
     func clearSearchFiltersAndSort() {
         guard context.collection == nil, context.hasUserAddedConditions else { return }
-        activePopover?.close()
-        onClearRules?()
+        afterClosingEditor { [weak self] in self?.onClearRules?() }
     }
 
     /// Pops up the menu a rule bar button shows, as a click on it would, scrolling the bar to it first.
@@ -628,18 +627,23 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         _ show: @escaping (LibraryRuleBarViewController, NSButton) -> Void
     ) {
         loadViewIfNeeded()
-        let popUp = { [weak self] in
+        afterClosingEditor { [weak self] in
             guard let self, let target = self[keyPath: button], target.isEnabled else { return }
             target.scrollToVisible(target.bounds)
             show(self, target)
         }
-        // Closing an editor redraws the bar once its animation ends, so find the button after that.
-        if let activePopover {
-            menuAfterPopoverCloses = popUp
-            activePopover.close()
-        } else {
-            DispatchQueue.main.async(execute: popUp)
+    }
+
+    /// Closing an editor applies it and redraws the bar once its animation ends, so a menu command
+    /// acts after that.
+    private func afterClosingEditor(_ action: @escaping () -> Void) {
+        guard let activePopover, activePopover.isShown else {
+            activePopover = nil
+            DispatchQueue.main.async(execute: action)
+            return
         }
+        actionAfterPopoverCloses = action
+        activePopover.close()
     }
 
     @objc private func clearTemporarySearch() {
@@ -999,6 +1003,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = editor
+        actionAfterPopoverCloses = nil
         activePopover = popover
         activeEditor = editor
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
