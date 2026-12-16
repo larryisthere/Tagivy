@@ -860,23 +860,31 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     }
 
     private func showTagOperatorMenu(for mode: LibraryRuleEditorViewController.Mode, under button: NSButton) {
-        guard case let .tags(current, _) = context.rule.condition(at: mode) else { return }
-        activePopover?.close()
+        // A click that closes an open editor only closes it, since closing redraws the bar under the click.
+        guard activePopover == nil else {
+            activePopover?.close()
+            return
+        }
+        guard button.window != nil,
+              let condition = context.rule.condition(at: mode),
+              case let .tags(current, _) = condition else { return }
         let menu = NSMenu()
         menu.autoenablesItems = false
         for tagOperator in LibraryTagConditionOperator.allCases {
             let item = NSMenuItem(title: tagOperator.title, action: #selector(chooseTagOperator(_:)), keyEquivalent: "")
             item.target = self
             item.state = tagOperator == current ? .on : .off
-            item.representedObject = TagOperatorChoice(mode: mode, tagOperator: tagOperator)
+            item.representedObject = TagOperatorChoice(mode: mode, condition: condition, tagOperator: tagOperator)
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
     }
 
     @objc private func chooseTagOperator(_ sender: NSMenuItem) {
+        // The rule can change while the menu is open; the choice applies only to the condition it was made for.
         guard let choice = sender.representedObject as? TagOperatorChoice,
-              case let .tags(current, tagIDs) = context.rule.condition(at: choice.mode),
+              context.rule.condition(at: choice.mode) == choice.condition,
+              case let .tags(current, tagIDs) = choice.condition,
               current != choice.tagOperator else { return }
         var rule = context.rule
         rule.setCondition(.tags(operator: choice.tagOperator, tagIDs: tagIDs), at: choice.mode)
@@ -2143,6 +2151,7 @@ private final class TagChoiceRow: NSView {
 
 private struct TagOperatorChoice {
     let mode: LibraryRuleEditorViewController.Mode
+    let condition: LibraryFilterCondition
     let tagOperator: LibraryTagConditionOperator
 }
 
