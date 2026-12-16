@@ -384,6 +384,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         if let toolbar = view.window?.toolbar, toolbar.isVisible == false { toolbar.isVisible = true }
         searchFieldOpenCount &+= 1
         isOpeningSearchField = true
+        // Swapping out a focused search button moves the keyboard, so note where it is only afterwards.
+        showsSearchField(true)
         focusShownSearchField(open: searchFieldOpenCount, from: view.window?.firstResponder, attemptsLeft: 5)
     }
 
