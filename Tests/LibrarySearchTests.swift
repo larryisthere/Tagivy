@@ -206,23 +206,4 @@ final class LibrarySearchTests: XCTestCase {
         let edited = searched.addingSearchTag("b", isExcluded: true)
         XCTAssertEqual(last.ruleForNewSearch(from: edited), edited)
     }
-
-    func testSwitchingTheRelationshipOfSearchedTagsKeepsThemTheSearchs() {
-        let byHand = LibraryQueryRule(requiredConditions: [.untagged])
-        let searched = byHand
-            .addingSearchTag("a", isExcluded: false, joiningAny: false)
-            .addingSearchTag("b", isExcluded: false, joiningAny: false)
-        var last = LastSearchConditions()
-        last.searchEnded(startedFrom: byHand, endedWith: searched)
-
-        var switched = searched
-        switched.requiredConditions = [.untagged, .tags(operator: .any, tagIDs: ["a", "b"])]
-        XCTAssertTrue(last.conditionsChanged(from: searched, to: switched))
-        XCTAssertEqual(last.ruleForNewSearch(from: switched), byHand)
-
-        // Any other change makes the conditions the user's.
-        let edited = switched.addingSearchTag("c", isExcluded: true)
-        XCTAssertFalse(last.conditionsChanged(from: switched, to: edited))
-        XCTAssertEqual(last.ruleForNewSearch(from: edited), edited)
-    }
 }

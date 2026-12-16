@@ -100,14 +100,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var temporaryFilenameSearch = ""
     private var currentRule = LibraryQueryRule.standard {
         didSet {
-            // Conditions changed by hand, or by going somewhere, are no longer the last search's to take back,
-            // except a switch of how its tags relate.
+            // Conditions changed by hand, or by going somewhere, are no longer the last search's to take back.
             guard isSettingSearchRule == false else { return }
             var unsorted = oldValue
             unsorted.sort = currentRule.sort
-            guard unsorted.normalized() != currentRule.normalized() else { return }
-            if searchStartRule == nil, lastSearchConditions.conditionsChanged(from: oldValue, to: currentRule) { return }
-            forgetSearch()
+            if unsorted.normalized() != currentRule.normalized() { forgetSearch() }
         }
     }
     private var currentGrouping = VideoGroupingPreference.persisted()
