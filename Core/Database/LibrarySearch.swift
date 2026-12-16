@@ -376,4 +376,30 @@ struct LastSearchConditions: Equatable {
         before = start
         after = end
     }
+
+    /// Switching how a condition's tags relate keeps them the last search's to take back; any other
+    /// change makes the conditions the user's. Returns whether the last search is still remembered.
+    mutating func conditionsChanged(from old: LibraryQueryRule, to new: LibraryQueryRule) -> Bool {
+        guard var after else { return false }
+        after.sort = old.sort
+        guard after.normalized() == old.normalized(),
+              Self.withoutTagRelationships(old) == Self.withoutTagRelationships(new) else {
+            self = LastSearchConditions()
+            return false
+        }
+        self.after = new
+        return true
+    }
+
+    private static func withoutTagRelationships(_ rule: LibraryQueryRule) -> LibraryQueryRule {
+        var copy = rule.normalized()
+        copy.sort = .standard
+        let unrelated: (LibraryFilterCondition) -> LibraryFilterCondition = { condition in
+            if case let .tags(_, tagIDs) = condition { return .tags(operator: .all, tagIDs: tagIDs) }
+            return condition
+        }
+        copy.requiredConditions = copy.requiredConditions.map(unrelated)
+        copy.conditions = copy.conditions.map(unrelated)
+        return copy
+    }
 }
