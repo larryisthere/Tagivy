@@ -2354,7 +2354,9 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             focusVideoGrid()
             return
         case let .tags(included, excluded):
-            let chosen = excludingTag ? (included: [String](), excluded: excluded + included) : (included, excluded)
+            let chosen: (included: [String], excluded: [String]) = excludingTag
+                ? ([], excluded + included)
+                : (included, excluded)
             currentRule = Self.rule(currentRule, adding: chosen.included, excluding: chosen.excluded)
             recentSearches.add(.tags(included: chosen.included, excluded: chosen.excluded))
         case let .tag(tagID, isExcluded):
