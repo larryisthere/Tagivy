@@ -1059,9 +1059,10 @@ private final class RuleBarButton: NSButton {
         super.init(frame: .zero)
         self.title = title
         if showsMenuIndicator {
-            image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)
-            symbolConfiguration = .init(pointSize: 8, weight: .semibold)
+            image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
             imagePosition = .imageTrailing
+            imageHugsTitle = true
         }
         isBordered = false
         bezelStyle = .regularSquare
