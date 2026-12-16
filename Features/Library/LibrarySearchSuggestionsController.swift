@@ -9,6 +9,7 @@ final class LibrarySearchSuggestionsController: NSObject, NSTableViewDataSource,
         let title: String
         let image: NSImage?
         let tint: NSColor?
+        var showsCount = true
     }
 
     struct Group {
@@ -49,8 +50,8 @@ final class LibrarySearchSuggestionsController: NSObject, NSTableViewDataSource,
         return item.suggestion
     }
 
-    /// Shows the groups under the view, with the first suggestion highlighted.
-    func show(_ groups: [Group], below anchor: NSView) {
+    /// Shows the groups under the view, with the first suggestion highlighted if `highlightsFirst`.
+    func show(_ groups: [Group], below anchor: NSView, highlightsFirst: Bool = true) {
         // The table gets its column and data source with the panel.
         _ = panel
         rows = groups.filter { $0.items.isEmpty == false }.flatMap { group -> [Row] in
@@ -75,7 +76,12 @@ final class LibrarySearchSuggestionsController: NSObject, NSTableViewDataSource,
             window.addChildWindow(panel, ordered: .above)
         }
         panel.orderFront(nil)
-        select(rows.firstIndex { if case .item = $0 { true } else { false } })
+        if highlightsFirst {
+            select(rows.firstIndex { if case .item = $0 { true } else { false } })
+        } else {
+            tableView.deselectAll(nil)
+            tableView.scrollRowToVisible(0)
+        }
         // Reloading can keep the same row selected for a different suggestion, which posts no change.
         onHighlight(highlighted)
     }
@@ -224,7 +230,7 @@ final class LibrarySearchSuggestionsController: NSObject, NSTableViewDataSource,
         case let .item(item, countIndex):
             return SuggestionCellView(
                 item: item,
-                count: counts.indices.contains(countIndex) ? counts[countIndex] : nil
+                count: item.showsCount && counts.indices.contains(countIndex) ? counts[countIndex] : nil
             )
         }
     }

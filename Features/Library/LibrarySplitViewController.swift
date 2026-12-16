@@ -120,6 +120,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var searchCountTask: Task<Void, Never>?
     private var searchFocusObservation: NSKeyValueObservation?
     private var searchResignKeyObserver: NSObjectProtocol?
+    private let recentSearches = LibraryRecentSearchStore()
     /// The videos selected when the search list opened. Previews narrow the grid's selection to what they
     /// show; it comes back once the grid shows the chosen result.
     private var selectionBeforeSearch: [String]?
@@ -421,6 +422,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     override func viewDidAppear() {
         super.viewDidAppear()
         updateWindowTitle()
+        observeSearchFocus()
         guard didApplyInitialLayout == false else { return }
         didApplyInitialLayout = true
         guard shouldApplyInitialLayout else { return }
@@ -1575,7 +1577,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             item.searchField.target = self
             item.searchField.action = #selector(searchChanged(_:))
             item.searchField.delegate = self
-            item.searchField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+            // The toolbar keeps the field narrow until it is used and widens it while typing.
+            item.preferredWidthForSearchField = 300
             searchToolbarItem = item
             return item
         case Self.scanItemIdentifier:
@@ -2205,12 +2208,22 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             return
         }
         observeSearchFocus()
-        let suggestions = LibrarySearchSuggestions(
-            text: temporaryFilenameSearch,
-            tags: tags,
-            destinations: searchDestinations,
-            allowsTag: { [unowned self] tagID, isExcluded in searchTagFitsCurrentPlace(tagID, isExcluded: isExcluded) }
-        )
+        let allowsTag = { [unowned self] (tagID: String, isExcluded: Bool) in
+            searchTagFitsCurrentPlace(tagID, isExcluded: isExcluded)
+        }
+        let suggestions = temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? LibrarySearchSuggestions(
+                recentSearches: recentSearches.searches,
+                tags: tags,
+                destinations: searchDestinations,
+                allowsTag: allowsTag
+            )
+            : LibrarySearchSuggestions(
+                text: temporaryFilenameSearch,
+                tags: tags,
+                destinations: searchDestinations,
+                allowsTag: allowsTag
+            )
         guard suggestions.isEmpty == false else {
             searchSuggestions.hide()
             return
@@ -2219,7 +2232,12 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             selectionBeforeSearch = videoGridViewController.selectedVideos().map(\.id)
         }
         restoresSelectionAtGeneration = nil
-        searchSuggestions.show(searchSuggestionGroups(suggestions), below: field)
+        // With nothing typed, nothing is highlighted, so the grid doesn't jump to a recent search.
+        searchSuggestions.show(
+            searchSuggestionGroups(suggestions),
+            below: field,
+            highlightsFirst: temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        )
         countSearchSuggestions(suggestions.all)
     }
 
@@ -2228,7 +2246,13 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         guard searchFocusObservation == nil, let window = view.window else { return }
         searchFocusObservation = window.observe(\.firstResponder) { [weak self] window, _ in
             MainActor.assumeIsolated {
-                guard let self, self.isEditingSearch == false, self.searchSuggestions.isShown else { return }
+                guard let self else { return }
+                if self.isEditingSearch {
+                    // A click into the field opens the list too, with recent searches when it is empty.
+                    if self.searchSuggestions.isShown == false { self.updateSearchSuggestions() }
+                    return
+                }
+                guard self.searchSuggestions.isShown else { return }
                 self.searchLostFocus(to: window.firstResponder)
             }
         }
@@ -2253,7 +2277,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         if let suggestion = searchSuggestions.highlighted {
             switch suggestion.action {
             case .tag, .tags: chooseSearchSuggestion(suggestion)
-            case .filename, .goTo: break
+            case .filename, .goTo, .clearRecentSearches: break
             }
         }
         searchSuggestions.hide()
@@ -2295,7 +2319,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         // keeps to its count: the grid stays where it is, so a click on a video lands where it was aimed.
         let preview: LibrarySearchSuggestion? = switch suggestion?.action {
         case .tag?, .tags?: suggestion
-        case .filename?, .goTo?, nil: nil
+        case .filename?: suggestion?.remainingText == temporaryFilenameSearch ? nil : suggestion
+        case .goTo?, .clearRecentSearches?, nil: nil
         }
         guard preview != searchPreview else { return }
         searchPreview = preview
@@ -2307,7 +2332,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             let tagIDs: [String] = switch suggestion.action {
             case let .tag(id, _): [id]
             case let .tags(included, _): included
-            case .filename, .goTo: []
+            case .filename, .goTo, .clearRecentSearches: []
             }
             // Excluding the tag being browsed would leave nothing to show.
             guard tagIDs.allSatisfy({ searchTagFitsCurrentPlace($0, isExcluded: true) }) else {
@@ -2317,17 +2342,25 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         }
         searchPreview = nil
         switch suggestion.action {
+        case .clearRecentSearches:
+            recentSearches.clear()
+            updateSearchSuggestions()
+            return
         case .filename:
+            let words = suggestion.remainingText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if words.isEmpty == false { recentSearches.add(.filename(words)) }
             setTemporaryFilenameSearch(suggestion.remainingText, refreshesSuggestions: false)
             searchSuggestions.hide()
             focusVideoGrid()
             return
         case let .tags(included, excluded):
-            currentRule = excludingTag
-                ? Self.rule(currentRule, adding: [], excluding: excluded + included)
-                : Self.rule(currentRule, adding: included, excluding: excluded)
+            let chosen = excludingTag ? (included: [String](), excluded: excluded + included) : (included, excluded)
+            currentRule = Self.rule(currentRule, adding: chosen.included, excluding: chosen.excluded)
+            recentSearches.add(.tags(included: chosen.included, excluded: chosen.excluded))
         case let .tag(tagID, isExcluded):
-            currentRule = currentRule.addingSearchTag(tagID, isExcluded: isExcluded || excludingTag)
+            let excludes = isExcluded || excludingTag
+            currentRule = currentRule.addingSearchTag(tagID, isExcluded: excludes)
+            recentSearches.add(excludes ? .tags(included: [], excluded: [tagID]) : .tags(included: [tagID], excluded: []))
         case let .goTo(destination):
             // A smart collection opens without search words, also when it is the one already open.
             let isSmartCollection = if case .smartCollection = destination.target { true } else { false }
@@ -2372,6 +2405,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         switch suggestion.action {
         case .filename:
             return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: suggestion.remainingText, rule: currentRule)
+        case .clearRecentSearches:
+            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: temporaryFilenameSearch, rule: currentRule)
         case let .tags(included, excluded):
             return LibraryQueryRequest(
                 baseFilter: baseFilter,
@@ -2443,8 +2478,12 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     }
 
     private func searchSuggestionGroups(_ suggestions: LibrarySearchSuggestions) -> [LibrarySearchSuggestionsController.Group] {
-        [
-            .init(title: nil, items: suggestions.top.map(searchSuggestionItem)),
+        let isFieldEmpty = temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return [
+            .init(
+                title: isFieldEmpty ? String(localized: "search.group.recent", defaultValue: "Recent Searches") : nil,
+                items: suggestions.top.map(searchSuggestionItem)
+            ),
             .init(title: String(localized: "search.group.tags", defaultValue: "Tags"), items: suggestions.tags.map(searchSuggestionItem)),
             .init(title: String(localized: "search.group.goTo", defaultValue: "Go To"), items: suggestions.destinations.map(searchSuggestionItem)),
         ]
@@ -2453,6 +2492,14 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     private func searchSuggestionItem(_ suggestion: LibrarySearchSuggestion) -> LibrarySearchSuggestionsController.Item {
         let symbol = { (name: String) in NSImage(systemSymbolName: name, accessibilityDescription: nil) }
         switch suggestion.action {
+        case .clearRecentSearches:
+            return .init(
+                suggestion: suggestion,
+                title: String(localized: "search.clearRecent", defaultValue: "Clear Recent Searches"),
+                image: symbol("xmark.circle"),
+                tint: nil,
+                showsCount: false
+            )
         case .filename:
             return .init(
                 suggestion: suggestion,

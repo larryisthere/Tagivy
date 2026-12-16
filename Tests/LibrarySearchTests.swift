@@ -104,6 +104,37 @@ final class LibrarySearchTests: XCTestCase {
         XCTAssertEqual(result.top.map(\.action), [.filename])
     }
 
+    func testAnEmptyFieldOffersRecentSearchesThatStillFitThenPlaces() {
+        let recents: [LibraryRecentSearch] = [
+            .filename("beach"),
+            .tags(included: ["drone"], excluded: ["sunset"]),
+            .tags(included: ["deleted"], excluded: []),
+            .tags(included: [], excluded: ["travel"]),
+        ]
+        let result = LibrarySearchSuggestions(recentSearches: recents, tags: tags, destinations: places) { tagID, isExcluded in
+            !(tagID == "travel" && isExcluded)
+        }
+        XCTAssertEqual(result.top.map(\.action), [
+            .filename, .tags(included: ["drone"], excluded: ["sunset"]), .clearRecentSearches,
+        ])
+        XCTAssertEqual(result.top.first?.remainingText, "beach")
+        XCTAssertEqual(result.destinations.map(\.action), places.map { .goTo($0) })
+        XCTAssertEqual(LibrarySearchSuggestions(recentSearches: [], tags: tags, destinations: []).isEmpty, true)
+    }
+
+    @MainActor
+    func testRecentSearchesKeepTheLatestFiveOnce() throws {
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: "LibrarySearchTests.\(UUID().uuidString)"))
+        let store = LibraryRecentSearchStore(defaults: defaults)
+        for index in 0..<7 { store.add(.filename("word \(index)")) }
+        store.add(.filename("word 4"))
+        XCTAssertEqual(store.searches, [
+            .filename("word 4"), .filename("word 6"), .filename("word 5"), .filename("word 3"), .filename("word 2"),
+        ])
+        store.clear()
+        XCTAssertEqual(store.searches, [])
+    }
+
     func testWidthAndCaseDoNotMatter() {
         XCTAssertEqual(suggestions("ＤＲＯＮＥ").tags.first?.action, .tag(id: "drone", isExcluded: false))
         XCTAssertEqual(suggestions("海").tags.first?.action, .tag(id: "beach", isExcluded: false))

@@ -127,6 +127,7 @@ struct LibrarySearchSuggestion: Equatable, Sendable {
         case tags(included: [String], excluded: [String])
         case tag(id: String, isExcluded: Bool)
         case goTo(LibrarySearchDestination)
+        case clearRecentSearches
     }
 
     let action: Action
@@ -137,8 +138,10 @@ struct LibrarySearchSuggestion: Equatable, Sendable {
 struct LibrarySearchSuggestions: Equatable, Sendable {
     static let maximumTags = 6
     static let maximumDestinations = 4
+    static let maximumEmptyFieldDestinations = 6
 
-    /// The filename search, and before it the tags every word names when each word is a tag.
+    /// The filename search, and before it the tags every word names when each word is a tag. With nothing
+    /// typed, the recent searches, then a way to clear them.
     var top: [LibrarySearchSuggestion] = []
     var tags: [LibrarySearchSuggestion] = []
     var destinations: [LibrarySearchSuggestion] = []
@@ -217,6 +220,34 @@ struct LibrarySearchSuggestions: Equatable, Sendable {
         }
     }
 
+    /// What an empty search field offers: the recent searches that still fit, and places to go to.
+    init(
+        recentSearches: [LibraryRecentSearch],
+        tags tagRecords: [TagRecord],
+        destinations places: [LibrarySearchDestination],
+        allowsTag: (_ tagID: String, _ isExcluded: Bool) -> Bool = { _, _ in true }
+    ) {
+        let tagIDs = Set(tagRecords.map(\.id))
+        top = recentSearches.compactMap { recent in
+            switch recent {
+            case let .filename(text):
+                return LibrarySearchSuggestion(action: .filename, remainingText: text)
+            case let .tags(included, excluded):
+                let fits = (included.map { ($0, false) } + excluded.map { ($0, true) }).allSatisfy {
+                    tagIDs.contains($0.0) && allowsTag($0.0, $0.1)
+                }
+                guard fits, included.isEmpty == false || excluded.isEmpty == false else { return nil }
+                return LibrarySearchSuggestion(action: .tags(included: included, excluded: excluded), remainingText: "")
+            }
+        }
+        if top.isEmpty == false {
+            top.append(LibrarySearchSuggestion(action: .clearRecentSearches, remainingText: ""))
+        }
+        destinations = places.prefix(Self.maximumEmptyFieldDestinations).map {
+            LibrarySearchSuggestion(action: .goTo($0), remainingText: "")
+        }
+    }
+
     /// Names that equal the text first, then names that start with it, then names that contain it.
     private static func ranked<Item>(_ items: [Item], by name: KeyPath<Item, String>, matching text: String) -> [Item] {
         let wanted = LibrarySearchText.fold(text)
@@ -231,6 +262,48 @@ struct LibrarySearchSuggestions: Equatable, Sendable {
         .enumerated()
         .sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }
         .map(\.element.item)
+    }
+}
+
+/// A search someone chose, kept so an empty search field can offer it again.
+enum LibraryRecentSearch: Codable, Equatable, Sendable {
+    case filename(String)
+    case tags(included: [String], excluded: [String])
+
+    static let maximumCount = 5
+
+    /// The searches with this one first, each once, at most `maximumCount`.
+    static func adding(_ search: LibraryRecentSearch, to searches: [LibraryRecentSearch]) -> [LibraryRecentSearch] {
+        Array(([search] + searches.filter { $0 != search }).prefix(maximumCount))
+    }
+}
+
+/// Recent searches on this Mac. They name tag ids only, so tags that are gone drop out when shown.
+@MainActor
+final class LibraryRecentSearchStore {
+    static let defaultsKey = "LibraryRecentSearches"
+    private let defaults: UserDefaults
+
+    init(defaults: UserDefaults = .standard) {
+        self.defaults = defaults
+    }
+
+    var searches: [LibraryRecentSearch] {
+        guard let data = defaults.data(forKey: Self.defaultsKey) else { return [] }
+        return (try? JSONDecoder().decode([LibraryRecentSearch].self, from: data)) ?? []
+    }
+
+    func add(_ search: LibraryRecentSearch) {
+        save(LibraryRecentSearch.adding(search, to: searches))
+    }
+
+    func clear() {
+        defaults.removeObject(forKey: Self.defaultsKey)
+    }
+
+    private func save(_ searches: [LibraryRecentSearch]) {
+        guard let data = try? JSONEncoder().encode(searches) else { return }
+        defaults.set(data, forKey: Self.defaultsKey)
     }
 }
 
