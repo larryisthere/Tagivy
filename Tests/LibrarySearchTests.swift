@@ -187,4 +187,23 @@ final class LibrarySearchTests: XCTestCase {
             [.tags(operator: .any, tagIDs: ["m"]), .untagged]
         )
     }
+
+    func testANewSearchStartsWithoutWhatTheLastSearchAdded() {
+        let byHand = LibraryQueryRule(requiredConditions: [.tags(operator: .any, tagIDs: ["x"])])
+        let searched = byHand.addingSearchTag("a", isExcluded: false, joiningAny: false)
+        var last = LastSearchConditions()
+        XCTAssertEqual(last.ruleForNewSearch(from: searched), searched)
+
+        last.searchEnded(startedFrom: byHand, endedWith: searched)
+        XCTAssertEqual(last.ruleForNewSearch(from: searched), byHand)
+        // Sorting differently since keeps the new sort.
+        var sorted = searched
+        sorted.sort = LibraryVideoSort(key: .filename, direction: .descending)
+        var expected = byHand
+        expected.sort = sorted.sort
+        XCTAssertEqual(last.ruleForNewSearch(from: sorted), expected)
+        // Conditions changed by hand since then stay as they are.
+        let edited = searched.addingSearchTag("b", isExcluded: true)
+        XCTAssertEqual(last.ruleForNewSearch(from: edited), edited)
+    }
 }

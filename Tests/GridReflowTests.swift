@@ -325,6 +325,52 @@ final class GridReflowTests: XCTestCase {
     }
 
     @MainActor
+    func testEveryPictureTakesThePointerAfterLeavingGroupedDuplicates() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 0)
+        func video(_ index: Int) -> VideoRecord {
+            VideoRecord(
+                id: "v\(index)", libraryID: "test", relativePath: "V\(index).mov", filename: "V\(index).mov",
+                fileExtension: "mov", fileSize: 1, creationDate: nil, modificationDate: nil,
+                duration: 1, width: 320, height: 180, thumbnailID: nil, metadataStatus: .completed,
+                thumbnailStatus: .completed, firstIndexedAt: .distantPast, availability: .available,
+                contentFingerprint: Data([UInt8(index / 2)])
+            )
+        }
+        let duplicates = (0..<16).map(video)
+        // Duplicate Videos, a merge of the first pair, its undo, then a folder without groups.
+        grid.setGroupsDuplicates(true)
+        grid.setVideos(duplicates)
+        collection.layoutSubtreeIfNeeded()
+        grid.removeVideosAhead(ids: ["v1"])
+        collection.layoutSubtreeIfNeeded()
+        grid.setVideos(duplicates)
+        collection.layoutSubtreeIfNeeded()
+        grid.setGroupsDuplicates(false)
+        grid.setVideos((0..<35).map(video))
+        collection.layoutSubtreeIfNeeded()
+
+        let window = try XCTUnwrap(collection.window)
+        let contentView = try XCTUnwrap(window.contentView)
+        var deadPoints: [String] = []
+        for item in collection.visibleItems() {
+            guard let path = collection.indexPath(for: item),
+                  let cell = collection.layoutAttributesForItem(at: path)?.frame,
+                  collection.visibleRect.contains(cell) else { continue }
+            for row in 0..<10 {
+                let point = NSPoint(x: cell.midX, y: cell.minY + 12 + CGFloat(row) * cell.width * 0.04)
+                let hit = contentView.hitTest(contentView.convert(point, from: collection))
+                if hit?.isDescendant(of: item.view) != true || collection.indexPathForItem(at: point) != path {
+                    deadPoints.append("\(path.item)@\(Int(point.y)) hit \(hit.map { String(describing: type(of: $0)) } ?? "nil")")
+                }
+            }
+        }
+        XCTAssertEqual(deadPoints, [])
+    }
+
+    @MainActor
     func testTheRoomAroundAPictureIsEmptySpaceAsInFinder() throws {
         let suiteName = "GridReflowTests.\(UUID().uuidString)"
         let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
