@@ -145,9 +145,11 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             onRuleChanged?(rule)
         }
         render()
-        let action = actionAfterPopoverCloses
-        actionAfterPopoverCloses = nil
-        action?()
+        if let action = actionAfterPopoverCloses {
+            actionAfterPopoverCloses = nil
+            view.layoutSubtreeIfNeeded()
+            DispatchQueue.main.async(execute: action)
+        }
     }
 
     private func render() {
@@ -637,8 +639,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     /// Closing an editor applies it and redraws the bar once its animation ends, so a menu command
     /// acts after that.
     private func afterClosingEditor(_ action: @escaping () -> Void) {
-        guard let activePopover, activePopover.isShown else {
-            activePopover = nil
+        guard let activePopover else {
             DispatchQueue.main.async(execute: action)
             return
         }
