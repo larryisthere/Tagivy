@@ -202,8 +202,25 @@ final class LibrarySearchTests: XCTestCase {
         var expected = byHand
         expected.sort = sorted.sort
         XCTAssertEqual(last.ruleForNewSearch(from: sorted), expected)
-        // Conditions changed by hand since then stay as they are.
+        // Changes made since then stay; only the tags the search added leave.
         let edited = searched.addingSearchTag("b", isExcluded: true)
-        XCTAssertEqual(last.ruleForNewSearch(from: edited), edited)
+        XCTAssertEqual(
+            last.ruleForNewSearch(from: edited),
+            byHand.addingSearchTag("b", isExcluded: true).normalized()
+        )
+    }
+
+    func testANewSearchDropsTheLastSearchsTagsAfterTheirRelationshipChanged() {
+        let byHand = LibraryQueryRule(requiredConditions: [.tags(operator: .exclude, tagIDs: ["x"])])
+        let searched = byHand.addingSearchTag("a", isExcluded: false).addingSearchTag("b", isExcluded: false)
+        var last = LastSearchConditions()
+        last.searchEnded(startedFrom: byHand, endedWith: searched)
+
+        var switched = searched
+        switched.requiredConditions = switched.requiredConditions.map { condition in
+            guard case let .tags(.all, tagIDs) = condition else { return condition }
+            return .tags(operator: .any, tagIDs: tagIDs)
+        }
+        XCTAssertEqual(last.ruleForNewSearch(from: switched), byHand.normalized())
     }
 }

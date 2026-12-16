@@ -355,18 +355,26 @@ extension LibraryQueryRule {
     }
 }
 
-/// What the last search added to the conditions, so the next search starts without it. Conditions
-/// changed by hand since then belong to whoever changed them and stay.
+/// What the last search added to the conditions, so the next search starts without it: the conditions
+/// as they were if nothing changed since, otherwise the current ones without the tags it added.
 struct LastSearchConditions: Equatable {
     private var before: LibraryQueryRule?
     private var after: LibraryQueryRule?
 
-    /// The conditions a new search starts from: the current ones without what the last search added,
-    /// keeping the current sort.
+    /// The conditions a new search starts from, keeping the current sort.
     func ruleForNewSearch(from current: LibraryQueryRule) -> LibraryQueryRule {
         guard let before, var after else { return current }
         after.sort = current.sort
-        guard after.normalized() == current.normalized() else { return current }
+        guard after.normalized() == current.normalized() else {
+            let added = Self.searchTagIDs(in: after).subtracting(Self.searchTagIDs(in: before))
+            var start = current
+            start.requiredConditions = current.requiredConditions.compactMap { condition in
+                guard case let .tags(tagOperator, tagIDs) = condition else { return condition }
+                let kept = tagIDs.filter { added.contains($0) == false }
+                return kept.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: kept)
+            }
+            return start.normalized()
+        }
         var start = before
         start.sort = current.sort
         return start.normalized()
@@ -375,5 +383,12 @@ struct LastSearchConditions: Equatable {
     mutating func searchEnded(startedFrom start: LibraryQueryRule, endedWith end: LibraryQueryRule) {
         before = start
         after = end
+    }
+
+    private static func searchTagIDs(in rule: LibraryQueryRule) -> Set<String> {
+        Set(rule.requiredConditions.flatMap { condition -> [String] in
+            guard case let .tags(_, tagIDs) = condition else { return [] }
+            return tagIDs
+        })
     }
 }
