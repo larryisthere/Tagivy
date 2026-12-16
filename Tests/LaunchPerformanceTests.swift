@@ -61,7 +61,7 @@ final class LaunchPerformanceTests: XCTestCase {
 
     func testTrashIsRecognizedByPathOnEveryVolume() {
         let trash = TrashDirectories()
-        let home = FileManager.default.homeDirectoryForCurrentUser
+        let home = trash.homeTrash.deletingLastPathComponent()
         XCTAssertTrue(LibraryAccessCoordinator.isURLInTrash(home.appendingPathComponent(".Trash/clip.mov"), trash: trash))
         XCTAssertTrue(LibraryAccessCoordinator.isURLInTrash(URL(fileURLWithPath: "/Volumes/Drive/.Trashes/501/clip.mov"), trash: trash))
         XCTAssertTrue(LibraryAccessCoordinator.isURLInTrash(URL(fileURLWithPath: "/.Trashes/501/clip.mov"), trash: trash))
