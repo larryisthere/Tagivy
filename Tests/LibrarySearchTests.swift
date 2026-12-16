@@ -30,7 +30,11 @@ final class LibrarySearchTests: XCTestCase {
         XCTAssertEqual(terms.map(\.text), ["sunset", "red car", "drone"])
         XCTAssertEqual(terms.map(\.isExcluded), [false, false, true])
         XCTAssertEqual(terms.map(\.isQuoted), [false, true, false])
-        XCTAssertEqual(LibrarySearchText.filenameWords(in: "  sunset \"red car\" -drone - "), ["sunset", "red car"])
+        // Until a tag is chosen for it, a minus word looks for the minus in filenames too, such as clip-final.
+        XCTAssertEqual(LibrarySearchText.filenameWords(in: "  sunset \"red car\" -drone - "), ["sunset", "red car", "-drone"])
+        let typedInChinese = LibrarySearchText.terms(in: "“red car” －drone 「夕阳 海边」")
+        XCTAssertEqual(typedInChinese.map(\.text), ["red car", "drone", "夕阳 海边"])
+        XCTAssertEqual(typedInChinese.map(\.isExcluded), [false, true, false])
         XCTAssertEqual(LibrarySearchText.filenameWords(in: "\"unclosed quote"), ["unclosed quote"])
         XCTAssertEqual(LibrarySearchText.filenameWords(in: "a-b"), ["a-b"])
     }
@@ -53,7 +57,6 @@ final class LibrarySearchTests: XCTestCase {
             action: .tags(included: ["drone"], excluded: ["sunset"]),
             remainingText: ""
         ))
-        // The minus word is no filename word, so the filename row looks for "drone" only.
         XCTAssertEqual(result.top.last, LibrarySearchSuggestion(action: .filename, remainingText: "drone -sunset"))
         XCTAssertEqual(result.tags.map(\.action), [.tag(id: "drone", isExcluded: false), .tag(id: "sunset", isExcluded: true)])
         XCTAssertEqual(result.tags.first?.remainingText, "-sunset")
@@ -112,5 +115,16 @@ final class LibrarySearchTests: XCTestCase {
             LibraryQueryRule().addingSearchTag("a", isExcluded: false).requiredConditions,
             [.tags(operator: .all, tagIDs: ["a"])]
         )
+        // Tags offered together keep out of a condition that matches any tag.
+        XCTAssertEqual(
+            LibraryQueryRule(requiredConditions: [.tags(operator: .any, tagIDs: ["x"])])
+                .addingSearchTag("a", isExcluded: false, joiningAny: false).requiredConditions,
+            [.tags(operator: .any, tagIDs: ["x"]), .tags(operator: .all, tagIDs: ["a"])]
+        )
+        // A tag condition from Add Filter Condition gives the tag up instead of contradicting it.
+        let fromFilterMenu = LibraryQueryRule(requiredTagIDs: ["a"], conditions: [.tags(operator: .exclude, tagIDs: ["a", "b"])])
+        let required = fromFilterMenu.addingSearchTag("a", isExcluded: false)
+        XCTAssertEqual(required.conditions, [.tags(operator: .exclude, tagIDs: ["b"])])
+        XCTAssertEqual(fromFilterMenu.addingSearchTag("a", isExcluded: true).requiredTagIDs, [])
     }
 }

@@ -550,9 +550,9 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(bothWords.count, 1)
         let phrase = try await search("\"sunset city\"")
         XCTAssertEqual(phrase.names, ["Sunset City.mov"])
-        // A minus word narrows by tag only, so it doesn't hide filenames here.
-        let excludedWord = try await search("sunset -drone")
-        XCTAssertEqual(excludedWord.names, ["Drone Sunset Beach.mp4", "Sunset City.mov"])
+        // A minus word matches as typed until a tag is chosen for it.
+        let minusWord = try await search("sunset -drone")
+        XCTAssertEqual(minusWord.names, [])
         let excludedTag = try await search("sunset", rule: LibraryQueryRule().addingSearchTag(droneTag, isExcluded: true))
         XCTAssertEqual(excludedTag.names, ["Drone Sunset Beach.mp4"])
         XCTAssertEqual(excludedTag.count, 1)

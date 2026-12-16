@@ -210,6 +210,9 @@ final class TagCapsuleButton: NSButton {
             onMoveFocusVertically?(self, -1)
         case .downArrow?:
             onMoveFocusVertically?(self, 1)
+        case _ where event.keyCode == 53:
+            // Escape: whoever holds the list decides where the keyboard goes.
+            NSApp.sendAction(#selector(NSResponder.cancelOperation(_:)), to: nil, from: self)
         default:
             super.keyDown(with: event)
         }

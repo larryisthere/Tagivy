@@ -403,11 +403,14 @@ struct ShortcutBindings {
         reserved = catalog.reserved
         var shortcuts: [String: KeyShortcut] = [:]
         var taken: Set<KeyShortcut> = []
-        for command in commands {
-            // A tag that comes back, such as after undoing its deletion, keeps its saved shortcut only
-            // if no other command took that key in the meantime.
-            guard let shortcut = store.shortcut(for: command), taken.insert(shortcut).inserted else { continue }
-            shortcuts[command.id] = shortcut
+        // A shortcut someone chose wins over a default that a later version gave another command to.
+        for isChosen in [true, false] {
+            for command in commands where store.isModified(command) == isChosen {
+                // A tag that comes back, such as after undoing its deletion, keeps its saved shortcut only
+                // if no other command took that key in the meantime.
+                guard let shortcut = store.shortcut(for: command), taken.insert(shortcut).inserted else { continue }
+                shortcuts[command.id] = shortcut
+            }
         }
         self.shortcuts = shortcuts
     }

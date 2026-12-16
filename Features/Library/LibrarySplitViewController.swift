@@ -262,6 +262,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         sidebarViewController.onSelectAllVideos = { [weak self] in
             self?.videoGridViewController.selectAllVisibleVideosAndFocus()
         }
+        inspectorViewController.onReleaseFocus = { [weak self] in
+            self?.videoGridViewController.focusGrid()
+        }
         inspectorViewController.onVideoRemoved = { [weak self] count in
             self?.videoGridViewController.showVideoRemovalUndo(videoCount: count)
         }
@@ -2226,22 +2229,25 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             focusVideoGrid()
             return
         case let .tags(included, excluded):
-            currentRule = Self.rule(currentRule, adding: included, excluding: excluded)
+            currentRule = excludingTag
+                ? Self.rule(currentRule, adding: [], excluding: excluded + included)
+                : Self.rule(currentRule, adding: included, excluding: excluded)
         case let .tag(tagID, isExcluded):
             currentRule = currentRule.addingSearchTag(tagID, isExcluded: isExcluded || excludingTag)
         case let .goTo(destination):
             searchSuggestions.hide()
+            if case .filter = destination.target {
+                setTemporaryFilenameSearch(suggestion.remainingText, applyQuery: false)
+            }
+            // The grid shows the place previewed: if it is already open, or leaving is cancelled, show the current one again.
+            applyCurrentQuery()
             switch destination.target {
             case let .filter(filter):
-                setTemporaryFilenameSearch(suggestion.remainingText, applyQuery: false)
-                if isSameNavigationTarget(.filter(filter)) {
-                    applyCurrentQuery()
-                } else {
-                    requestNavigation(to: .filter(filter))
-                }
+                requestNavigation(to: .filter(filter))
             case let .smartCollection(id):
-                guard let collection = collections.first(where: { $0.id == id }) else { return }
-                requestNavigation(to: .collection(collection))
+                if let collection = collections.first(where: { $0.id == id }) {
+                    requestNavigation(to: .collection(collection))
+                }
             }
             focusVideoGrid()
             return
@@ -2257,7 +2263,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     }
 
     private static func rule(_ rule: LibraryQueryRule, adding included: [String], excluding excluded: [String]) -> LibraryQueryRule {
-        let withIncluded = included.reduce(rule) { $0.addingSearchTag($1, isExcluded: false) }
+        // Tags offered together mean videos with all of them, even beside a condition that matches any.
+        let withIncluded = included.reduce(rule) { $0.addingSearchTag($1, isExcluded: false, joiningAny: false) }
         return excluded.reduce(withIncluded) { $0.addingSearchTag($1, isExcluded: true) }
     }
 

@@ -166,6 +166,20 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertEqual(try aliasItem(after: [(addTags, MainMenu.searchAlias)]).keyEquivalent, "")
     }
 
+    func testAShortcutSomeoneChoseKeepsItsKeyWhenADefaultMovesThere() throws {
+        let catalog = makeCatalog()
+        let store = KeyboardShortcutStore(defaults: defaults)
+        let beach = TagRecord(id: "beach", libraryID: "l", name: "Beach", parentID: nil, color: nil, sortOrder: 0, source: "manual", videoCount: 0)
+        let tagCommand = try XCTUnwrap(ShortcutCatalog.tagCommands(for: [beach]).first)
+        let addTags = try command(#selector(MainMenuActions.addTagsToSelectedVideos), in: catalog)
+        let commandT = KeyShortcut(key: "t", modifiers: [.command])
+        XCTAssertEqual(addTags.defaultShortcut, commandT)
+        store.set([(tagCommand, commandT)])
+        let bindings = ShortcutBindings(catalog: catalog, tags: [beach], store: store)
+        XCTAssertEqual(bindings.command(using: commandT)?.id, tagCommand.id)
+        XCTAssertNil(bindings.shortcut(for: addTags))
+    }
+
     func testTagCommandsFollowTheTagTree() {
         func tag(_ id: String, _ name: String, parent: String? = nil, order: Int) -> TagRecord {
             TagRecord(id: id, libraryID: "l", name: name, parentID: parent, color: "blue", sortOrder: order, source: "manual", videoCount: 0)

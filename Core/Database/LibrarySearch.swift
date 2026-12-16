@@ -46,9 +46,10 @@ enum LibrarySearchText {
         return terms
     }
 
-    /// The words a video's filename must all contain. Excluded words narrow by tag only.
+    /// The words a video's filename must all contain, a minus kept as typed: a minus excludes only
+    /// once a tag is chosen for its word.
     static func filenameWords(in text: String) -> [String] {
-        rawTokens(in: text).filter { $0.isExcluded == false }.map(\.text)
+        rawTokens(in: text).map { $0.isExcluded ? "-" + $0.text : $0.text }
     }
 
     /// The field's text once the given words are used up.
@@ -68,20 +69,24 @@ enum LibrarySearchText {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
     }
 
+    /// Chinese and Japanese input sources type these for the quote and minus keys.
+    private static let quoteMarks: Set<Character> = ["\"", "“", "”", "＂", "「", "」", "『", "』"]
+    private static let minusMarks: Set<Character> = ["-", "－"]
+
     private static func rawTokens(in text: String) -> [LibrarySearchTerm] {
         var tokens: [LibrarySearchTerm] = []
         var scanner = text[...]
         while let start = scanner.firstIndex(where: { $0.isWhitespace == false }) {
             scanner = scanner[start...]
-            let isExcluded = scanner.first == "-" && scanner.count > 1
+            let isExcluded = scanner.first.map(minusMarks.contains) == true && scanner.count > 1
                 && scanner.dropFirst().first?.isWhitespace == false
             let body = isExcluded ? scanner.dropFirst() : scanner
             let token: Substring
             let word: Substring
-            let isQuoted = body.first == "\""
+            let isQuoted = body.first.map(quoteMarks.contains) == true
             if isQuoted {
                 let afterQuote = body.dropFirst()
-                let close = afterQuote.firstIndex(of: "\"")
+                let close = afterQuote.firstIndex(where: quoteMarks.contains)
                 word = afterQuote[..<(close ?? afterQuote.endIndex)]
                 token = scanner[..<(close.map { afterQuote.index(after: $0) } ?? afterQuote.endIndex)]
             } else {
@@ -92,7 +97,7 @@ enum LibrarySearchText {
             scanner = scanner[token.endIndex...]
             let trimmed = word.trimmingCharacters(in: .whitespaces)
             // A minus alone is not a word yet: the person is about to type the one it excludes.
-            guard trimmed.isEmpty == false, trimmed != "-" else { continue }
+            guard trimmed.isEmpty == false, trimmed.count > 1 || trimmed.first.map(minusMarks.contains) != true else { continue }
             tokens.append(LibrarySearchTerm(text: trimmed, isExcluded: isExcluded, isQuoted: isQuoted, typed: String(token)))
         }
         return tokens
@@ -220,15 +225,24 @@ struct LibrarySearchSuggestions: Equatable, Sendable {
 }
 
 extension LibraryQueryRule {
-    /// The rule with a tag chosen in the search: kept with the tags already required, or already excluded.
-    func addingSearchTag(_ tagID: String, isExcluded: Bool) -> LibraryQueryRule {
+    /// The rule with a tag chosen in the search: kept with the tags already required, or already excluded,
+    /// and taken out of every other tag condition so the filters never contradict each other.
+    /// `joiningAny` false keeps it out of a condition that matches any of its tags.
+    func addingSearchTag(_ tagID: String, isExcluded: Bool, joiningAny: Bool = true) -> LibraryQueryRule {
         var copy = self
-        copy.requiredConditions = copy.requiredConditions.compactMap { condition in
-            guard case let .tags(tagOperator, tagIDs) = condition else { return condition }
-            let others = tagIDs.filter { $0 != tagID }
-            return others.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: others)
+        let removingTag = { (conditions: [LibraryFilterCondition]) in
+            conditions.compactMap { condition -> LibraryFilterCondition? in
+                guard case let .tags(tagOperator, tagIDs) = condition else { return condition }
+                let others = tagIDs.filter { $0 != tagID }
+                return others.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: others)
+            }
         }
-        let joins: (LibraryTagConditionOperator) -> Bool = isExcluded ? { $0 == .exclude } : { $0 != .exclude }
+        copy.requiredConditions = removingTag(copy.requiredConditions)
+        copy.conditions = removingTag(copy.conditions)
+        if isExcluded { copy.requiredTagIDs.removeAll { $0 == tagID } }
+        let joins: (LibraryTagConditionOperator) -> Bool = isExcluded
+            ? { $0 == .exclude }
+            : { $0 == .all || (joiningAny && $0 == .any) }
         if let index = copy.requiredConditions.firstIndex(where: { condition in
             guard case let .tags(tagOperator, _) = condition else { return false }
             return joins(tagOperator)
