@@ -2172,7 +2172,10 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             searchSuggestions.moveHighlight(by: -1)
             return searchSuggestions.isShown
         case #selector(NSResponder.insertNewline(_:)):
-            guard let suggestion = searchSuggestions.highlighted else { return false }
+            // Nothing highlighted, as right after opening the field: Return keeps the words as a filename search.
+            let typed = LibrarySearchSuggestion(action: .filename, remainingText: temporaryFilenameSearch)
+            guard let suggestion = searchSuggestions.highlighted
+                ?? (temporaryFilenameSearch.isEmpty ? nil : typed) else { return false }
             chooseSearchSuggestion(suggestion)
             return true
         case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
@@ -2276,8 +2279,9 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         // Going to another place would start a new selection and drop the click's.
         if let suggestion = searchSuggestions.highlighted {
             switch suggestion.action {
-            case .tag, .tags: chooseSearchSuggestion(suggestion)
-            case .filename where suggestion.remainingText != temporaryFilenameSearch: chooseSearchSuggestion(suggestion)
+            case .tag, .tags: chooseSearchSuggestion(suggestion, focusesGrid: false)
+            case .filename where suggestion.remainingText != temporaryFilenameSearch:
+                chooseSearchSuggestion(suggestion, focusesGrid: false)
             case .filename, .goTo, .clearRecentSearches: break
             }
         }
@@ -2328,7 +2332,12 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         applyCurrentQuery(debounce: true)
     }
 
-    private func chooseSearchSuggestion(_ suggestion: LibrarySearchSuggestion, excludingTag: Bool = false) {
+    /// `focusesGrid` false when a click is already giving the grid the keyboard.
+    private func chooseSearchSuggestion(
+        _ suggestion: LibrarySearchSuggestion,
+        excludingTag: Bool = false,
+        focusesGrid: Bool = true
+    ) {
         if excludingTag {
             let tagIDs: [String] = switch suggestion.action {
             case let .tag(id, _): [id]
@@ -2352,7 +2361,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             if words.isEmpty == false { recentSearches.add(.filename(words)) }
             setTemporaryFilenameSearch(suggestion.remainingText, refreshesSuggestions: false)
             searchSuggestions.hide()
-            focusVideoGrid()
+            if focusesGrid { focusVideoGrid() }
             return
         case let .tags(included, excluded):
             let chosen: (included: [String], excluded: [String]) = excludingTag
@@ -2383,14 +2392,14 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
                     requestNavigation(to: .collection(collection))
                 }
             }
-            focusVideoGrid()
+            if focusesGrid { focusVideoGrid() }
             return
         }
         currentRule = currentRule.normalized()
         setTemporaryFilenameSearch(suggestion.remainingText, refreshesSuggestions: false)
         if suggestion.remainingText.isEmpty {
             searchSuggestions.hide()
-            focusVideoGrid()
+            if focusesGrid { focusVideoGrid() }
         } else {
             updateSearchSuggestions()
         }
