@@ -146,6 +146,10 @@ actor DatabaseStore {
             throw DatabaseError.openFailed
         }
 
+        guard Self.registerFilenameMatching(on: handle) else {
+            sqlite3_close(handle)
+            throw DatabaseError.openFailed
+        }
         connection = SQLiteConnection(handle: handle)
     }
 
@@ -1685,11 +1689,11 @@ actor DatabaseStore {
         }
 
         for word in LibrarySearchText.filenameWords(in: query.temporaryFilenameSearch) {
-            conditions.append("instr(lower(videos.filename), lower(?)) > 0")
+            conditions.append("\(Self.filenameMatchFunction)(videos.filename, ?)")
             bindings.append(.text(word))
         }
         for filenameRule in rule.filenameContains {
-            conditions.append("instr(lower(videos.filename), lower(?)) > 0")
+            conditions.append("\(Self.filenameMatchFunction)(videos.filename, ?)")
             bindings.append(.text(filenameRule))
         }
 
@@ -4362,6 +4366,32 @@ actor DatabaseStore {
                 throw DatabaseError.migrationFailed
             }
         }
+    }
+
+    /// Filenames are matched as tag names are, which SQLite's own lower() can't do beyond ASCII.
+    private static let filenameMatchFunction = "tagivy_filename_matches"
+
+    private static func registerFilenameMatching(on handle: OpaquePointer) -> Bool {
+        let result = sqlite3_create_function_v2(
+            handle,
+            Self.filenameMatchFunction,
+            2,
+            SQLITE_UTF8 | SQLITE_DETERMINISTIC,
+            nil,
+            { context, _, arguments in
+                guard let arguments, let filename = sqlite3_value_text(arguments[0]),
+                      let word = sqlite3_value_text(arguments[1]) else {
+                    sqlite3_result_int(context, 0)
+                    return
+                }
+                let matches = LibrarySearchText.matches(String(cString: filename), word: String(cString: word))
+                sqlite3_result_int(context, matches ? 1 : 0)
+            },
+            nil,
+            nil,
+            nil
+        )
+        return result == SQLITE_OK
     }
 
     private func prepareIfNeeded() throws {

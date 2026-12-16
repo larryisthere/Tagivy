@@ -28,6 +28,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 - After leaving Duplicate Videos, for example after merging duplicates and undoing it, strips across the grid where the group titles had been no longer ignore the pointer, so clicks and hovering work there again.
 - Choosing a search result with Return leaves the keyboard in the grid with a video selected, instead of selecting the first video for a moment and then nothing.
+- Searching filenames, in the toolbar or with a Filename contains condition, ignores case, accents, and full- or half-width forms in every language, as tag names already did, so cafe finds Café.mov. Before, only the letters A to Z ignored case.
 
 ## [1.0.19] - 2026-12-14
 

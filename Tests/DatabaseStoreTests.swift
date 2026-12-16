@@ -560,6 +560,52 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(everything.count, 3)
     }
 
+    func testFilenameSearchIgnoresCaseAccentsWidthAndComposition() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let decomposedVideo = "\u{30D2}\u{3099}\u{30C6}\u{3099}\u{30AA}.mov"
+        let decomposedCafe = "Cafe\u{301} Night.mov"
+        _ = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: [
+                makeDiscoveredVideo(path: "CAFÉ Paris.mp4", size: 10),
+                makeDiscoveredVideo(path: decomposedCafe, size: 20),
+                makeDiscoveredVideo(path: "ＧＸ010045.MP4", size: 30),
+                makeDiscoveredVideo(path: decomposedVideo, size: 40),
+                makeDiscoveredVideo(path: "Comparison.mov", size: 50),
+            ],
+            completedAt: Date()
+        )
+
+        func search(_ text: String) async throws -> Set<String> {
+            let query = LibraryQueryRequest(baseFilter: .all, temporaryFilenameSearch: text, rule: .standard)
+            return Set(try await store.fetchVideos(libraryID: LibraryRecord.primaryID, query: query).map(\.filename))
+        }
+        func saved(_ word: String) async throws -> Set<String> {
+            let query = LibraryQueryRequest(baseFilter: .all, temporaryFilenameSearch: "", rule: LibraryQueryRule(filenameContains: [word]))
+            return Set(try await store.fetchVideos(libraryID: LibraryRecord.primaryID, query: query).map(\.filename))
+        }
+
+        let cafes: Set = ["CAFÉ Paris.mp4", decomposedCafe]
+        let cafeSearch = try await search("cafe")
+        XCTAssertEqual(cafeSearch, cafes)
+        let accentedSearch = try await search("café")
+        XCTAssertEqual(accentedSearch, cafes)
+        let savedCafe = try await saved("CAFE")
+        XCTAssertEqual(savedCafe, cafes)
+        let halfWidth = try await search("gx01")
+        XCTAssertEqual(halfWidth, ["ＧＸ010045.MP4"])
+        let middleOfNumber = try await search("0045")
+        XCTAssertEqual(middleOfNumber, ["ＧＸ010045.MP4"])
+        let composedKana = try await search("\u{30D3}\u{30C7}\u{30AA}")
+        XCTAssertEqual(composedKana, [decomposedVideo])
+        // Any part of a word matches, as Finder's Name contains does.
+        let insideWord = try await search("pari")
+        XCTAssertEqual(insideWord, ["CAFÉ Paris.mp4", "Comparison.mov"])
+    }
+
     func testVideoFiltersSupportSearchRecencyUntaggedAndTagIntersection() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }
