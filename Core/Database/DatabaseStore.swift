@@ -1545,78 +1545,8 @@ actor DatabaseStore {
     ) throws -> [VideoRecord] {
         try prepareIfNeeded()
         let rule = query.rule.normalized().removingUnboundedRanges()
-        var conditions = ["videos.library_id = ?"]
-        var bindings: [LibraryQueryBinding] = [.text(libraryID)]
-
-        conditions.append(
-            query.baseFilter.listsMissingVideos
-                ? "videos.availability_status IN ('available', 'missing')"
-                : "videos.availability_status = 'available'"
-        )
-        switch query.baseFilter {
-        case .all, .unavailable:
-            break
-        case .duplicates:
-            conditions.append("""
-                videos.content_fingerprint IN (
-                    SELECT content_fingerprint FROM videos AS others
-                    WHERE others.library_id = ? AND others.content_fingerprint IS NOT NULL
-                    GROUP BY content_fingerprint HAVING COUNT(*) > 1
-                )
-                """)
-            bindings.append(.text(libraryID))
-        case .untagged:
-            conditions.append(
-                "NOT EXISTS (SELECT 1 FROM video_tags WHERE video_tags.video_id = videos.id)"
-            )
-        case .recent:
-            conditions.append("videos.first_indexed_at >= ?")
-            bindings.append(.double(now.addingTimeInterval(-LibraryFilter.recentlyAddedInterval).timeIntervalSince1970))
-        case let .tag(tagID):
-            conditions.append(tagMatchPredicate(tagID: tagID, bindings: &bindings))
-        case let .tags(tagIDs):
-            conditions.append(contentsOf: tagIDs.map {
-                tagMatchPredicate(tagID: $0, bindings: &bindings)
-            })
-        case let .collection(collectionID):
-            conditions.append(
-                "EXISTS (SELECT 1 FROM collection_videos WHERE collection_videos.collection_id = ? AND collection_videos.video_id = videos.id)"
-            )
-            bindings.append(.text(collectionID))
-        }
-
-        let temporarySearch = query.temporaryFilenameSearch
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-        if temporarySearch.isEmpty == false {
-            conditions.append("instr(lower(videos.filename), lower(?)) > 0")
-            bindings.append(.text(temporarySearch))
-        }
-        for filenameRule in rule.filenameContains {
-            conditions.append("instr(lower(videos.filename), lower(?)) > 0")
-            bindings.append(.text(filenameRule))
-        }
-
-        conditions.append(contentsOf: rule.requiredTagIDs.map {
-            tagMatchPredicate(tagID: $0, bindings: &bindings)
-        })
-
-        let referencedTagIDs = Array(Set(rule.referencedTagIDs)).sorted()
-        conditions.append(contentsOf: referencedTagIDs.map { tagID in
-            bindings.append(.text(tagID))
-            return "EXISTS (SELECT 1 FROM tags WHERE tags.id = ? AND tags.library_id = videos.library_id)"
-        })
-
-        conditions.append(contentsOf: rule.requiredConditions.map {
-            filterConditionPredicate($0, now: now, bindings: &bindings)
-        })
-
-        if rule.conditions.isEmpty == false {
-            let conditionSQL = rule.conditions.map {
-                filterConditionPredicate($0, now: now, bindings: &bindings)
-            }
-            let separator = rule.matchMode == .all ? " AND " : " OR "
-            conditions.append("(\(conditionSQL.joined(separator: separator)))")
-        }
+        let (conditions, conditionBindings) = videoQueryConditions(libraryID: libraryID, query: query, rule: rule, now: now)
+        var bindings = conditionBindings
 
         let effectiveSort = query.baseFilter.presetSort ?? rule.sort
         let sortColumn: String
@@ -1659,6 +1589,135 @@ actor DatabaseStore {
             """
         )
         defer { sqlite3_finalize(statement) }
+        bind(bindings, to: statement)
+
+        var records: [VideoRecord] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            records.append(try videoRecord(from: statement))
+        }
+        return records
+    }
+
+    /// How many videos the query lists, without reading them.
+    func countVideos(
+        libraryID: String,
+        query: LibraryQueryRequest,
+        now: Date = Date()
+    ) throws -> Int {
+        try prepareIfNeeded()
+        let rule = query.rule.normalized().removingUnboundedRanges()
+        let (conditions, bindings) = videoQueryConditions(libraryID: libraryID, query: query, rule: rule, now: now)
+        let statement = try prepare("SELECT COUNT(*) FROM videos WHERE \(conditions.joined(separator: " AND "))")
+        defer { sqlite3_finalize(statement) }
+        bind(bindings, to: statement)
+        guard sqlite3_step(statement) == SQLITE_ROW else { throw DatabaseError.statementFailed }
+        return Int(sqlite3_column_int64(statement, 0))
+    }
+
+    /// The videos a query lists and whether the library last recorded each one's file as there,
+    /// without reading the rest of their records.
+    func fetchVideoAvailability(
+        libraryID: String,
+        query: LibraryQueryRequest,
+        now: Date = Date()
+    ) throws -> [(id: String, isRecordedAvailable: Bool)] {
+        try prepareIfNeeded()
+        let rule = query.rule.normalized().removingUnboundedRanges()
+        let (conditions, bindings) = videoQueryConditions(libraryID: libraryID, query: query, rule: rule, now: now)
+        let statement = try prepare(
+            "SELECT videos.id, videos.availability_status FROM videos WHERE \(conditions.joined(separator: " AND "))"
+        )
+        defer { sqlite3_finalize(statement) }
+        bind(bindings, to: statement)
+        var rows: [(id: String, isRecordedAvailable: Bool)] = []
+        while sqlite3_step(statement) == SQLITE_ROW {
+            guard let id = text(at: 0, in: statement) else { throw DatabaseError.statementFailed }
+            rows.append((id, text(at: 1, in: statement) == "available"))
+        }
+        return rows
+    }
+
+    /// The WHERE terms that pick a query's videos, ANDed, and the values they bind in order.
+    private func videoQueryConditions(
+        libraryID: String,
+        query: LibraryQueryRequest,
+        rule: LibraryQueryRule,
+        now: Date
+    ) -> (conditions: [String], bindings: [LibraryQueryBinding]) {
+        var conditions = ["videos.library_id = ?"]
+        var bindings: [LibraryQueryBinding] = [.text(libraryID)]
+
+        conditions.append(
+            query.baseFilter.listsMissingVideos
+                ? "videos.availability_status IN ('available', 'missing')"
+                : "videos.availability_status = 'available'"
+        )
+        switch query.baseFilter {
+        case .all, .unavailable:
+            break
+        case .duplicates:
+            conditions.append("""
+                videos.content_fingerprint IN (
+                    SELECT content_fingerprint FROM videos AS others
+                    WHERE others.library_id = ? AND others.content_fingerprint IS NOT NULL
+                    GROUP BY content_fingerprint HAVING COUNT(*) > 1
+                )
+                """)
+            bindings.append(.text(libraryID))
+        case .untagged:
+            conditions.append(
+                "NOT EXISTS (SELECT 1 FROM video_tags WHERE video_tags.video_id = videos.id)"
+            )
+        case .recent:
+            conditions.append("videos.first_indexed_at >= ?")
+            bindings.append(.double(now.addingTimeInterval(-LibraryFilter.recentlyAddedInterval).timeIntervalSince1970))
+        case let .tag(tagID):
+            conditions.append(tagMatchPredicate(tagID: tagID, bindings: &bindings))
+        case let .tags(tagIDs):
+            conditions.append(contentsOf: tagIDs.map {
+                tagMatchPredicate(tagID: $0, bindings: &bindings)
+            })
+        case let .collection(collectionID):
+            conditions.append(
+                "EXISTS (SELECT 1 FROM collection_videos WHERE collection_videos.collection_id = ? AND collection_videos.video_id = videos.id)"
+            )
+            bindings.append(.text(collectionID))
+        }
+
+        for word in LibrarySearchText.filenameWords(in: query.temporaryFilenameSearch) {
+            conditions.append("instr(lower(videos.filename), lower(?)) > 0")
+            bindings.append(.text(word))
+        }
+        for filenameRule in rule.filenameContains {
+            conditions.append("instr(lower(videos.filename), lower(?)) > 0")
+            bindings.append(.text(filenameRule))
+        }
+
+        conditions.append(contentsOf: rule.requiredTagIDs.map {
+            tagMatchPredicate(tagID: $0, bindings: &bindings)
+        })
+
+        let referencedTagIDs = Array(Set(rule.referencedTagIDs)).sorted()
+        conditions.append(contentsOf: referencedTagIDs.map { tagID in
+            bindings.append(.text(tagID))
+            return "EXISTS (SELECT 1 FROM tags WHERE tags.id = ? AND tags.library_id = videos.library_id)"
+        })
+
+        conditions.append(contentsOf: rule.requiredConditions.map {
+            filterConditionPredicate($0, now: now, bindings: &bindings)
+        })
+
+        if rule.conditions.isEmpty == false {
+            let conditionSQL = rule.conditions.map {
+                filterConditionPredicate($0, now: now, bindings: &bindings)
+            }
+            let separator = rule.matchMode == .all ? " AND " : " OR "
+            conditions.append("(\(conditionSQL.joined(separator: separator)))")
+        }
+        return (conditions, bindings)
+    }
+
+    private func bind(_ bindings: [LibraryQueryBinding], to statement: OpaquePointer) {
         for (offset, binding) in bindings.enumerated() {
             let index = Int32(offset + 1)
             switch binding {
@@ -1670,12 +1729,6 @@ actor DatabaseStore {
                 sqlite3_bind_double(statement, index, value)
             }
         }
-
-        var records: [VideoRecord] = []
-        while sqlite3_step(statement) == SQLITE_ROW {
-            records.append(try videoRecord(from: statement))
-        }
-        return records
     }
 
     private func tagMatchPredicate(

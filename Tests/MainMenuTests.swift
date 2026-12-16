@@ -36,14 +36,13 @@ final class MainMenuTests: XCTestCase {
             (#selector(NSWindow.performClose(_:)), Shortcut("w", [.command])),
 
             (#selector(MainMenuActions.undoLastMutation), Shortcut("z", [.command])),
-            (#selector(MainMenuActions.focusFilenameSearch), Shortcut("f", [.command])),
             (#selector(MainMenuActions.presentAddFilterMenu), Shortcut("f", [.command, .shift])),
 
             (#selector(MainMenuActions.openSelectedVideos), Shortcut("o", [.command])),
             (#selector(MainMenuActions.quickLookSelectedVideos), Shortcut("y", [.command])),
             (#selector(MainMenuActions.revealSelectedVideos), Shortcut("r", [.command, .shift])),
             (#selector(MainMenuActions.copySelectedVideoPaths), Shortcut("c", [.command, .option])),
-            (#selector(MainMenuActions.addTagsToSelectedVideos), Shortcut("k", [.command])),
+            (#selector(MainMenuActions.addTagsToSelectedVideos), Shortcut("t", [.command])),
             (#selector(MainMenuActions.removeSelectedVideos), Shortcut("\u{8}", [.command])),
 
             (#selector(MainMenuActions.showAllVideos), Shortcut("1", [.command])),
@@ -205,6 +204,16 @@ final class MainMenuTests: XCTestCase {
 
         XCTAssertEqual(visible.map { Shortcut($0.keyEquivalent, $0.keyEquivalentModifierMask) }, [Shortcut("+", [.command])])
         XCTAssertEqual(hidden.map { Shortcut($0.keyEquivalent, $0.keyEquivalentModifierMask) }, [Shortcut("=", [.command])])
+        XCTAssertTrue(hidden.allSatisfy(\.allowsKeyEquivalentWhenHidden))
+    }
+
+    func testSearchShowsCommandFAndAlsoAnswersCommandK() {
+        let search = allItems().filter { $0.action == #selector(MainMenuActions.focusFilenameSearch) }
+        let visible = search.filter { $0.isHidden == false }
+        let hidden = search.filter(\.isHidden)
+
+        XCTAssertEqual(visible.map { Shortcut($0.keyEquivalent, $0.keyEquivalentModifierMask) }, [Shortcut("f", [.command])])
+        XCTAssertEqual(hidden.map { Shortcut($0.keyEquivalent, $0.keyEquivalentModifierMask) }, [Shortcut("k", [.command])])
         XCTAssertTrue(hidden.allSatisfy(\.allowsKeyEquivalentWhenHidden))
     }
 

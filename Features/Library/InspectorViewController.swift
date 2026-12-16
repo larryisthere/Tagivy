@@ -132,6 +132,8 @@ final class InspectorViewController: NSViewController {
     private var browsingContext: InspectorBrowsingContext = .library
     private var relinkingVideoIDs = Set<String>()
     var onVideoRemoved: ((Int) -> Void)?
+    /// Escape in the inspector gives the keyboard back to the videos.
+    var onReleaseFocus: (() -> Void)?
     var onShowFormatsSettings: (() -> Void)?
     /// Reads where and with what the video was shot; nil when the file can't be read now.
     var loadCaptureInfo: ((VideoRecord) async -> VideoCaptureInfo?)?
@@ -1584,6 +1586,12 @@ final class InspectorViewController: NSViewController {
         renderSelection()
     }
 
+    /// Escape on a tag in the list, or any other inspector control that doesn't use it.
+    override func cancelOperation(_ sender: Any?) {
+        guard let onReleaseFocus else { return super.cancelOperation(sender) }
+        onReleaseFocus()
+    }
+
     /// Add Tags in the Video menu: shows the Tags section and puts the cursor in its search field,
     /// where typing finds a tag or offers to create it.
     var canFocusTagInput: Bool {
@@ -2097,6 +2105,16 @@ extension InspectorViewController: NSSearchFieldDelegate {
             return true
         case #selector(NSResponder.insertNewline(_:)):
             return addFirstListedTag()
+        case #selector(NSResponder.cancelOperation(_:)):
+            // Escape clears the typed name first, as in the toolbar search.
+            if tagSearchField.stringValue.isEmpty == false {
+                tagSearchText = ""
+                tagSearchField.stringValue = ""
+                renderSelection()
+            } else {
+                onReleaseFocus?()
+            }
+            return true
         default:
             return false
         }

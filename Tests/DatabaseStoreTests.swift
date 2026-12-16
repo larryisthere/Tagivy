@@ -520,6 +520,46 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(restored.relations, snapshot.relations)
     }
 
+    func testSearchWordsEachMatchTheFilenameAndCountsAgreeWithTheList() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let videos = try await store.importTestVideos(
+            libraryID: LibraryRecord.primaryID,
+            discoveredVideos: [
+                makeDiscoveredVideo(path: "Drone Sunset Beach.mp4", size: 10),
+                makeDiscoveredVideo(path: "Sunset City.mov", size: 20),
+                makeDiscoveredVideo(path: "Drone Forest.mov", size: 30),
+            ],
+            completedAt: Date()
+        )
+        let city = try XCTUnwrap(videos.first { $0.filename == "Sunset City.mov" })
+        let droneTag = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Drone", parentID: nil)
+        try await store.setTagAssignment(tagID: droneTag, videoIDs: [city.id], enabled: true)
+
+        func search(_ text: String, rule: LibraryQueryRule = .standard) async throws -> (names: [String], count: Int) {
+            let query = LibraryQueryRequest(baseFilter: .all, temporaryFilenameSearch: text, rule: rule)
+            let names = try await store.fetchVideos(libraryID: LibraryRecord.primaryID, query: query).map(\.filename)
+            let count = try await store.countVideos(libraryID: LibraryRecord.primaryID, query: query)
+            return (names, count)
+        }
+
+        let bothWords = try await search("sunset  drone")
+        XCTAssertEqual(bothWords.names, ["Drone Sunset Beach.mp4"])
+        XCTAssertEqual(bothWords.count, 1)
+        let phrase = try await search("\"sunset city\"")
+        XCTAssertEqual(phrase.names, ["Sunset City.mov"])
+        // A minus word matches as typed until a tag is chosen for it.
+        let minusWord = try await search("sunset -drone")
+        XCTAssertEqual(minusWord.names, [])
+        let excludedTag = try await search("sunset", rule: LibraryQueryRule().addingSearchTag(droneTag, isExcluded: true))
+        XCTAssertEqual(excludedTag.names, ["Drone Sunset Beach.mp4"])
+        XCTAssertEqual(excludedTag.count, 1)
+        let everything = try await search("")
+        XCTAssertEqual(everything.count, 3)
+    }
+
     func testVideoFiltersSupportSearchRecencyUntaggedAndTagIntersection() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }

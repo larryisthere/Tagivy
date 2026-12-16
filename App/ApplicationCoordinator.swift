@@ -294,6 +294,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             guard let coordinator = self?.libraryAccessCoordinator else { return completion(false) }
             coordinator.removeCopy(copy, completion: completion)
         }
+        libraryViewController.countVideos = { [weak self] queries in
+            guard let coordinator = self?.libraryAccessCoordinator else { return queries.map { _ in nil } }
+            return await coordinator.countVideos(queries)
+        }
         libraryViewController.addedFolder = { [weak self] video in
             self?.libraryAccessCoordinator?.addedFolder(for: video)
         }
@@ -434,6 +438,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             settingsWasKeyBeforePrivacyHide = nil
             presentedSettingsWindow?.close()
             libraryViewController.setPresetShortcutHintsVisible(false)
+            libraryViewController.hideSearchSuggestions()
             quickLookCoordinator.close()
             if !lockCoordinator.canUseTouchID {
                 stopTouchID()

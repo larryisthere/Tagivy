@@ -80,7 +80,6 @@
     "filter.orientation.landscape" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Landscape" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "横向き" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "横排" } } } },
     "filter.orientation.portrait" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Portrait" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "縦向き" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "竖排" } } } },
     "filter.orientation.square" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Square" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "正方形" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "正方形" } } } },
-    "filter.searchTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search filenames" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名を検索" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名" } } } },
     "filter.addTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Filter Condition" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "フィルタ条件を追加" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加筛选条件" } } } },
     "filter.type.orientation" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Orientation" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "向き" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "方向" } } } },
     "menu.view.aspectRatioGrid" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Aspect Ratio Grid" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "縦横比グリッド" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "原始比例网格" } } } },
@@ -315,6 +314,14 @@
     "filter.editor.requiredTags" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Edit Required Tags" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "必須タグを編集" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "编辑必选标签" } } } },
     "filter.editor.sort" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Sort Videos" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ビデオを並べ替え" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "视频排序" } } } },
     "filter.fileSize" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Size ≥ %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "サイズ ≥ %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "大小 ≥ %@" } } } },
+    "filter.searchTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search filenames, tags and collections" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名、タグ、コレクションを検索" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名、标签和合集" } } } },
+    "menu.search" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "検索" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索" } } } },
+    "search.group.recent" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Recent Searches" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "最近の検索" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "最近搜索" } } } },
+    "search.clearRecent" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Clear Recent Searches" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "最近の検索を消去" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "清除最近搜索" } } } },
+    "search.group.tags" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Tags" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "タグ" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "标签" } } } },
+    "search.group.goTo" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Go To" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "移動" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "前往" } } } },
+    "search.tag.include" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Tagged “%@”" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "タグ“%@”あり" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "带标签“%@”" } } } },
+    "search.tag.exclude" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Not tagged “%@”" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "タグ“%@”なし" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "不带标签“%@”" } } } },
     "filter.filenameContains" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Filename contains “%@”" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名に“%@”を含む" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "文件名包含“%@”" } } } },
     "filter.field.condition" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Condition" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "条件" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "条件" } } } },
     "filter.field.order" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Order" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "順序" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "顺序" } } } },
@@ -338,9 +345,7 @@
     "filter.revert" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Revert" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "復帰" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "还原" } } } },
     "filter.saveAs" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Save As…" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "別名で保存…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "另存为…" } } } },
     "filter.saveSmartCollection" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Save as Smart Collection…" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "スマートコレクションとして保存…" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "存为智能合集…" } } } },
-    "filter.searchShortcutTooltip" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search filenames (%@)" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名を検索（%@）" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名（%@）" } } } },
     "menu.addFilterCondition" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Filter Condition" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "フィルタ条件を追加" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加筛选条件" } } } },
-    "menu.searchFilenames" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Search Filenames" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ファイル名を検索" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "搜索文件名" } } } },
     "menu.video" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Video" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "ビデオ" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "视频" } } } },
     "menu.video.quickLook" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Quick Look" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "クイックルック" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "快速查看" } } } },
     "menu.video.addTags" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Add Tags" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "タグを追加" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "添加标签" } } } },
@@ -392,7 +397,6 @@
     "filter.tagsAll" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Tags include all: %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "タグにすべてを含む: %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "标签包含全部：%@" } } } },
     "filter.tagsAny" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Tags include any: %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "タグにいずれかを含む: %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "标签包含任一：%@" } } } },
     "filter.tagsExclude" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Exclude tags: %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "除外するタグ: %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "排除标签：%@" } } } },
-    "filter.temporarySearch" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Temporary search: %@" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "一時的な検索: %@" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "临时搜索：%@" } } } },
     "filter.type.added" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Date Added" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "追加日" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "加入日期" } } } },
     "filter.type.created" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Date Created" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "作成日" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "创建日期" } } } },
     "filter.type.duration" : { "extractionState" : "manual", "localizations" : { "en" : { "stringUnit" : { "state" : "translated", "value" : "Duration" } }, "ja" : { "stringUnit" : { "state" : "translated", "value" : "長さ" } }, "zh-Hans" : { "stringUnit" : { "state" : "translated", "value" : "时长" } } } },
@@ -6130,29 +6134,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "搜索"
-          }
-        }
-      }
-    },
-    "toolbar.searchFilename" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Search filenames"
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "ファイル名を検索"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "搜索文件名"
           }
         }
       }

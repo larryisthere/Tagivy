@@ -43,18 +43,14 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
     /// Shortcut hints outside the menus, after the shortcuts changed in Settings.
     func refreshShortcutHints() {
-        searchToolbarItem?.toolTip = Self.searchToolTip()
         toolbarShortcutHints.removeAll { $0.item == nil }
         toolbarShortcutHints.forEach { $0.apply() }
         ruleBarViewController.refreshShortcutHints()
         sidebarViewController.refreshShortcutHints()
     }
 
-    private static func searchToolTip() -> String {
-        guard let shortcut = ShortcutHints.text(for: #selector(MainMenuActions.focusFilenameSearch), default: "⌘F") else {
-            return String(localized: "filter.searchTooltip", defaultValue: "Search filenames")
-        }
-        return String(localized: "filter.searchShortcutTooltip", defaultValue: "Search filenames (\(shortcut))")
+    private static var searchLabel: String {
+        String(localized: "filter.searchTooltip", defaultValue: "Search filenames, tags and collections")
     }
 
     var removeShortcut: () -> KeyShortcut? {
@@ -113,7 +109,44 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var didApplyInitialLayout = false
     private var shouldApplyInitialLayout = false
     private var isLibraryAvailable = true
-    private weak var searchToolbarItem: NSSearchToolbarItem?
+    private weak var searchToolbarItem: NSToolbarItem?
+    /// The toolbar shows this button until a search is used, then the field in its place.
+    private lazy var searchButton = makeToolbarIconButton(
+        symbolName: "magnifyingglass",
+        label: Self.searchLabel,
+        target: self,
+        action: #selector(openSearchFromToolbar(_:)),
+        buttonType: .momentaryPushIn
+    )
+    private lazy var searchField: NSSearchField = {
+        let field = NSSearchField()
+        field.placeholderString = String(localized: .toolbarSearch)
+        field.sendsSearchStringImmediately = true
+        field.target = self
+        field.action = #selector(searchChanged(_:))
+        field.delegate = self
+        field.setAccessibilityLabel(Self.searchLabel)
+        field.widthAnchor.constraint(equalToConstant: 300).isActive = true
+        return field
+    }()
+    private let searchSuggestions = LibrarySearchSuggestionsController()
+    /// The suggestion highlighted under the search field, which the grid shows until another is chosen.
+    private var searchPreview: LibrarySearchSuggestion?
+    private var searchCountTask: Task<Void, Never>?
+    private var searchFocusObservation: NSKeyValueObservation?
+    private var searchResignKeyObserver: NSObjectProtocol?
+    private let recentSearches = LibraryRecentSearchStore()
+    /// While ⌘F or the button waits for the toolbar to place the field, nothing closes it.
+    private var isOpeningSearchField = false
+    /// Counts ⌘F presses, so only the latest one keeps waiting for the field.
+    private var searchFieldOpenCount = 0
+    /// The videos selected when the search list opened. Previews narrow the grid's selection to what they
+    /// show; it comes back once the grid shows the chosen result.
+    private var selectionBeforeSearch: [String]?
+    private var restoresSelectionAtGeneration: Int?
+    private var shownQueryGeneration = 0
+    /// How many videos each query lists, for the search suggestions.
+    var countVideos: ([LibraryQueryRequest]) async -> [Int?] = { queries in queries.map { _ in nil } }
     private weak var scanToolbarButton: NSButton?
     private weak var zoomSlider: NSSlider?
     private weak var aspectRatioGridButton: NSButton?
@@ -255,6 +288,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         sidebarViewController.onSelectAllVideos = { [weak self] in
             self?.videoGridViewController.selectAllVisibleVideosAndFocus()
         }
+        inspectorViewController.onReleaseFocus = { [weak self] in
+            self?.focusVideoGrid()
+        }
         inspectorViewController.onVideoRemoved = { [weak self] count in
             self?.videoGridViewController.showVideoRemovalUndo(videoCount: count)
         }
@@ -312,6 +348,15 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             self?.removeSelectedVideosFromCollection()
         }
         configureRuleBarCallbacks()
+        searchSuggestions.onHighlight = { [weak self] suggestion in
+            self?.previewSearchSuggestion(suggestion)
+        }
+        searchSuggestions.onChoose = { [weak self] suggestion in
+            self?.chooseSearchSuggestion(suggestion)
+        }
+        searchSuggestions.onHide = { [weak self] in
+            self?.endSearchSelectionKeeping()
+        }
     }
 
     func showRestoredVideos(_ videoIDs: [String]) {
@@ -322,6 +367,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         videoGridViewController.removeVideoRemovalUndoOffer()
     }
 
+    /// Before the window shows something else, such as the lock screen.
+    func hideSearchSuggestions() {
+        searchSuggestions.hide()
+    }
+
     var canUseRuleCommands: Bool {
         isLibraryAvailable && isShowingScanResults == false
     }
@@ -330,9 +380,43 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     var canFocusFilenameSearch: Bool { true }
 
     func focusFilenameSearch() {
-        guard canFocusFilenameSearch, let searchField = searchToolbarItem?.searchField else { return }
+        guard canFocusFilenameSearch else { return }
+        if let toolbar = view.window?.toolbar, toolbar.isVisible == false { toolbar.isVisible = true }
+        searchFieldOpenCount &+= 1
+        isOpeningSearchField = true
+        // Swapping out a focused search button moves the keyboard, so note where it is only afterwards.
+        showsSearchField(true)
+        focusShownSearchField(open: searchFieldOpenCount, from: view.window?.firstResponder, attemptsLeft: 5)
+    }
+
+    private func focusShownSearchField(open: Int, from responder: NSResponder?, attemptsLeft: Int) {
+        guard open == searchFieldOpenCount else { return }
+        // Someone moved on before the field arrived: leave the keyboard where they put it.
+        guard view.window?.firstResponder === responder else {
+            isOpeningSearchField = false
+            updateSearchToolbarItem()
+            return
+        }
+        // The toolbar may have made a new search item since the last attempt.
+        showsSearchField(true)
+        if searchField.window == nil { view.window?.layoutIfNeeded() }
+        guard searchField.window != nil else {
+            // A toolbar that was hidden puts the field in the window over its next layouts.
+            guard attemptsLeft > 0 else {
+                isOpeningSearchField = false
+                updateSearchToolbarItem()
+                NSSound.beep()
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.focusShownSearchField(open: open, from: responder, attemptsLeft: attemptsLeft - 1)
+            }
+            return
+        }
+        isOpeningSearchField = false
         view.window?.makeFirstResponder(searchField)
         searchField.selectText(nil)
+        updateSearchSuggestions(highlightsFirst: false)
     }
 
     func presentAddFilterMenu() {
@@ -390,6 +474,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     override func viewDidAppear() {
         super.viewDidAppear()
         updateWindowTitle()
+        observeSearchFocus()
         guard didApplyInitialLayout == false else { return }
         didApplyInitialLayout = true
         guard shouldApplyInitialLayout else { return }
@@ -423,6 +508,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
            videoGridViewController.selectAndRevealVideos(ids: request.videoIDs) {
             pendingVideoRevealRequest = nil
         }
+        shownQueryGeneration = max(shownQueryGeneration, queryGeneration)
+        restoreSelectionBeforeSearchIfShown()
         updateWindowTitle()
     }
 
@@ -573,6 +660,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     private func enterScanResults(selectSidebar: Bool) {
         loadViewIfNeeded()
+        searchSuggestions.hide()
         if isShowingScanResults == false {
             contextBeforeScan = (contextTitle, contextTagID, contextStatus)
         }
@@ -586,7 +674,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         )
         contextTagID = nil
         contextStatus = nil
-        searchToolbarItem?.searchField.stringValue = scanSearchText
+        searchField.stringValue = scanSearchText
+        updateSearchToolbarItem()
         scanResultsViewController.setSearchText(scanSearchText)
         if selectSidebar { sidebarViewController.selectScanResults() }
         updateWindowTitle()
@@ -594,6 +683,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     private func leaveScanResults() {
         guard isShowingScanResults else { return }
+        searchSuggestions.hide()
         isShowingScanResults = false
         libraryContentViewController.setShowsScanResults(false)
         if let previous = contextBeforeScan {
@@ -602,7 +692,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             contextStatus = previous.status
         }
         contextBeforeScan = nil
-        searchToolbarItem?.searchField.stringValue = temporaryFilenameSearch
+        searchField.stringValue = temporaryFilenameSearch
+        updateSearchToolbarItem()
         updateInspectorBrowsingContext()
         restoreCurrentSidebarSelection()
         updateWindowTitle()
@@ -943,7 +1034,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             refreshRuleBar()
         }
         onQueryChanged(
-            LibraryQueryRequest(
+            searchPreview.map(searchRequest(for:)) ?? LibraryQueryRequest(
                 baseFilter: selectedCollection == nil ? currentBaseFilter : .all,
                 temporaryFilenameSearch: temporaryFilenameSearch,
                 rule: currentRule
@@ -953,16 +1044,22 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         )
     }
 
+    /// `refreshesSuggestions` false when the search list is about to close anyway.
     private func setTemporaryFilenameSearch(
         _ value: String,
-        applyQuery: Bool = true
+        applyQuery: Bool = true,
+        refreshesSuggestions: Bool = true
     ) {
         temporaryFilenameSearch = value
-        if searchToolbarItem?.searchField.stringValue != value {
-            searchToolbarItem?.searchField.stringValue = value
+        if searchField.stringValue != value {
+            searchField.stringValue = value
+            updateSearchToolbarItem()
         }
+        // Suggestions and their preview were for the words that were in the field.
+        searchPreview = nil
         refreshRuleBar()
         if applyQuery { applyCurrentQuery(debounce: true) }
+        if refreshesSuggestions, searchSuggestions.isShown { updateSearchSuggestions() }
     }
 
     private func requestNavigation(to target: NavigationTarget) {
@@ -1004,6 +1101,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     private func performNavigation(to target: NavigationTarget, endsNotificationLifecycle: Bool = true) {
+        // A new place starts its own selection, and the list's suggestions were for the old one.
+        searchPreview = nil
+        searchSuggestions.hide()
+        selectionBeforeSearch = nil
+        restoresSelectionAtGeneration = nil
         leaveScanResults()
         pendingNavigationTarget = nil
         if endsNotificationLifecycle {
@@ -1209,10 +1311,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 break
             }
         }
-        let search = temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines)
-        if search.isEmpty == false {
-            rule.filenameContains.append(search)
-        }
+        rule.filenameContains.append(contentsOf: LibrarySearchText.filenameWords(in: temporaryFilenameSearch))
         return rule.normalized()
     }
 
@@ -1221,6 +1320,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         validationMessage: String? = nil
     ) {
         guard canSaveCurrentContext else { return }
+        // What gets saved is what is chosen, not a suggestion being looked at.
+        searchSuggestions.hide()
         guard let window = view.window else { return }
         let alert = NSAlert()
         alert.messageText = String(
@@ -1521,17 +1622,15 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         case Self.contextTitleItemIdentifier:
             return makeContextTitleToolbarItem(identifier: itemIdentifier)
         case Self.searchItemIdentifier:
-            let item = NSSearchToolbarItem(itemIdentifier: itemIdentifier)
+            let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            // Search stays in the toolbar while other controls move into the overflow menu.
+            item.visibilityPriority = .high
             item.label = String(localized: .toolbarSearch)
             item.paletteLabel = String(localized: .toolbarSearchVideos)
-            item.toolTip = Self.searchToolTip()
-            item.searchField.placeholderString = String(localized: .toolbarSearchFilename)
-            item.searchField.sendsSearchStringImmediately = true
-            item.searchField.stringValue = temporaryFilenameSearch
-            item.searchField.target = self
-            item.searchField.action = #selector(searchChanged(_:))
-            item.searchField.widthAnchor.constraint(equalToConstant: 180).isActive = true
+            searchField.stringValue = isShowingScanResults ? scanSearchText : temporaryFilenameSearch
             searchToolbarItem = item
+            updateSearchToolbarItem()
+            hintShortcut(of: #selector(MainMenuActions.focusFilenameSearch), default: "⌘F", on: item, searchButton)
             return item
         case Self.scanItemIdentifier:
             let label = String(
@@ -1800,6 +1899,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     @objc private func searchChanged(_ sender: NSSearchField) {
+        updateSearchToolbarItem()
         if isShowingScanResults {
             scanSearchText = sender.stringValue
             scanResultsViewController.setSearchText(scanSearchText)
@@ -1807,6 +1907,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         }
         temporaryFilenameSearch = sender.stringValue
         refreshRuleBar()
+        updateSearchSuggestions()
         applyCurrentQuery(debounce: true)
     }
 
@@ -2102,5 +2203,443 @@ struct ToolbarShortcutHint {
     static func toolTip(label: String, shortcut: String?) -> String {
         guard let shortcut else { return label }
         return String(localized: "toolbar.toolTipWithShortcut", defaultValue: "\(label) (\(shortcut))")
+    }
+}
+
+// MARK: Search suggestions
+
+extension LibrarySplitViewController: NSSearchFieldDelegate {
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        guard control === searchField, isShowingScanResults == false else { return false }
+        switch commandSelector {
+        case #selector(NSResponder.moveDown(_:)):
+            if searchSuggestions.isShown {
+                searchSuggestions.moveHighlight(by: 1)
+            } else {
+                updateSearchSuggestions(highlightsFirst: false)
+                searchSuggestions.moveHighlight(by: 1)
+            }
+            return true
+        case #selector(NSResponder.moveUp(_:)):
+            searchSuggestions.moveHighlight(by: -1)
+            return searchSuggestions.isShown
+        case #selector(NSResponder.insertNewline(_:)):
+            // Nothing highlighted, as right after opening the field: Return keeps the words as a filename search.
+            let typed = LibrarySearchSuggestion(action: .filename, remainingText: temporaryFilenameSearch)
+            guard let suggestion = searchSuggestions.highlighted
+                ?? (temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? nil : typed)
+            else { return false }
+            chooseSearchSuggestion(suggestion)
+            return true
+        case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
+            // Option-Return takes a highlighted tag as one the videos must not have.
+            guard let suggestion = searchSuggestions.highlighted else { return true }
+            chooseSearchSuggestion(suggestion, excludingTag: true)
+            return true
+        case #selector(NSResponder.cancelOperation(_:)):
+            // Escape clears the words first, then gives the keyboard back to the videos, which keep their selection.
+            if temporaryFilenameSearch.isEmpty == false {
+                // The cleared query starts first, so the selection comes back once all videos show again.
+                setTemporaryFilenameSearch("", refreshesSuggestions: false)
+                searchSuggestions.hide()
+            } else {
+                searchSuggestions.hide()
+                focusVideoGrid()
+            }
+            return true
+        default:
+            return false
+        }
+    }
+
+    private var isEditingSearch: Bool {
+        guard let editor = view.window?.firstResponder as? NSText else { return false }
+        return editor.delegate === searchField
+    }
+
+    /// Typing highlights the first suggestion. Only opening the field highlights nothing, so nothing is
+    /// previewed or chosen until someone types or moves through the list.
+    private func updateSearchSuggestions(highlightsFirst: Bool = true) {
+        let field = searchField
+        guard isShowingScanResults == false, isLibraryAvailable, isEditingSearch else {
+            searchSuggestions.hide()
+            return
+        }
+        observeSearchFocus()
+        let allowsTag = { [unowned self] (tagID: String, isExcluded: Bool) in
+            searchTagFitsCurrentPlace(tagID, isExcluded: isExcluded)
+        }
+        let suggestions = temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+            ? LibrarySearchSuggestions(
+                recentSearches: recentSearches.searches,
+                tags: tags,
+                destinations: searchDestinations,
+                allowsTag: allowsTag
+            )
+            : LibrarySearchSuggestions(
+                text: temporaryFilenameSearch,
+                tags: tags,
+                destinations: searchDestinations,
+                allowsTag: allowsTag
+            )
+        guard suggestions.isEmpty == false else {
+            searchSuggestions.hide()
+            return
+        }
+        if selectionBeforeSearch == nil {
+            selectionBeforeSearch = videoGridViewController.selectedVideos().map(\.id)
+        }
+        restoresSelectionAtGeneration = nil
+        // With nothing typed, nothing is highlighted either, so the grid doesn't jump to a recent search.
+        let hasWords = temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        searchSuggestions.show(searchSuggestionGroups(suggestions), below: field, highlightsFirst: highlightsFirst && hasWords)
+        countSearchSuggestions(suggestions.all)
+    }
+
+    /// The list closes when the search field loses the keyboard, by a click or Tab.
+    private func observeSearchFocus() {
+        guard searchFocusObservation == nil, let window = view.window else { return }
+        searchFocusObservation = window.observe(\.firstResponder) { [weak self] window, _ in
+            MainActor.assumeIsolated {
+                guard let self else { return }
+                self.updateSearchToolbarItem()
+                if self.isEditingSearch {
+                    // A click into the field opens the list too, with recent searches when it is empty.
+                    if self.searchSuggestions.isShown == false { self.updateSearchSuggestions(highlightsFirst: false) }
+                    return
+                }
+                guard self.searchSuggestions.isShown else { return }
+                self.searchLostFocus(to: window.firstResponder)
+            }
+        }
+        // A sheet, an alert or another window takes the keyboard: the grid goes back to what is chosen.
+        searchResignKeyObserver = NotificationCenter.default.addObserver(
+            forName: NSWindow.didResignKeyNotification, object: window, queue: .main
+        ) { [weak self] _ in
+            MainActor.assumeIsolated { self?.searchSuggestions.hide() }
+        }
+    }
+
+    @objc private func openSearchFromToolbar(_ sender: Any?) {
+        focusFilenameSearch()
+    }
+
+    /// A button until a search is used. The field stays while it has the keyboard or holds words, so a
+    /// grid narrowed by typed words always shows them.
+    private func updateSearchToolbarItem() {
+        if isEditingSearch || view.window?.firstResponder === searchField || searchField.stringValue.isEmpty == false {
+            showsSearchField(true)
+            return
+        }
+        // Focus can pass through the field itself on its way to the field editor: close it only once
+        // focus has settled elsewhere, and not while it is being opened.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isOpeningSearchField == false, self.isEditingSearch == false,
+                  self.view.window?.firstResponder !== self.searchField,
+                  self.searchField.stringValue.isEmpty else { return }
+            self.showsSearchField(false)
+        }
+    }
+
+    private func showsSearchField(_ showsField: Bool) {
+        guard let item = searchToolbarItem else { return }
+        let view: NSView = showsField ? searchField : searchButton
+        if item.view !== view { item.view = view }
+    }
+
+    /// A click in the grid takes what it previews, so the click lands on the videos it was aimed at and
+    /// makes its own selection. Tab or a click elsewhere leaves the search as typed.
+    private func searchLostFocus(to responder: NSResponder?) {
+        let isInGrid = (responder as? NSView)?.isDescendant(of: videoGridViewController.view) == true
+        guard isInGrid else {
+            searchSuggestions.hide()
+            return
+        }
+        selectionBeforeSearch = nil
+        // Going to another place would start a new selection and drop the click's.
+        if let suggestion = searchSuggestions.highlighted {
+            switch suggestion.action {
+            case .tag, .tags: chooseSearchSuggestion(suggestion, focusesGrid: false)
+            case .filename where suggestion.remainingText != temporaryFilenameSearch:
+                chooseSearchSuggestion(suggestion, focusesGrid: false)
+            case .filename, .goTo, .clearRecentSearches: break
+            }
+        }
+        searchSuggestions.hide()
+    }
+
+    private func endSearchSelectionKeeping() {
+        guard selectionBeforeSearch != nil else { return }
+        restoresSelectionAtGeneration = filterQueryGenerations.latest
+        restoreSelectionBeforeSearchIfShown()
+    }
+
+    /// While the list is open, each preview selects the earlier selection's videos it shows; once the list
+    /// closes, the first result of the chosen query gets the earlier selection back and ends the keeping.
+    private func restoreSelectionBeforeSearchIfShown() {
+        guard let selectionBeforeSearch else { return }
+        if searchSuggestions.isShown {
+            videoGridViewController.setSelectedVideoIDs(selectionBeforeSearch)
+        } else if let generation = restoresSelectionAtGeneration, shownQueryGeneration >= generation {
+            videoGridViewController.setSelectedVideoIDs(selectionBeforeSearch)
+            self.selectionBeforeSearch = nil
+            restoresSelectionAtGeneration = nil
+        }
+    }
+
+    private func countSearchSuggestions(_ suggestions: [LibrarySearchSuggestion]) {
+        searchCountTask?.cancel()
+        let queries = suggestions.map(searchRequest(for:))
+        searchCountTask = Task { [weak self] in
+            try? await Task.sleep(nanoseconds: 120_000_000)
+            guard Task.isCancelled == false, let self else { return }
+            let counts = await countVideos(queries)
+            guard Task.isCancelled == false else { return }
+            searchSuggestions.setCounts(counts)
+        }
+    }
+
+    private func previewSearchSuggestion(_ suggestion: LibrarySearchSuggestion?) {
+        // The filename suggestion is what the grid already shows for the words in the field. A place
+        // keeps to its count: the grid stays where it is, so a click on a video lands where it was aimed.
+        let preview: LibrarySearchSuggestion? = switch suggestion?.action {
+        case .tag?, .tags?: suggestion
+        case .filename?: suggestion?.remainingText == temporaryFilenameSearch ? nil : suggestion
+        case .goTo?, .clearRecentSearches?, nil: nil
+        }
+        guard preview != searchPreview else { return }
+        searchPreview = preview
+        applyCurrentQuery(debounce: true)
+    }
+
+    /// `focusesGrid` false when a click is already giving the grid the keyboard.
+    private func chooseSearchSuggestion(
+        _ suggestion: LibrarySearchSuggestion,
+        excludingTag: Bool = false,
+        focusesGrid: Bool = true
+    ) {
+        if excludingTag {
+            let tagIDs: [String] = switch suggestion.action {
+            case let .tag(id, _): [id]
+            case let .tags(included, _): included
+            case .filename, .goTo, .clearRecentSearches: []
+            }
+            // Excluding the tag being browsed would leave nothing to show.
+            guard tagIDs.allSatisfy({ searchTagFitsCurrentPlace($0, isExcluded: true) }) else {
+                NSSound.beep()
+                return
+            }
+        }
+        searchPreview = nil
+        switch suggestion.action {
+        case .clearRecentSearches:
+            recentSearches.clear()
+            updateSearchSuggestions()
+            return
+        case .filename:
+            let words = suggestion.remainingText.trimmingCharacters(in: .whitespacesAndNewlines)
+            if words.isEmpty == false { recentSearches.add(.filename(words)) }
+            setTemporaryFilenameSearch(suggestion.remainingText, refreshesSuggestions: false)
+            searchSuggestions.hide()
+            if focusesGrid { focusVideoGrid() }
+            return
+        case let .tags(included, excluded):
+            let chosen: (included: [String], excluded: [String]) = excludingTag
+                ? ([], excluded + included)
+                : (included, excluded)
+            currentRule = Self.rule(currentRule, adding: chosen.included, excluding: chosen.excluded)
+            recentSearches.add(.tags(included: chosen.included, excluded: chosen.excluded))
+        case let .tag(tagID, isExcluded):
+            let excludes = isExcluded || excludingTag
+            currentRule = currentRule.addingSearchTag(tagID, isExcluded: excludes)
+            recentSearches.add(excludes ? .tags(included: [], excluded: [tagID]) : .tags(included: [tagID], excluded: []))
+        case let .goTo(destination):
+            // A smart collection opens without search words, also when it is the one already open.
+            let isSmartCollection = if case .smartCollection = destination.target { true } else { false }
+            setTemporaryFilenameSearch(
+                isSmartCollection ? "" : suggestion.remainingText,
+                applyQuery: false,
+                refreshesSuggestions: false
+            )
+            // The grid shows the place previewed: if it is already open, or leaving is cancelled, show the current one again.
+            applyCurrentQuery()
+            searchSuggestions.hide()
+            switch destination.target {
+            case let .filter(filter):
+                requestNavigation(to: .filter(filter))
+            case let .smartCollection(id):
+                if let collection = collections.first(where: { $0.id == id }) {
+                    requestNavigation(to: .collection(collection))
+                }
+            }
+            if focusesGrid { focusVideoGrid() }
+            return
+        }
+        currentRule = currentRule.normalized()
+        setTemporaryFilenameSearch(suggestion.remainingText, refreshesSuggestions: false)
+        if suggestion.remainingText.isEmpty {
+            searchSuggestions.hide()
+            if focusesGrid { focusVideoGrid() }
+        } else {
+            updateSearchSuggestions()
+        }
+    }
+
+    private static func rule(_ rule: LibraryQueryRule, adding included: [String], excluding excluded: [String]) -> LibraryQueryRule {
+        // Tags offered together mean videos with all of them, even beside a condition that matches any.
+        let withIncluded = included.reduce(rule) { $0.addingSearchTag($1, isExcluded: false, joiningAny: false) }
+        return excluded.reduce(withIncluded) { $0.addingSearchTag($1, isExcluded: true) }
+    }
+
+    /// What the grid would show if the suggestion were chosen.
+    private func searchRequest(for suggestion: LibrarySearchSuggestion) -> LibraryQueryRequest {
+        let baseFilter = selectedCollection == nil ? currentBaseFilter : .all
+        switch suggestion.action {
+        case .filename:
+            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: suggestion.remainingText, rule: currentRule)
+        case .clearRecentSearches:
+            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: temporaryFilenameSearch, rule: currentRule)
+        case let .tags(included, excluded):
+            return LibraryQueryRequest(
+                baseFilter: baseFilter,
+                temporaryFilenameSearch: suggestion.remainingText,
+                rule: Self.rule(currentRule, adding: included, excluding: excluded)
+            )
+        case let .tag(tagID, isExcluded):
+            return LibraryQueryRequest(
+                baseFilter: baseFilter,
+                temporaryFilenameSearch: suggestion.remainingText,
+                rule: currentRule.addingSearchTag(tagID, isExcluded: isExcluded)
+            )
+        case let .goTo(destination):
+            switch destination.target {
+            case let .filter(filter):
+                return LibraryQueryRequest(
+                    baseFilter: filter,
+                    temporaryFilenameSearch: suggestion.remainingText,
+                    rule: selectedCollection == nil ? currentRule : LibraryQueryRule()
+                )
+            case let .smartCollection(id):
+                let rule = collections.first { $0.id == id }?.rule ?? LibraryQueryRule()
+                return LibraryQueryRequest(baseFilter: .all, temporaryFilenameSearch: "", rule: rule)
+            }
+        }
+    }
+
+    /// A tag choice that would leave nothing to show where the grid is: any tag in Untagged, or
+    /// excluding the tag being browsed or a tag above it, whose videos include the browsed tag's.
+    private func searchTagFitsCurrentPlace(_ tagID: String, isExcluded: Bool) -> Bool {
+        guard selectedCollection == nil else { return true }
+        let browsedTagIDs: [String]
+        switch currentBaseFilter {
+        case .untagged: return false
+        case let .tag(id): browsedTagIDs = [id]
+        case let .tags(ids): browsedTagIDs = ids
+        case .all, .recent, .unavailable, .duplicates, .collection: return true
+        }
+        guard isExcluded else { return true }
+        return browsedTagIDs.allSatisfy { browsed in
+            var next: String? = browsed
+            var steps = 0
+            while let id = next, steps < 64 {
+                if id == tagID { return false }
+                next = tags.first { $0.id == id }?.parentID
+                steps += 1
+            }
+            return true
+        }
+    }
+
+    /// The library lists the sidebar shows, then the collections.
+    private var searchDestinations: [LibrarySearchDestination] {
+        let presets: [(LibraryFilter, String)] = [
+            (.all, String(localized: .libraryAllVideos)),
+            (.recent, String(localized: .libraryRecent)),
+            (.untagged, String(localized: .libraryUntagged)),
+            (.unavailable, String(localized: "library.unavailable", defaultValue: "Unavailable Videos")),
+            (.duplicates, String(localized: "library.duplicates", defaultValue: "Duplicate Videos")),
+        ]
+        return presets.filter { isPresetVisible($0.0) }.map {
+            LibrarySearchDestination(target: .filter($0.0), title: $0.1)
+        } + collections.sorted { $0.sortOrder < $1.sortOrder }.map { collection in
+            LibrarySearchDestination(
+                target: collection.kind == .manual ? .filter(.collection(collection.id)) : .smartCollection(id: collection.id),
+                title: collection.name
+            )
+        }
+    }
+
+    private func searchSuggestionGroups(_ suggestions: LibrarySearchSuggestions) -> [LibrarySearchSuggestionsController.Group] {
+        let isFieldEmpty = temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return [
+            .init(
+                title: isFieldEmpty ? String(localized: "search.group.recent", defaultValue: "Recent Searches") : nil,
+                items: suggestions.top.map(searchSuggestionItem)
+            ),
+            .init(title: String(localized: "search.group.tags", defaultValue: "Tags"), items: suggestions.tags.map(searchSuggestionItem)),
+            .init(title: String(localized: "search.group.goTo", defaultValue: "Go To"), items: suggestions.destinations.map(searchSuggestionItem)),
+        ]
+    }
+
+    private func searchSuggestionItem(_ suggestion: LibrarySearchSuggestion) -> LibrarySearchSuggestionsController.Item {
+        let symbol = { (name: String) in NSImage(systemSymbolName: name, accessibilityDescription: nil) }
+        switch suggestion.action {
+        case .clearRecentSearches:
+            return .init(
+                suggestion: suggestion,
+                title: String(localized: "search.clearRecent", defaultValue: "Clear Recent Searches"),
+                image: symbol("xmark.circle"),
+                tint: nil,
+                showsCount: false
+            )
+        case .filename:
+            return .init(
+                suggestion: suggestion,
+                title: String(localized: "filter.filenameContains", defaultValue: "Filename contains “\(suggestion.remainingText)”"),
+                image: symbol("magnifyingglass"),
+                tint: nil
+            )
+        case let .tags(included, excluded):
+            let parts = included.map { searchTagTitle($0, isExcluded: false) } + excluded.map { searchTagTitle($0, isExcluded: true) }
+            return .init(
+                suggestion: suggestion,
+                title: ListFormatter.localizedString(byJoining: parts),
+                image: symbol("tag"),
+                tint: nil
+            )
+        case let .tag(tagID, isExcluded):
+            let color = tags.first { $0.id == tagID }?.color.flatMap(TagColor.init(rawValue:))
+            return .init(
+                suggestion: suggestion,
+                title: searchTagTitle(tagID, isExcluded: isExcluded),
+                image: symbol(isExcluded ? "tag.slash" : "tag"),
+                tint: color?.color
+            )
+        case let .goTo(destination):
+            let name: String = switch destination.target {
+            case .filter(.all): "film"
+            case .filter(.recent): "clock"
+            case .filter(.untagged): "tag.slash"
+            case .filter(.unavailable): "externaldrive.badge.xmark"
+            case .filter(.duplicates): "square.on.square"
+            case .filter: "rectangle.stack"
+            case .smartCollection: "line.3.horizontal.decrease.circle"
+            }
+            return .init(suggestion: suggestion, title: destination.title, image: symbol(name), tint: nil)
+        }
+    }
+
+    /// A tag as the sidebar nests it, such as "Travel › Beach".
+    private func searchTagTitle(_ tagID: String, isExcluded: Bool) -> String {
+        var names: [String] = []
+        var next = tags.first { $0.id == tagID }
+        while let tag = next, names.count < 32 {
+            names.insert(tag.name, at: 0)
+            next = tag.parentID.flatMap { parentID in tags.first { $0.id == parentID } }
+        }
+        let path = names.joined(separator: " › ")
+        return isExcluded
+            ? String(localized: "search.tag.exclude", defaultValue: "Not tagged “\(path)”")
+            : String(localized: "search.tag.include", defaultValue: "Tagged “\(path)”")
     }
 }

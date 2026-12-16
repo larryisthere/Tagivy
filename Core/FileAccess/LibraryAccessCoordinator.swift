@@ -1464,6 +1464,28 @@ final class LibraryAccessCoordinator {
         )
     }
 
+    /// How many videos each query lists; nil where counting failed.
+    func countVideos(_ queries: [LibraryQueryRequest]) async -> [Int?] {
+        var counts: [Int?] = []
+        for query in queries {
+            // Words typed since make these counts moot.
+            guard Task.isCancelled == false else {
+                counts.append(nil)
+                continue
+            }
+            guard query.baseFilter != .unavailable else {
+                // Which videos are unavailable is known only here, as Unavailable Videos lists them.
+                let rows = try? await database.fetchVideoAvailability(libraryID: LibraryRecord.primaryID, query: query)
+                counts.append(rows.map { rows in
+                    rows.filter { presentedAvailabilityChange(forVideoID: $0.id) != nil || $0.isRecordedAvailable == false }.count
+                })
+                continue
+            }
+            counts.append(try? await database.countVideos(libraryID: LibraryRecord.primaryID, query: query))
+        }
+        return counts
+    }
+
     func createSmartCollection(
         name: String,
         rule: LibraryQueryRule,
@@ -4329,17 +4351,22 @@ final class LibraryAccessCoordinator {
     }
 
     private func presentedVideo(_ video: VideoRecord) -> VideoRecord {
+        if let change = presentedAvailabilityChange(forVideoID: video.id) {
+            return video.withAvailability(change.availability, unavailableReason: change.reason)
+        }
         let cloud = cloudPlaceholderURLs[video.id] != nil
-        if !cloud, relocationConflictVideoIDs.contains(video.id) {
-            return video.withAvailability(.unavailable, unavailableReason: .missingFromKnownLocation)
-        }
-        if !cloud, accessLostSourceNameByVideoID[video.id] != nil {
-            return video.withAvailability(.unavailable, unavailableReason: .accessLost)
-        }
-        if !cloud, offlineSourceNameByVideoID[video.id] != nil {
-            return video.withAvailability(.offline)
-        }
         return cloud ? video.withAvailability(video.availability, isCloudPlaceholder: true) : video
+    }
+
+    /// What this session found out about a video's file since the library recorded it, if anything.
+    private func presentedAvailabilityChange(
+        forVideoID id: String
+    ) -> (availability: VideoRecord.Availability, reason: VideoRecord.UnavailableReason?)? {
+        guard cloudPlaceholderURLs[id] == nil else { return nil }
+        if relocationConflictVideoIDs.contains(id) { return (.unavailable, .missingFromKnownLocation) }
+        if accessLostSourceNameByVideoID[id] != nil { return (.unavailable, .accessLost) }
+        if offlineSourceNameByVideoID[id] != nil { return (.offline, nil) }
+        return nil
     }
 }
 
