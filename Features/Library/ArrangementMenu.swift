@@ -22,28 +22,21 @@ struct ArrangementMenuState: Equatable {
 }
 
 /// View > Sort By and View > Group By, which the rule bar's Add Sort and Add Grouping also show.
-/// Like Finder's, Sort By has ⌃⌥⌘1… and Group By has ⌃⌘1…, with ⌃⌘0 for no grouping.
+/// They have no default shortcuts; each choice can get one in Settings > Shortcuts.
 @MainActor
 enum ArrangementMenu {
     static let sortKeys: [LibraryVideoSortKey] = [
         .collectionOrder, .filename, .added, .created, .modified, .duration, .fileSize, .resolution,
     ]
 
-    static func sortItems(target: AnyObject?, includesShortcuts: Bool) -> [NSMenuItem] {
+    static func sortItems(target: AnyObject?) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
-        var number = 1
         for key in sortKeys {
             let item = NSMenuItem(
                 title: key.title,
                 action: #selector(MainMenuActions.sortVideosBy(_:)),
                 keyEquivalent: ""
             )
-            // Collection Order exists only in manual collections, so it keeps no number of its own.
-            if includesShortcuts, key != .collectionOrder {
-                item.keyEquivalent = String(number)
-                item.keyEquivalentModifierMask = [.control, .option, .command]
-                number += 1
-            }
             item.target = target
             item.representedObject = ArrangementMenuChoice(key.rawValue)
             items.append(item)
@@ -62,17 +55,14 @@ enum ArrangementMenu {
         return items
     }
 
-    static func groupingItems(target: AnyObject?, includesShortcuts: Bool) -> [NSMenuItem] {
+    static func groupingItems(target: AnyObject?) -> [NSMenuItem] {
         var items: [NSMenuItem] = []
-        for (index, key) in VideoGroupingKey.allCases.enumerated() {
+        for key in VideoGroupingKey.allCases {
             let item = NSMenuItem(
                 title: key.title,
                 action: #selector(MainMenuActions.groupVideosBy(_:)),
-                keyEquivalent: includesShortcuts ? String(index) : ""
+                keyEquivalent: ""
             )
-            if includesShortcuts {
-                item.keyEquivalentModifierMask = [.control, .command]
-            }
             item.target = target
             item.representedObject = ArrangementMenuChoice(key.rawValue)
             items.append(item)

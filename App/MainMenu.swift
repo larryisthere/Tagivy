@@ -447,11 +447,11 @@ enum MainMenu {
         menu.addItem(.separator())
         menu.addItem(submenuItem(
             String(localized: "menu.view.sortBy", defaultValue: "Sort By"),
-            ArrangementMenu.sortItems(target: target, includesShortcuts: true)
+            ArrangementMenu.sortItems(target: target)
         ))
         menu.addItem(submenuItem(
             String(localized: "menu.view.groupBy", defaultValue: "Group By"),
-            ArrangementMenu.groupingItems(target: target, includesShortcuts: true)
+            ArrangementMenu.groupingItems(target: target)
         ))
         menu.addItem(item(
             String(localized: "menu.view.expandAllGroups", defaultValue: "Expand All Groups"),

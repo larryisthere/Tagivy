@@ -26,24 +26,21 @@ final class ArrangementMenuTests: XCTestCase {
         ArrangementMenuState(sort: sort, defaultSort: defaultSort, grouping: grouping)
     }
 
-    // As in Finder: Sort By ⌃⌥⌘1…, Group By ⌃⌘1…, and ⌃⌘0 for no grouping.
-    func testViewMenuSortsAndGroupsWithFinderShortcuts() throws {
+    // Sort By and Group By have no default shortcuts, so they take no key someone already uses.
+    func testViewMenuSortsAndGroupsWithoutDefaultShortcuts() throws {
         let sortBy = try viewSubmenu(String(localized: "menu.view.sortBy", defaultValue: "Sort By"))
-        let sortShortcuts = sortBy.items.filter { $0.action == #selector(MainMenuActions.sortVideosBy(_:)) }.map {
-            "\(($0.representedObject as? ArrangementMenuChoice)?.rawValue ?? "") \($0.keyEquivalent)"
-        }
-        XCTAssertEqual(sortShortcuts, [
-            "collectionOrder ", "filename 1", "added 2", "created 3", "modified 4", "duration 5", "fileSize 6", "resolution 7",
-        ])
-        let filename = try choice(sortBy.items, #selector(MainMenuActions.sortVideosBy(_:)), "filename")
-        XCTAssertEqual(filename.keyEquivalentModifierMask, [.control, .option, .command])
-
         let groupBy = try viewSubmenu(String(localized: "menu.view.groupBy", defaultValue: "Group By"))
-        let none = try choice(groupBy.items, #selector(MainMenuActions.groupVideosBy(_:)), "none")
-        XCTAssertEqual(none.keyEquivalent, "0")
-        XCTAssertEqual(none.keyEquivalentModifierMask, [.control, .command])
-        let frameRate = try choice(groupBy.items, #selector(MainMenuActions.groupVideosBy(_:)), "frameRate")
-        XCTAssertEqual(frameRate.keyEquivalent, "9")
+        XCTAssertEqual(
+            sortBy.items.filter { $0.action == #selector(MainMenuActions.sortVideosBy(_:)) }
+                .compactMap { ($0.representedObject as? ArrangementMenuChoice)?.rawValue },
+            ArrangementMenu.sortKeys.map(\.rawValue)
+        )
+        XCTAssertEqual(
+            groupBy.items.filter { $0.action == #selector(MainMenuActions.groupVideosBy(_:)) }
+                .compactMap { ($0.representedObject as? ArrangementMenuChoice)?.rawValue },
+            VideoGroupingKey.allCases.map(\.rawValue)
+        )
+        XCTAssertTrue((sortBy.items + groupBy.items).allSatisfy { $0.keyEquivalent.isEmpty })
     }
 
     // Each sort key, grouping and order is its own command in Settings > Shortcuts.
@@ -66,7 +63,7 @@ final class ArrangementMenuTests: XCTestCase {
     }
 
     func testAnotherSortKeyStartsInItsUsualOrderAndTheSameKeyKeepsItsOrder() throws {
-        let items = ArrangementMenu.sortItems(target: nil, includesShortcuts: false)
+        let items = ArrangementMenu.sortItems(target: nil)
         let added = try choice(items, #selector(MainMenuActions.sortVideosBy(_:)), "added")
         let duration = try choice(items, #selector(MainMenuActions.sortVideosBy(_:)), "duration")
         let descending = try choice(items, #selector(MainMenuActions.setVideoSortDirection(_:)), "descending")
@@ -79,7 +76,7 @@ final class ArrangementMenuTests: XCTestCase {
     }
 
     func testSortItemsFollowTheView() throws {
-        let items = ArrangementMenu.sortItems(target: nil, includesShortcuts: false)
+        let items = ArrangementMenu.sortItems(target: nil)
         let filename = try choice(items, #selector(MainMenuActions.sortVideosBy(_:)), "filename")
         let collectionOrder = try choice(items, #selector(MainMenuActions.sortVideosBy(_:)), "collectionOrder")
         let ascending = try choice(items, #selector(MainMenuActions.setVideoSortDirection(_:)), "ascending")
@@ -101,7 +98,7 @@ final class ArrangementMenuTests: XCTestCase {
     }
 
     func testGroupingOrderAppliesOnlyToGroupingsThatHaveOne() throws {
-        let items = ArrangementMenu.groupingItems(target: nil, includesShortcuts: false)
+        let items = ArrangementMenu.groupingItems(target: nil)
         let codec = try choice(items, #selector(MainMenuActions.groupVideosBy(_:)), "codec")
         let descending = try choice(items, #selector(MainMenuActions.setVideoGroupingDirection(_:)), "descending")
 

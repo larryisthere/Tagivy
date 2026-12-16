@@ -605,12 +605,12 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
 
     /// The same items as View > Sort By, so the menu bar and the rule bar sort alike.
     @objc private func showSortMenu(_ sender: NSButton) {
-        popUpArrangementMenu(ArrangementMenu.sortItems(target: self, includesShortcuts: false), under: sender)
+        popUpArrangementMenu(ArrangementMenu.sortItems(target: self), under: sender)
     }
 
     /// The same items as View > Group By.
     @objc private func showGroupingMenu(_ sender: NSButton) {
-        popUpArrangementMenu(ArrangementMenu.groupingItems(target: self, includesShortcuts: false), under: sender)
+        popUpArrangementMenu(ArrangementMenu.groupingItems(target: self), under: sender)
     }
 
     private func popUpArrangementMenu(_ items: [NSMenuItem], under button: NSButton) {
