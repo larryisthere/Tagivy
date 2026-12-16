@@ -363,7 +363,7 @@ final class GridReflowTests: XCTestCase {
                 let point = NSPoint(x: cell.midX, y: cell.minY + 12 + CGFloat(row) * cell.width * 0.04)
                 let hit = contentView.hitTest(contentView.convert(point, from: collection))
                 if hit?.isDescendant(of: item.view) != true || collection.indexPathForItem(at: point) != path {
-                    deadPoints.append("\(path.item)@\(Int(point.y)) hit \(hit.map { String(describing: type(of: $0)) } ?? "nil")")
+                    deadPoints.append("\(path.item)@\(Int(point.y)) hit \(hit.map { "\(type(of: $0)) hidden=\($0.isHiddenOrHasHiddenAncestor) alpha=\($0.alphaValue)" } ?? "nil")")
                 }
             }
         }

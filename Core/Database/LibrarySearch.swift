@@ -348,3 +348,26 @@ extension LibraryQueryRule {
         return copy
     }
 }
+
+/// What the last search added to the conditions, so the next search starts without it. Conditions
+/// changed by hand since then belong to whoever changed them and stay.
+struct LastSearchConditions: Equatable {
+    private var before: LibraryQueryRule?
+    private var after: LibraryQueryRule?
+
+    /// The conditions a new search starts from: the current ones without what the last search added,
+    /// keeping the current sort.
+    func ruleForNewSearch(from current: LibraryQueryRule) -> LibraryQueryRule {
+        guard let before, var after else { return current }
+        after.sort = current.sort
+        guard after.normalized() == current.normalized() else { return current }
+        var start = before
+        start.sort = current.sort
+        return start.normalized()
+    }
+
+    mutating func searchEnded(startedFrom start: LibraryQueryRule, endedWith end: LibraryQueryRule) {
+        before = start
+        after = end
+    }
+}

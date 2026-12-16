@@ -143,6 +143,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     /// The videos selected when the search list opened. Previews narrow the grid's selection to what they
     /// show; it comes back once the grid shows the chosen result.
     private var selectionBeforeSearch: [String]?
+    /// The conditions the search being typed started from, until the field gives up the keyboard.
+    private var searchStartRule: LibraryQueryRule?
+    private var lastSearchConditions = LastSearchConditions()
     private var restoresSelectionAtGeneration: Int?
     private var shownQueryGeneration = 0
     /// How many videos each query lists, for the search suggestions.
@@ -1906,6 +1909,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             return
         }
         temporaryFilenameSearch = sender.stringValue
+        beginSearchIfNeeded()
         refreshRuleBar()
         updateSearchSuggestions()
         applyCurrentQuery(debounce: true)
@@ -2252,6 +2256,10 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         }
     }
 
+    private var isVideoGridFocused: Bool {
+        (view.window?.firstResponder as? NSView)?.isDescendant(of: videoGridViewController.view) == true
+    }
+
     private var isEditingSearch: Bool {
         guard let editor = view.window?.firstResponder as? NSText else { return false }
         return editor.delegate === searchField
@@ -2303,6 +2311,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             MainActor.assumeIsolated {
                 guard let self else { return }
                 self.updateSearchToolbarItem()
+                if self.isEditingSearch == false, window.firstResponder !== self.searchField { self.endSearch() }
                 if self.isEditingSearch {
                     // A click into the field opens the list too, with recent searches when it is empty.
                     if self.searchSuggestions.isShown == false { self.updateSearchSuggestions(highlightsFirst: false) }
@@ -2368,6 +2377,29 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         searchSuggestions.hide()
     }
 
+    /// A new search replaces what the last one added, rather than narrowing it further.
+    private func beginSearchIfNeeded() {
+        guard searchStartRule == nil else { return }
+        let start = lastSearchConditions.ruleForNewSearch(from: currentRule)
+        if start != currentRule {
+            currentRule = start
+            refreshRuleBar()
+        }
+        searchStartRule = start
+    }
+
+    private func endSearch() {
+        guard let start = searchStartRule else { return }
+        searchStartRule = nil
+        lastSearchConditions.searchEnded(startedFrom: start, endedWith: currentRule)
+    }
+
+    /// The conditions a suggestion adds to: those of the search being typed, or before anything is
+    /// typed, those the next search will start from.
+    private var searchBaseRule: LibraryQueryRule {
+        searchStartRule == nil ? lastSearchConditions.ruleForNewSearch(from: currentRule) : currentRule
+    }
+
     private func endSearchSelectionKeeping() {
         guard selectionBeforeSearch != nil else { return }
         restoresSelectionAtGeneration = filterQueryGenerations.latest
@@ -2384,6 +2416,10 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             videoGridViewController.setSelectedVideoIDs(selectionBeforeSearch)
             self.selectionBeforeSearch = nil
             restoresSelectionAtGeneration = nil
+            // None of them is in the result: the grid that has the keyboard starts again at its first video.
+            if videoGridViewController.selectedVideos().isEmpty, isVideoGridFocused {
+                videoGridViewController.focusGrid()
+            }
         }
     }
 
@@ -2431,6 +2467,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             }
         }
         searchPreview = nil
+        if case .clearRecentSearches = suggestion.action {} else { beginSearchIfNeeded() }
         switch suggestion.action {
         case .clearRecentSearches:
             recentSearches.clear()
@@ -2494,22 +2531,23 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     /// What the grid would show if the suggestion were chosen.
     private func searchRequest(for suggestion: LibrarySearchSuggestion) -> LibraryQueryRequest {
         let baseFilter = selectedCollection == nil ? currentBaseFilter : .all
+        let rule = searchBaseRule
         switch suggestion.action {
         case .filename:
-            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: suggestion.remainingText, rule: currentRule)
+            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: suggestion.remainingText, rule: rule)
         case .clearRecentSearches:
-            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: temporaryFilenameSearch, rule: currentRule)
+            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: temporaryFilenameSearch, rule: rule)
         case let .tags(included, excluded):
             return LibraryQueryRequest(
                 baseFilter: baseFilter,
                 temporaryFilenameSearch: suggestion.remainingText,
-                rule: Self.rule(currentRule, adding: included, excluding: excluded)
+                rule: Self.rule(rule, adding: included, excluding: excluded)
             )
         case let .tag(tagID, isExcluded):
             return LibraryQueryRequest(
                 baseFilter: baseFilter,
                 temporaryFilenameSearch: suggestion.remainingText,
-                rule: currentRule.addingSearchTag(tagID, isExcluded: isExcluded)
+                rule: rule.addingSearchTag(tagID, isExcluded: isExcluded)
             )
         case let .goTo(destination):
             switch destination.target {
@@ -2517,7 +2555,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
                 return LibraryQueryRequest(
                     baseFilter: filter,
                     temporaryFilenameSearch: suggestion.remainingText,
-                    rule: selectedCollection == nil ? currentRule : LibraryQueryRule()
+                    rule: selectedCollection == nil ? rule : LibraryQueryRule()
                 )
             case let .smartCollection(id):
                 let rule = collections.first { $0.id == id }?.rule ?? LibraryQueryRule()

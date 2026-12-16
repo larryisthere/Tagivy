@@ -2498,7 +2498,8 @@ private final class VideoGroupHeaderView: NSView {
     /// Clicks anywhere in the row reach the row itself, as with a group header in Finder's list view,
     /// except on its Merge button.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard frame.contains(point) else { return nil }
+        // A header the grid keeps hidden for reuse, where a group was, is no longer there.
+        guard super.hitTest(point) != nil else { return nil }
         if mergeButton.isHidden == false, mergeButton.frame.contains(convert(point, from: superview)) {
             return mergeButton
         }
