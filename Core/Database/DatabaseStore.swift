@@ -5141,8 +5141,9 @@ actor DatabaseStore {
         )
     }
 
-    /// How many files of the video are known to exist, counting a file reached through two sources
-    /// once and leaving out ones confirmed gone. Read as column 19 by `videoRecord(from:)`.
+    /// How many files of the video the library knows of, counting a file reached through two
+    /// sources once. Ones confirmed gone still count until they are removed, so they stay listed in
+    /// Details and marked in the grid. Read as column 19 by `videoRecord(from:)`.
     private static let copyCountColumn = """
         (SELECT COUNT(DISTINCT CASE
                     WHEN copies.volume_identifier IS NOT NULL AND copies.file_resource_identifier IS NOT NULL
@@ -5150,8 +5151,7 @@ actor DatabaseStore {
                     ELSE COALESCE(copies.last_known_path, copies.source_id || '/' || copies.relative_path)
                 END)
          FROM video_locations AS copies
-         WHERE copies.video_id = videos.id
-           AND (copies.is_available = 1 OR copies.requires_recovery_verification = 1))
+         WHERE copies.video_id = videos.id)
         """
 
 }

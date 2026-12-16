@@ -3498,7 +3498,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         refreshPictureAspect()
         filenameLabel.stringValue = video.filename
         thumbnailView.setDuration(video.duration, fallback: video.fileExtension.uppercased())
-        thumbnailView.setCopyCount(video.copyCount)
+        thumbnailView.setCopyCount(video.copyCount, missing: video.missingCopyCount)
     }
 
     func setShowsFileNames(_ showsFileNames: Bool) {
@@ -3628,14 +3628,21 @@ private final class VideoThumbnailView: NSView {
         }
     }
 
-    /// Marks a video the library has more than one file of.
-    func setCopyCount(_ count: Int) {
+    /// Marks a video the library has more than one file of, in orange when some of them can't be
+    /// found, as Details marks those copies.
+    func setCopyCount(_ count: Int, missing: Int) {
         copiesIcon.isHidden = count < 2
         guard count > 1 else { return }
-        let label = String(
-            format: String(localized: "grid.copies", defaultValue: "%lld Copies"),
-            count
-        )
+        let label = missing > 0
+            ? String(
+                format: String(localized: "grid.copiesMissing", defaultValue: "%1$lld Copies, %2$lld Can’t Be Found"),
+                count, missing
+            )
+            : String(
+                format: String(localized: "grid.copies", defaultValue: "%lld Copies"),
+                count
+            )
+        copiesIcon.contentTintColor = missing > 0 ? .systemOrange : .white
         copiesIcon.toolTip = label
         copiesIcon.setAccessibilityLabel(label)
     }
