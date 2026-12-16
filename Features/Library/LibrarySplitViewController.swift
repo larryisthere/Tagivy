@@ -136,6 +136,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var searchFocusObservation: NSKeyValueObservation?
     private var searchResignKeyObserver: NSObjectProtocol?
     private let recentSearches = LibraryRecentSearchStore()
+    /// Counts requests to show the search field, so a close queued before one of them is dropped.
+    private var searchFieldShowGeneration = 0
     /// The videos selected when the search list opened. Previews narrow the grid's selection to what they
     /// show; it comes back once the grid shows the chosen result.
     private var selectionBeforeSearch: [String]?
@@ -376,19 +378,23 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     var canFocusFilenameSearch: Bool { true }
 
     func focusFilenameSearch() {
+        focusFilenameSearch(attemptsLeft: 5)
+    }
+
+    private func focusFilenameSearch(attemptsLeft: Int) {
         guard canFocusFilenameSearch else { return }
         if let toolbar = view.window?.toolbar, toolbar.isVisible == false { toolbar.isVisible = true }
         showsSearchField(true)
+        if searchField.window == nil { view.window?.layoutIfNeeded() }
         guard searchField.window != nil else {
-            // The toolbar puts the field in the window on its next layout.
-            DispatchQueue.main.async { [weak self] in
-                guard let self else { return }
-                guard self.searchField.window != nil else {
-                    self.updateSearchToolbarItem()
-                    NSSound.beep()
-                    return
-                }
-                self.focusFilenameSearch()
+            // A toolbar that was hidden puts the field in the window over its next layouts.
+            guard attemptsLeft > 0 else {
+                updateSearchToolbarItem()
+                NSSound.beep()
+                return
+            }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
+                self?.focusFilenameSearch(attemptsLeft: attemptsLeft - 1)
             }
             return
         }
@@ -2310,15 +2316,18 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             return
         }
         // Focus can pass through the field itself on its way to the field editor: close it only once
-        // focus has settled elsewhere.
+        // focus has settled elsewhere, and only if nothing opened it since.
+        let generation = searchFieldShowGeneration
         DispatchQueue.main.async { [weak self] in
-            guard let self, self.isEditingSearch == false, self.view.window?.firstResponder !== self.searchField,
+            guard let self, self.searchFieldShowGeneration == generation, self.isEditingSearch == false,
+                  self.view.window?.firstResponder !== self.searchField,
                   self.searchField.stringValue.isEmpty else { return }
             self.showsSearchField(false)
         }
     }
 
     private func showsSearchField(_ showsField: Bool) {
+        if showsField { searchFieldShowGeneration &+= 1 }
         guard let item = searchToolbarItem else { return }
         let view: NSView = showsField ? searchField : searchButton
         if item.view !== view { item.view = view }
