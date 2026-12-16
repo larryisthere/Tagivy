@@ -131,5 +131,15 @@ final class LibrarySearchTests: XCTestCase {
         let anyOf = LibraryQueryRule(conditions: [.tags(operator: .any, tagIDs: ["a", "m"])])
         XCTAssertEqual(anyOf.addingSearchTag("a", isExcluded: false).conditions, anyOf.conditions)
         XCTAssertEqual(anyOf.addingSearchTag("a", isExcluded: true).conditions, [.tags(operator: .any, tagIDs: ["m"])])
+        // Tags offered together beside a required any-tag condition leave it as it is.
+        let anyRequired = LibraryQueryRule(requiredConditions: [.tags(operator: .any, tagIDs: ["drone", "sunset"])])
+        XCTAssertEqual(
+            anyRequired.addingSearchTag("drone", isExcluded: false, joiningAny: false)
+                .addingSearchTag("beach", isExcluded: false, joiningAny: false).requiredConditions,
+            [.tags(operator: .any, tagIDs: ["drone", "sunset"]), .tags(operator: .all, tagIDs: ["drone", "beach"])]
+        )
+        // Where any condition may match, one that needs the excluded tag goes whole.
+        let matchesAny = LibraryQueryRule(matchMode: .any, conditions: [.tags(operator: .all, tagIDs: ["a", "b"]), .untagged])
+        XCTAssertEqual(matchesAny.addingSearchTag("a", isExcluded: true).conditions, [.untagged])
     }
 }

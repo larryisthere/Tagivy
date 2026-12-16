@@ -225,31 +225,34 @@ struct LibrarySearchSuggestions: Equatable, Sendable {
 }
 
 extension LibraryQueryRule {
-    /// The rule with a tag chosen in the search: kept with the tags already required, or already excluded,
-    /// and taken out of every other tag condition so the filters never contradict each other.
+    /// The rule with a tag chosen in the search: kept with the tags already required, or already excluded.
+    /// Tag conditions that would contradict it give the tag up; in a rule that matches any of its
+    /// conditions, such a condition goes whole, since without the tag it would match more videos, not fewer.
     /// `joiningAny` false keeps it out of a condition that matches any of its tags.
     func addingSearchTag(_ tagID: String, isExcluded: Bool, joiningAny: Bool = true) -> LibraryQueryRule {
         var copy = self
-        let removingTag = { (conditions: [LibraryFilterCondition]) in
-            conditions.compactMap { condition -> LibraryFilterCondition? in
-                guard case let .tags(tagOperator, tagIDs) = condition else { return condition }
+        let contradicts: (LibraryTagConditionOperator) -> Bool = isExcluded ? { $0 != .exclude } : { $0 == .exclude }
+        func resolvingContradictions(_ conditions: [LibraryFilterCondition], dropsWhole: Bool) -> [LibraryFilterCondition] {
+            conditions.compactMap { condition in
+                guard case let .tags(tagOperator, tagIDs) = condition, tagIDs.contains(tagID),
+                      contradicts(tagOperator) else { return condition }
                 let others = tagIDs.filter { $0 != tagID }
-                return others.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: others)
+                return dropsWhole || others.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: others)
             }
         }
-        copy.requiredConditions = removingTag(copy.requiredConditions)
-        // Conditions from Add Filter Condition lose the tag only where they would contradict it: a required
-        // tag leaves an exclusion, an excluded one leaves the conditions that want it.
-        let contradicts: (LibraryTagConditionOperator) -> Bool = isExcluded ? { $0 != .exclude } : { $0 == .exclude }
-        copy.conditions = copy.conditions.compactMap { condition in
-            guard case let .tags(tagOperator, tagIDs) = condition, contradicts(tagOperator) else { return condition }
-            let others = tagIDs.filter { $0 != tagID }
-            return others.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: others)
-        }
+        copy.requiredConditions = resolvingContradictions(copy.requiredConditions, dropsWhole: false)
+        copy.conditions = resolvingContradictions(copy.conditions, dropsWhole: matchMode == .any)
         if isExcluded { copy.requiredTagIDs.removeAll { $0 == tagID } }
+
         let joins: (LibraryTagConditionOperator) -> Bool = isExcluded
             ? { $0 == .exclude }
             : { $0 == .all || (joiningAny && $0 == .any) }
+        let isAlreadyThere = (isExcluded == false && copy.requiredTagIDs.contains(tagID))
+            || copy.requiredConditions.contains { condition in
+                guard case let .tags(tagOperator, tagIDs) = condition else { return false }
+                return joins(tagOperator) && tagIDs.contains(tagID)
+            }
+        guard isAlreadyThere == false else { return copy }
         if let index = copy.requiredConditions.firstIndex(where: { condition in
             guard case let .tags(tagOperator, _) = condition else { return false }
             return joins(tagOperator)

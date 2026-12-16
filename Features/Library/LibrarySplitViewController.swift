@@ -268,7 +268,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             self?.videoGridViewController.selectAllVisibleVideosAndFocus()
         }
         inspectorViewController.onReleaseFocus = { [weak self] in
-            self?.videoGridViewController.focusGrid()
+            self?.focusVideoGrid()
         }
         inspectorViewController.onVideoRemoved = { [weak self] count in
             self?.videoGridViewController.showVideoRemovalUndo(videoCount: count)
@@ -2171,8 +2171,9 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         case #selector(NSResponder.cancelOperation(_:)):
             // Escape clears the words first, then gives the keyboard back to the videos, which keep their selection.
             if temporaryFilenameSearch.isEmpty == false {
-                searchSuggestions.hide()
+                // The cleared query starts first, so the selection comes back once all videos show again.
                 setTemporaryFilenameSearch("")
+                searchSuggestions.hide()
             } else {
                 searchSuggestions.hide()
                 focusVideoGrid()
@@ -2219,6 +2220,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         searchFocusObservation = window.observe(\.firstResponder) { [weak self] _, _ in
             MainActor.assumeIsolated {
                 guard let self, self.isEditingSearch == false, self.searchSuggestions.isShown else { return }
+                // A click elsewhere, such as on a video, makes its own selection.
+                self.selectionBeforeSearch = nil
                 self.searchSuggestions.hide()
             }
         }
@@ -2278,12 +2281,12 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         case let .tag(tagID, isExcluded):
             currentRule = currentRule.addingSearchTag(tagID, isExcluded: isExcluded || excludingTag)
         case let .goTo(destination):
-            searchSuggestions.hide()
-            if case .filter = destination.target {
-                setTemporaryFilenameSearch(suggestion.remainingText, applyQuery: false)
-            }
+            // A smart collection opens without search words, also when it is the one already open.
+            let isSmartCollection = if case .smartCollection = destination.target { true } else { false }
+            setTemporaryFilenameSearch(isSmartCollection ? "" : suggestion.remainingText, applyQuery: false)
             // The grid shows the place previewed: if it is already open, or leaving is cancelled, show the current one again.
             applyCurrentQuery()
+            searchSuggestions.hide()
             switch destination.target {
             case let .filter(filter):
                 requestNavigation(to: .filter(filter))
