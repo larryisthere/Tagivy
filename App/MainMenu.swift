@@ -20,6 +20,10 @@ import AppKit
     func undoLastMutation()
     func focusFilenameSearch()
     func presentAddFilterMenu()
+    func presentAddSortMenu()
+    func presentAddGroupingMenu()
+    func changeTagRelationship()
+    func clearSearchFiltersAndSort()
 
     func openSelectedVideos()
     func quickLookSelectedVideos()
@@ -292,6 +296,27 @@ enum MainMenu {
             String(localized: "menu.addFilterCondition", defaultValue: "Add Filter Condition"),
             #selector(MainMenuActions.presentAddFilterMenu),
             "f", [.command, .shift],
+            target: target
+        ))
+        // The rest of the rule bar's controls have no default shortcut; Settings > Shortcuts can give them one.
+        menu.addItem(item(
+            String(localized: "filter.addSort", defaultValue: "Add Sort"),
+            #selector(MainMenuActions.presentAddSortMenu),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "grouping.add", defaultValue: "Add Grouping"),
+            #selector(MainMenuActions.presentAddGroupingMenu),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.changeTagRelationship", defaultValue: "Change Tag Relationship"),
+            #selector(MainMenuActions.changeTagRelationship),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.clearSearchFiltersAndSort", defaultValue: "Clear Search, Filters, and Sort"),
+            #selector(MainMenuActions.clearSearchFiltersAndSort),
             target: target
         ))
         return menu

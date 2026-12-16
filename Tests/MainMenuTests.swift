@@ -82,6 +82,22 @@ final class MainMenuTests: XCTestCase {
         XCTAssertEqual(filenameItem.keyEquivalent, "")
     }
 
+    // The filter bar's other controls follow Add Filter Condition in the Edit menu without a shortcut,
+    // so Settings > Shortcuts can give them one without taking a key from another command.
+    func testFilterBarControlsFollowAddFilterConditionWithoutShortcuts() throws {
+        let menu = MainMenu.make(target: nil, includesCheckForUpdates: false)
+        let editItems = try XCTUnwrap(menu.items[2].submenu).items
+        let addFilterIndex = try XCTUnwrap(editItems.firstIndex { $0.action == #selector(MainMenuActions.presentAddFilterMenu) })
+        let following = editItems[(addFilterIndex + 1)...].prefix(4)
+        XCTAssertEqual(following.map(\.action), [
+            #selector(MainMenuActions.presentAddSortMenu),
+            #selector(MainMenuActions.presentAddGroupingMenu),
+            #selector(MainMenuActions.changeTagRelationship),
+            #selector(MainMenuActions.clearSearchFiltersAndSort),
+        ])
+        XCTAssertTrue(following.allSatisfy { $0.keyEquivalent.isEmpty })
+    }
+
     // A toolbar button's tooltip names the shortcut of the menu command it runs, if it has one.
     func testToolbarToolTipsNameTheCommandShortcut() {
         XCTAssertEqual(

@@ -55,9 +55,19 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     private let chipStack = NSStackView()
     private let actionStack = NSStackView()
     private weak var addFilterButton: NSButton?
+    private weak var sortButton: NSButton?
+    private weak var groupingButton: NSButton?
+    private weak var lastTagOperatorButton: NSButton?
 
     func refreshShortcutHints() {
-        addFilterButton?.toolTip = Self.addFilterToolTip()
+        guard isViewLoaded, activePopover == nil else { return }
+        render()
+    }
+
+    /// The title, with the shortcut of the menu command that does the same, which has none by default.
+    private static func toolTip(_ title: String, action: Selector) -> String {
+        let shortcut = ShortcutHints.text(for: action, default: "")
+        return ToolbarShortcutHint.toolTip(label: title, shortcut: shortcut?.isEmpty == false ? shortcut : nil)
     }
 
     private static func addFilterToolTip() -> String {
@@ -138,6 +148,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     private func render() {
         chipStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         actionStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        sortButton = nil
+        groupingButton = nil
+        lastTagOperatorButton = nil
 
         let heading = NSTextField(labelWithString: context.collection?.name
             ?? String(localized: "filter.heading", defaultValue: "Filter"))
@@ -261,13 +274,15 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             let addSort = chipButton(addSortTitle, style: .add)
             addSort.target = self
             addSort.action = #selector(showSortMenu(_:))
-            addSort.toolTip = addSortTitle
+            addSort.toolTip = Self.toolTip(addSortTitle, action: #selector(MainMenuActions.presentAddSortMenu))
             addSort.setAccessibilityLabel(addSortTitle)
+            sortButton = addSort
             chipStack.addArrangedSubview(addSort)
         } else {
             let sortButton = chipButton(sortLabel())
             sortButton.target = self
             sortButton.action = #selector(showSortMenu(_:))
+            self.sortButton = sortButton
             chipStack.addArrangedSubview(removableChipView(
                 mainButton: sortButton,
                 removeAction: #selector(removeSort)
@@ -287,8 +302,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         )
         groupingButton.target = self
         groupingButton.action = #selector(showGroupingMenu(_:))
-        groupingButton.toolTip = groupingTooltip()
+        groupingButton.toolTip = Self.toolTip(groupingTooltip(), action: #selector(MainMenuActions.presentAddGroupingMenu))
         groupingButton.setAccessibilityLabel(groupingTooltip())
+        self.groupingButton = groupingButton
         if context.grouping.key == .none {
             chipStack.addArrangedSubview(groupingButton)
         } else {
@@ -338,6 +354,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
                 title: clearTitle,
                 action: #selector(clearRules)
             )
+            clear.toolTip = Self.toolTip(clearTitle, action: #selector(MainMenuActions.clearSearchFiltersAndSort))
             clear.isEnabled = context.hasUserAddedConditions
             let saveTitle = String(localized: "action.save", defaultValue: "Save")
             let saveDescription = String(
@@ -424,13 +441,14 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             if let tag { relationship.tag = tag }
             relationship.target = self
             relationship.action = tagOperatorAction
-            relationship.toolTip = String(
-                localized: "filter.changeRelationship",
-                defaultValue: "Change Relationship"
+            relationship.toolTip = Self.toolTip(
+                String(localized: "filter.changeRelationship", defaultValue: "Change Relationship"),
+                action: #selector(MainMenuActions.changeTagRelationship)
             )
             relationship.setAccessibilityRole(.popUpButton)
             relationship.setAccessibilityLabel(tagOperator.chipTitle)
             relationshipButton = relationship
+            lastTagOperatorButton = relationship
             buttonTitle = joinedTagNames(tagIDs)
         }
         let button = chipButton(buttonTitle)
@@ -575,13 +593,42 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     }
 
     func presentAddFilterMenu() {
+        popUpMenu(of: \.addFilterButton) { $0.showAddFilterMenu($1) }
+    }
+
+    func presentAddSortMenu() {
+        popUpMenu(of: \.sortButton) { $0.showSortMenu($1) }
+    }
+
+    func presentAddGroupingMenu() {
+        popUpMenu(of: \.groupingButton) { $0.showGroupingMenu($1) }
+    }
+
+    /// The relationship menu of the last tag condition, the one nearest the rest of the bar's controls.
+    func presentTagRelationshipMenu() {
+        popUpMenu(of: \.lastTagOperatorButton) { _, button in
+            _ = button.sendAction(button.action, to: button.target)
+        }
+    }
+
+    func clearSearchFiltersAndSort() {
+        guard context.collection == nil, context.hasUserAddedConditions else { return }
+        activePopover?.close()
+        onClearRules?()
+    }
+
+    /// Pops up the menu a rule bar button shows, as a click on it would, scrolling the bar to it first.
+    private func popUpMenu(
+        of button: KeyPath<LibraryRuleBarViewController, NSButton?>,
+        _ show: @escaping (LibraryRuleBarViewController, NSButton) -> Void
+    ) {
         loadViewIfNeeded()
         activePopover?.close()
+        // Closing an editor redraws the bar, so find the button once that is done.
         DispatchQueue.main.async { [weak self] in
-            guard let self,
-                  let addFilterButton,
-                  addFilterButton.isEnabled else { return }
-            showAddFilterMenu(addFilterButton)
+            guard let self, let target = self[keyPath: button], target.isEnabled else { return }
+            target.scrollToVisible(target.bounds)
+            show(self, target)
         }
     }
 

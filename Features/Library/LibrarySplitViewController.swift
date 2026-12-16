@@ -431,6 +431,44 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         ruleBarViewController.presentAddFilterMenu()
     }
 
+    /// A smart view such as Recent sorts its own way, so the rule bar offers no sort there.
+    var canAddSort: Bool {
+        canUseRuleCommands && (selectedCollection != nil || currentBaseFilter.presetSort == nil)
+    }
+
+    func presentAddSortMenu() {
+        guard canAddSort else { return }
+        ruleBarViewController.presentAddSortMenu()
+    }
+
+    func presentAddGroupingMenu() {
+        guard canUseRuleCommands else { return }
+        ruleBarViewController.presentAddGroupingMenu()
+    }
+
+    var canChangeTagRelationship: Bool {
+        guard canUseRuleCommands else { return false }
+        return (currentRule.requiredConditions + currentRule.conditions).contains {
+            if case .tags = $0 { return true }
+            return false
+        }
+    }
+
+    func changeTagRelationship() {
+        guard canChangeTagRelationship else { return }
+        ruleBarViewController.presentTagRelationshipMenu()
+    }
+
+    /// The same as the rule bar's clear button, which a smart collection's rule doesn't have.
+    var canClearSearchFiltersAndSort: Bool {
+        canUseRuleCommands && ruleBarContext.collection == nil && ruleBarContext.hasUserAddedConditions
+    }
+
+    func clearSearchFiltersAndSort() {
+        guard canClearSearchFiltersAndSort else { return }
+        ruleBarViewController.clearSearchFiltersAndSort()
+    }
+
     /// What View > Sort By and Group By can choose now, or nil where the rule bar can't be used.
     var arrangementState: ArrangementMenuState? {
         guard canUseRuleCommands else { return nil }
