@@ -2279,15 +2279,16 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             chooseSearchSuggestion(suggestion)
             return true
         case #selector(NSResponder.insertTab(_:)):
-            // Tab adds the highlighted tag and keeps the search going, so more tags or filename words join it.
-            guard searchSuggestions.isShown, let suggestion = searchSuggestions.highlighted else { return false }
-            switch suggestion.action {
-            case .tag, .tags:
-                chooseSearchSuggestion(suggestion, keepsSearching: true)
-                return true
-            case .filename, .goTo, .clearRecentSearches:
-                return false
+            // While the list is open, Tab stays in the search: it adds a highlighted tag and keeps the search
+            // going, so more tags or filename words join it; on other rows it does nothing.
+            guard searchSuggestions.isShown else { return false }
+            if let suggestion = searchSuggestions.highlighted {
+                switch suggestion.action {
+                case .tag, .tags: chooseSearchSuggestion(suggestion, keepsSearching: true)
+                case .filename, .goTo, .clearRecentSearches: break
+                }
             }
+            return true
         case #selector(NSResponder.insertNewlineIgnoringFieldEditor(_:)):
             // Option-Return takes a highlighted tag as one the videos must not have.
             guard let suggestion = searchSuggestions.highlighted else { return true }
