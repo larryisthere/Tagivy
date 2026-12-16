@@ -2191,8 +2191,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         guard searchFocusObservation == nil, let window = view.window else { return }
         searchFocusObservation = window.observe(\.firstResponder) { [weak self] _, _ in
             MainActor.assumeIsolated {
-                guard let self, isEditingSearch == false, searchSuggestions.isShown else { return }
-                searchSuggestions.hide()
+                guard let self, self.isEditingSearch == false, self.searchSuggestions.isShown else { return }
+                self.searchSuggestions.hide()
             }
         }
     }
