@@ -377,11 +377,17 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
 
     func focusFilenameSearch() {
         guard canFocusFilenameSearch else { return }
+        if let toolbar = view.window?.toolbar, toolbar.isVisible == false { toolbar.isVisible = true }
         showsSearchField(true)
         guard searchField.window != nil else {
             // The toolbar puts the field in the window on its next layout.
             DispatchQueue.main.async { [weak self] in
-                guard let self, self.searchField.window != nil else { return }
+                guard let self else { return }
+                guard self.searchField.window != nil else {
+                    self.updateSearchToolbarItem()
+                    NSSound.beep()
+                    return
+                }
                 self.focusFilenameSearch()
             }
             return
@@ -1595,6 +1601,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             return makeContextTitleToolbarItem(identifier: itemIdentifier)
         case Self.searchItemIdentifier:
             let item = NSToolbarItem(itemIdentifier: itemIdentifier)
+            // Search stays in the toolbar while other controls move into the overflow menu.
+            item.visibilityPriority = .high
             item.label = String(localized: .toolbarSearch)
             item.paletteLabel = String(localized: .toolbarSearchVideos)
             searchField.stringValue = isShowingScanResults ? scanSearchText : temporaryFilenameSearch
@@ -1869,6 +1877,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }
 
     @objc private func searchChanged(_ sender: NSSearchField) {
+        updateSearchToolbarItem()
         if isShowingScanResults {
             scanSearchText = sender.stringValue
             scanResultsViewController.setSearchText(scanSearchText)
@@ -2222,16 +2231,15 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     }
 
     private var isEditingSearch: Bool {
-        guard let field = searchField,
-              let editor = view.window?.firstResponder as? NSText else { return false }
-        return editor.delegate === field
+        guard let editor = view.window?.firstResponder as? NSText else { return false }
+        return editor.delegate === searchField
     }
 
     /// Typing highlights the first suggestion. Only opening the field highlights nothing, so nothing is
     /// previewed or chosen until someone types or moves through the list.
     private func updateSearchSuggestions(highlightsFirst: Bool = true) {
-        guard isShowingScanResults == false, isLibraryAvailable, isEditingSearch,
-              let field = searchField else {
+        let field = searchField
+        guard isShowingScanResults == false, isLibraryAvailable, isEditingSearch else {
             searchSuggestions.hide()
             return
         }
@@ -2297,7 +2305,17 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     /// A button until a search is used. The field stays while it has the keyboard or holds words, so a
     /// grid narrowed by typed words always shows them.
     private func updateSearchToolbarItem() {
-        showsSearchField(isEditingSearch || searchField.stringValue.isEmpty == false)
+        if isEditingSearch || view.window?.firstResponder === searchField || searchField.stringValue.isEmpty == false {
+            showsSearchField(true)
+            return
+        }
+        // Focus can pass through the field itself on its way to the field editor: close it only once
+        // focus has settled elsewhere.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.isEditingSearch == false, self.view.window?.firstResponder !== self.searchField,
+                  self.searchField.stringValue.isEmpty else { return }
+            self.showsSearchField(false)
+        }
     }
 
     private func showsSearchField(_ showsField: Bool) {
