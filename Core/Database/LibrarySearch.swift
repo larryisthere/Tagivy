@@ -154,7 +154,14 @@ struct LibrarySearchSuggestions: Equatable, Sendable {
         self.destinations = destinations
     }
 
-    init(text: String, tags tagRecords: [TagRecord], destinations places: [LibrarySearchDestination]) {
+    /// `allowsTag` leaves out a tag choice that would empty the place being browsed, such as excluding
+    /// the tag whose videos are shown.
+    init(
+        text: String,
+        tags tagRecords: [TagRecord],
+        destinations places: [LibrarySearchDestination],
+        allowsTag: (_ tagID: String, _ isExcluded: Bool) -> Bool = { _, _ in true }
+    ) {
         let tagNames = tagRecords.map(\.name)
         let terms = LibrarySearchText.terms(in: text, tagNames: tagNames)
         guard terms.isEmpty == false else { return }
@@ -172,7 +179,7 @@ struct LibrarySearchSuggestions: Equatable, Sendable {
         var suggestedTags = Set<String>()
         for query in queries {
             for tag in Self.ranked(tagRecords, by: \.name, matching: query.text)
-            where suggestedTags.insert(tag.id).inserted {
+            where allowsTag(tag.id, query.isExcluded) && suggestedTags.insert(tag.id).inserted {
                 tagSuggestions.append(LibrarySearchSuggestion(
                     action: .tag(id: tag.id, isExcluded: query.isExcluded),
                     remainingText: remaining(query.used)
@@ -199,7 +206,7 @@ struct LibrarySearchSuggestions: Equatable, Sendable {
             let named = terms.map { term in
                 (term: term, tags: tagRecords.filter { LibrarySearchText.fold($0.name) == LibrarySearchText.fold(term.text) })
             }
-            if named.allSatisfy({ $0.tags.count == 1 }) {
+            if named.allSatisfy({ $0.tags.count == 1 && allowsTag($0.tags[0].id, $0.term.isExcluded) }) {
                 let included = named.filter { $0.term.isExcluded == false }.map { $0.tags[0].id }
                 let excluded = named.filter { $0.term.isExcluded }.map { $0.tags[0].id }
                 top.insert(
@@ -240,7 +247,8 @@ extension LibraryQueryRule {
                 guard case let .tags(tagOperator, tagIDs) = condition, tagIDs.contains(tagID),
                       contradicts(tagOperator) else { return condition }
                 let others = tagIDs.filter { $0 != tagID }
-                return dropsWhole || others.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: others)
+                // Without the tag, "any of" still matches its other tags; other conditions would widen.
+                return (dropsWhole && tagOperator != .any) || others.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: others)
             }
         }
         copy.requiredConditions = resolvingContradictions(copy.requiredConditions, dropsWhole: false)

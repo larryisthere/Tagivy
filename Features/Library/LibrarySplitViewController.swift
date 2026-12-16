@@ -2208,7 +2208,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         let suggestions = LibrarySearchSuggestions(
             text: temporaryFilenameSearch,
             tags: tags,
-            destinations: searchDestinations
+            destinations: searchDestinations,
+            allowsTag: { [unowned self] tagID, isExcluded in searchTagFitsCurrentPlace(tagID, isExcluded: isExcluded) }
         )
         guard suggestions.isEmpty == false else {
             searchSuggestions.hide()
@@ -2248,8 +2249,12 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             return
         }
         selectionBeforeSearch = nil
-        if let suggestion = searchSuggestions.highlighted, suggestion.action != .filename {
-            chooseSearchSuggestion(suggestion)
+        // Going to another place would start a new selection and drop the click's.
+        if let suggestion = searchSuggestions.highlighted {
+            switch suggestion.action {
+            case .tag, .tags: chooseSearchSuggestion(suggestion)
+            case .filename, .goTo: break
+            }
         }
         searchSuggestions.hide()
     }
@@ -2375,6 +2380,30 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
                 let rule = collections.first { $0.id == id }?.rule ?? LibraryQueryRule()
                 return LibraryQueryRequest(baseFilter: .all, temporaryFilenameSearch: "", rule: rule)
             }
+        }
+    }
+
+    /// A tag choice that would leave nothing to show where the grid is: any tag in Untagged, or
+    /// excluding the tag being browsed or a tag above it, whose videos include the browsed tag's.
+    private func searchTagFitsCurrentPlace(_ tagID: String, isExcluded: Bool) -> Bool {
+        guard selectedCollection == nil else { return true }
+        let browsedTagIDs: [String]
+        switch currentBaseFilter {
+        case .untagged: return false
+        case let .tag(id): browsedTagIDs = [id]
+        case let .tags(ids): browsedTagIDs = ids
+        case .all, .recent, .unavailable, .duplicates, .collection: return true
+        }
+        guard isExcluded else { return true }
+        return browsedTagIDs.allSatisfy { browsed in
+            var next: String? = browsed
+            var steps = 0
+            while let id = next, steps < 64 {
+                if id == tagID { return false }
+                next = tags.first { $0.id == id }?.parentID
+                steps += 1
+            }
+            return true
         }
     }
 

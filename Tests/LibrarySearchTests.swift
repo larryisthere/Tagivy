@@ -96,6 +96,14 @@ final class LibrarySearchTests: XCTestCase {
         XCTAssertTrue(suggestions("-").isEmpty)
     }
 
+    func testTagChoicesThePlaceRulesOutAreLeftOut() {
+        let result = LibrarySearchSuggestions(text: "drone -sunset", tags: tags, destinations: []) { tagID, isExcluded in
+            !(tagID == "sunset" && isExcluded)
+        }
+        XCTAssertEqual(result.tags.map(\.action), [.tag(id: "drone", isExcluded: false)])
+        XCTAssertEqual(result.top.map(\.action), [.filename])
+    }
+
     func testWidthAndCaseDoNotMatter() {
         XCTAssertEqual(suggestions("ＤＲＯＮＥ").tags.first?.action, .tag(id: "drone", isExcluded: false))
         XCTAssertEqual(suggestions("海").tags.first?.action, .tag(id: "beach", isExcluded: false))
@@ -142,5 +150,10 @@ final class LibrarySearchTests: XCTestCase {
         // Where any condition may match, one that needs the excluded tag goes whole.
         let matchesAny = LibraryQueryRule(matchMode: .any, conditions: [.tags(operator: .all, tagIDs: ["a", "b"]), .untagged])
         XCTAssertEqual(matchesAny.addingSearchTag("a", isExcluded: true).conditions, [.untagged])
+        let anyOfWhereAnyMatches = LibraryQueryRule(matchMode: .any, conditions: [.tags(operator: .any, tagIDs: ["a", "m"]), .untagged])
+        XCTAssertEqual(
+            anyOfWhereAnyMatches.addingSearchTag("a", isExcluded: true).conditions,
+            [.tags(operator: .any, tagIDs: ["m"]), .untagged]
+        )
     }
 }
