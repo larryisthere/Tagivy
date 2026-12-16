@@ -440,6 +440,29 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         ruleBarViewController.presentAddFilterMenu()
     }
 
+    /// What View > Sort By and Group By can choose now, or nil where the rule bar can't be used.
+    var arrangementState: ArrangementMenuState? {
+        guard canUseRuleCommands else { return nil }
+        let presetSort = selectedCollection == nil ? currentBaseFilter.presetSort : nil
+        return ArrangementMenuState(
+            sort: presetSort == nil ? currentRule.sort : nil,
+            defaultSort: defaultSort,
+            grouping: currentGrouping
+        )
+    }
+
+    func chooseArrangement(_ item: NSMenuItem) {
+        guard let state = arrangementState, ArrangementMenu.validate(item, state: state) else { return }
+        if let sort = ArrangementMenu.sort(choosing: item, from: currentRule.sort) {
+            guard sort != currentRule.sort else { return }
+            currentRule.sort = sort
+            refreshRuleBar()
+            applyCurrentQuery()
+        } else if let grouping = ArrangementMenu.grouping(choosing: item, from: currentGrouping) {
+            applyGrouping(grouping)
+        }
+    }
+
     @available(*, unavailable)
     required init?(coder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
@@ -959,14 +982,17 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             self?.updateCurrentSmartCollection()
         }
         ruleBarViewController.onGroupingChanged = { [weak self] grouping in
-            guard let self else { return }
-            currentGrouping = grouping
-            if isBrowsingRecent == false {
-                grouping.persist()
-            }
-            videoGridViewController.setGrouping(grouping)
-            refreshRuleBar()
+            self?.applyGrouping(grouping)
         }
+    }
+
+    private func applyGrouping(_ grouping: VideoGroupingPreference) {
+        currentGrouping = grouping
+        if isBrowsingRecent == false {
+            grouping.persist()
+        }
+        videoGridViewController.setGrouping(grouping)
+        refreshRuleBar()
     }
 
     private func updateGridEmptyContent() {

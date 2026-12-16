@@ -2,7 +2,7 @@ import Foundation
 import UniformTypeIdentifiers
 
 /// Carries an export choice through `NSMenuItem.representedObject`.
-final class NLEExportMenuChoice: NSObject {
+final class NLEExportMenuChoice: NSObject, ShortcutMenuChoice {
     /// Nil when the scope is read when the item is chosen, such as the current video selection.
     let scope: VideoScope?
     let format: NLEExportFormat
@@ -11,6 +11,8 @@ final class NLEExportMenuChoice: NSObject {
         self.scope = scope
         self.format = format
     }
+
+    var shortcutVariant: String { format.rawValue }
 }
 
 enum NLEExportFormat: String, CaseIterable, Sendable {

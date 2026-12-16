@@ -282,7 +282,7 @@ final class MainMenuTests: XCTestCase {
         XCTAssertEqual(item.keyEquivalent, "")
         let catalog = ShortcutCatalog(defaultMenu: menu)
         XCTAssertTrue(catalog.menuCommands.contains {
-            $0.id == ShortcutCommand.menuID(action: #selector(MainMenuActions.toggleSkimming), exportFormat: nil)
+            $0.id == ShortcutCommand.menuID(action: #selector(MainMenuActions.toggleSkimming), variant: nil)
         })
     }
 

@@ -188,11 +188,17 @@ struct KeyShortcut: Hashable, Sendable {
     }
 }
 
+/// A menu item's represented object that makes it a command of its own among items with the same action.
+protocol ShortcutMenuChoice {
+    var shortcutVariant: String { get }
+}
+
 /// A command that can have a shortcut: a menu item of the main menu, or turning a tag on or off for the
 /// videos selected in the grid.
 struct ShortcutCommand: Equatable {
     enum Kind: Equatable {
-        case menu(action: Selector, exportFormat: NLEExportFormat?)
+        /// The variant tells apart items that share an action, such as each export format or sort key.
+        case menu(action: Selector, variant: String?)
         case tag(id: String)
     }
 
@@ -203,10 +209,15 @@ struct ShortcutCommand: Equatable {
     let defaultShortcut: KeyShortcut?
     let tagColor: TagColor?
 
-    static func menuID(action: Selector, exportFormat: NLEExportFormat?) -> String {
+    static func menuID(action: Selector, variant: String?) -> String {
         var id = "menu." + NSStringFromSelector(action)
-        if let exportFormat { id += "." + exportFormat.rawValue }
+        if let variant { id += "." + variant }
         return id
+    }
+
+    /// The variant of a menu item whose action is shared by several items.
+    static func variant(of item: NSMenuItem) -> String? {
+        (item.representedObject as? ShortcutMenuChoice)?.shortcutVariant
     }
 
     static func tagID(_ tagID: String) -> String { "tag." + tagID }
@@ -298,12 +309,12 @@ struct ShortcutCatalog {
                 if let shortcut = KeyShortcut(menuItem: item) { reserved[shortcut] = item.title }
                 continue
             }
-            let format = (item.representedObject as? NLEExportMenuChoice)?.format
+            let variant = ShortcutCommand.variant(of: item)
             commands.append(ShortcutCommand(
-                id: ShortcutCommand.menuID(action: action, exportFormat: format),
+                id: ShortcutCommand.menuID(action: action, variant: variant),
                 title: title,
                 group: group,
-                kind: .menu(action: action, exportFormat: format),
+                kind: .menu(action: action, variant: variant),
                 defaultShortcut: KeyShortcut(menuItem: item),
                 tagColor: nil
             ))
@@ -418,13 +429,13 @@ struct ShortcutBindings {
     func shortcut(for command: ShortcutCommand) -> KeyShortcut? { shortcuts[command.id] }
 
     func shortcut(forAction action: Selector) -> KeyShortcut? {
-        let id = ShortcutCommand.menuID(action: action, exportFormat: nil)
+        let id = ShortcutCommand.menuID(action: action, variant: nil)
         return commands.first { $0.id == id }.flatMap(shortcut(for:))
     }
 
     /// Whether the menu command still has its default shortcut.
     func usesDefaultShortcut(action: Selector) -> Bool {
-        let id = ShortcutCommand.menuID(action: action, exportFormat: nil)
+        let id = ShortcutCommand.menuID(action: action, variant: nil)
         guard let command = commands.first(where: { $0.id == id }) else { return true }
         return shortcut(for: command) == command.defaultShortcut
     }
@@ -450,8 +461,7 @@ struct ShortcutBindings {
                 apply(to: submenu, menuCommands: menuCommands)
             }
             guard let action = item.action else { continue }
-            let format = (item.representedObject as? NLEExportMenuChoice)?.format
-            let id = ShortcutCommand.menuID(action: action, exportFormat: format)
+            let id = ShortcutCommand.menuID(action: action, variant: ShortcutCommand.variant(of: item))
             guard let command = menuCommands[id] else { continue }
             if item.isHidden, let alias = MainMenu.hiddenAliases[action] {
                 // A second key works while its command keeps its default and no other command uses the key.
