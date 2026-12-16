@@ -378,13 +378,15 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     var canFocusFilenameSearch: Bool { true }
 
     func focusFilenameSearch() {
-        focusFilenameSearch(attemptsLeft: 5)
-    }
-
-    private func focusFilenameSearch(attemptsLeft: Int) {
         guard canFocusFilenameSearch else { return }
         if let toolbar = view.window?.toolbar, toolbar.isVisible == false { toolbar.isVisible = true }
+        searchFieldShowGeneration &+= 1
         showsSearchField(true)
+        focusShownSearchField(attemptsLeft: 5)
+    }
+
+    private func focusShownSearchField(attemptsLeft: Int) {
+        let generation = searchFieldShowGeneration
         if searchField.window == nil { view.window?.layoutIfNeeded() }
         guard searchField.window != nil else {
             // A toolbar that was hidden puts the field in the window over its next layouts.
@@ -394,7 +396,10 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
                 return
             }
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.05) { [weak self] in
-                self?.focusFilenameSearch(attemptsLeft: attemptsLeft - 1)
+                // Gives up once the field was closed in the meantime.
+                guard let self, self.searchFieldShowGeneration == generation,
+                      self.searchToolbarItem?.view === self.searchField else { return }
+                self.focusShownSearchField(attemptsLeft: attemptsLeft - 1)
             }
             return
         }
@@ -2327,8 +2332,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     }
 
     private func showsSearchField(_ showsField: Bool) {
-        if showsField { searchFieldShowGeneration &+= 1 }
         guard let item = searchToolbarItem else { return }
+        if showsField == false { searchFieldShowGeneration &+= 1 }
         let view: NSView = showsField ? searchField : searchButton
         if item.view !== view { item.view = view }
     }
