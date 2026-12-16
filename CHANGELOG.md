@@ -27,6 +27,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 ### Fixed
 
 - After leaving Duplicate Videos, for example after merging duplicates and undoing it, strips across the grid where the group titles had been no longer ignore the pointer, so clicks and hovering work there again.
+- A video whose folder you moved to the Trash shows as can't be found, instead of as a video Tagivy has no access to.
 - Choosing a search result with Return leaves the keyboard in the grid with a video selected, instead of selecting the first video for a moment and then nothing.
 
 ## [1.0.19] - 2026-12-14

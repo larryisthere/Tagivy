@@ -4815,9 +4815,15 @@ final class TrashDirectories {
         folderIsInTrash[url] = inTrash
         return inTrash
     }
-    private(set) lazy var homeTrash = FileManager.default.homeDirectoryForCurrentUser
-        .appendingPathComponent(".Trash", isDirectory: true)
-        .standardizedFileURL
+    /// The Trash in the user's real home folder; inside the sandbox the home folder Foundation
+    /// reports is the app's container, which never holds the user's trashed files.
+    static let homeTrash: URL = {
+        let home = getpwuid(getuid())?.pointee.pw_dir.map { URL(fileURLWithPath: String(cString: $0), isDirectory: true) }
+            ?? FileManager.default.homeDirectoryForCurrentUser
+        return home.appendingPathComponent(".Trash", isDirectory: true).standardizedFileURL
+    }()
+
+    var homeTrash: URL { Self.homeTrash }
 
     /// The Trash for the volume that holds `url`, or nil when that volume has none.
     func directory(for url: URL) -> URL? {

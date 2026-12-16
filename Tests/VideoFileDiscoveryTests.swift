@@ -125,9 +125,9 @@ final class VideoFileDiscoveryTests: XCTestCase {
         try fixture.createFile(at: "A.mp4")
         try fixture.createFile(at: "B.mp4")
         try fixture.createFile(at: "C.mp4")
-        // A folder moved to the Trash, which Tagivy can no longer open.
-        let trashedFolder = FileManager.default.homeDirectoryForCurrentUser
-            .appendingPathComponent(".Trash/Shoot-\(UUID().uuidString)", isDirectory: true)
+        // A folder moved to the Trash in the user's real home folder, which Tagivy can no longer open.
+        let home = String(cString: try XCTUnwrap(getpwuid(getuid())).pointee.pw_dir)
+        let trashedFolder = URL(fileURLWithPath: home + "/.Trash/Shoot-\(UUID().uuidString)", isDirectory: true)
         let sourceURLs = ["shoot": fixture.rootURL, "locked": fixture.rootURL, "trashed": trashedFolder]
         let locations = [
             VideoLocationRecord(videoID: "one-gone", sourceID: "shoot", relativePath: "A.mp4", isPrimary: true),
