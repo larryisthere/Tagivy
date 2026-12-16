@@ -156,8 +156,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             addConnectorIfNeeded(hasPreviousRule)
             chipStack.addArrangedSubview(removableChip(
                 String(
-                    localized: "filter.temporarySearch",
-                    defaultValue: "Temporary search: \(context.temporarySearch)"
+                    localized: "filter.filenameContains",
+                    defaultValue: "Filename contains “\(context.temporarySearch)”"
                 ),
                 action: #selector(clearTemporarySearch)
             ))

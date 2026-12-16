@@ -450,9 +450,8 @@ struct ShortcutBindings {
             let format = (item.representedObject as? NLEExportMenuChoice)?.format
             let id = ShortcutCommand.menuID(action: action, exportFormat: format)
             guard let command = menuCommands[id] else { continue }
-            if item.isHidden, action == #selector(MainMenuActions.zoomInThumbnails) {
-                // ⌘= is a second key for Zoom In while Zoom In keeps its default and no other command uses ⌘=.
-                let alias = MainMenu.zoomInAlias
+            if item.isHidden, let alias = MainMenu.hiddenAliases[action] {
+                // A second key works while its command keeps its default and no other command uses the key.
                 let keepsAlias = shortcut(for: command) == command.defaultShortcut
                     && self.command(using: alias) == nil
                 set(keepsAlias ? alias : nil, on: item)

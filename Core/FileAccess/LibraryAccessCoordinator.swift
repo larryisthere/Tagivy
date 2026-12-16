@@ -1464,6 +1464,15 @@ final class LibraryAccessCoordinator {
         )
     }
 
+    /// How many videos each query lists; nil where counting failed.
+    func countVideos(_ queries: [LibraryQueryRequest]) async -> [Int?] {
+        var counts: [Int?] = []
+        for query in queries {
+            counts.append(try? await database.countVideos(libraryID: LibraryRecord.primaryID, query: query))
+        }
+        return counts
+    }
+
     func createSmartCollection(
         name: String,
         rule: LibraryQueryRule,

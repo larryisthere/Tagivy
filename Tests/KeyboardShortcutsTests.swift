@@ -53,7 +53,7 @@ final class KeyboardShortcutsTests: XCTestCase {
         let catalog = makeCatalog()
         XCTAssertEqual(
             try command(#selector(MainMenuActions.addTagsToSelectedVideos), in: catalog).defaultShortcut,
-            KeyShortcut(key: "k", modifiers: [.command])
+            KeyShortcut(key: "t", modifiers: [.command])
         )
         let ids = Set(catalog.menuCommands.map(\.id))
         XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSWindow.performClose(_:)), exportFormat: nil)))
@@ -128,7 +128,7 @@ final class KeyboardShortcutsTests: XCTestCase {
         let openItem = try XCTUnwrap(items(in: menu).first { $0.action == #selector(MainMenuActions.openSelectedVideos) })
         XCTAssertEqual(KeyShortcut(menuItem: openItem), KeyShortcut(key: "e", modifiers: [.command, .option]))
         XCTAssertEqual(bindings.command(using: KeyShortcut(key: "t", modifiers: []))?.id, addTags.id)
-        XCTAssertNil(bindings.command(using: KeyShortcut(key: "k", modifiers: [.command])))
+        XCTAssertNil(bindings.command(using: KeyShortcut(key: "t", modifiers: [.command])))
     }
 
     func testZoomInKeepsItsSecondKeyOnlyWhileUnchangedAndUnclaimed() throws {
@@ -146,6 +146,24 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertEqual(try aliasItem(after: []).keyEquivalent, "=")
         XCTAssertEqual(try aliasItem(after: [(zoomIn, KeyShortcut(key: "z", modifiers: [.command, .option]))]).keyEquivalent, "")
         XCTAssertEqual(try aliasItem(after: [(actualSize, MainMenu.zoomInAlias)]).keyEquivalent, "")
+    }
+
+    func testSearchKeepsCommandKOnlyWhileUnchangedAndUnclaimed() throws {
+        let catalog = makeCatalog()
+        let store = KeyboardShortcutStore(defaults: defaults)
+        let search = try command(#selector(MainMenuActions.focusFilenameSearch), in: catalog)
+        let addTags = try command(#selector(MainMenuActions.addTagsToSelectedVideos), in: catalog)
+        func aliasItem(after change: [(ShortcutCommand, KeyShortcut?)]) throws -> NSMenuItem {
+            store.resetAll()
+            store.set(change)
+            let menu = MainMenu.make(target: nil, includesCheckForUpdates: false)
+            ShortcutBindings(catalog: catalog, tags: [], store: store).apply(to: menu)
+            return try XCTUnwrap(items(in: menu).first { $0.action == #selector(MainMenuActions.focusFilenameSearch) && $0.isHidden })
+        }
+        XCTAssertEqual(try aliasItem(after: []).keyEquivalent, "k")
+        XCTAssertEqual(try aliasItem(after: [(search, KeyShortcut(key: "f", modifiers: [.command, .option]))]).keyEquivalent, "")
+        // A command someone set to ⌘K keeps it.
+        XCTAssertEqual(try aliasItem(after: [(addTags, MainMenu.searchAlias)]).keyEquivalent, "")
     }
 
     func testTagCommandsFollowTheTagTree() {

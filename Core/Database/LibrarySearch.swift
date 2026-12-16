@@ -1,0 +1,242 @@
+import Foundation
+
+/// One word of what someone typed in the search field: a space separates words, quotes keep
+/// several words together, and a leading minus asks for videos without it.
+struct LibrarySearchTerm: Equatable, Sendable {
+    let text: String
+    let isExcluded: Bool
+    let isQuoted: Bool
+    /// The words as typed, with minus and quotes, so a chosen suggestion can take them out of the field.
+    let typed: String
+}
+
+enum LibrarySearchText {
+    /// Words in the search field. A tag name with spaces in it stays one word, so "golden hour drone"
+    /// finds the tags Golden Hour and Drone.
+    static func terms(in text: String, tagNames: [String] = []) -> [LibrarySearchTerm] {
+        let tokens = rawTokens(in: text)
+        let names = Set(tagNames.map(fold).filter { $0.contains(" ") })
+        let longestName = names.map { $0.split(separator: " ").count }.max() ?? 1
+        var terms: [LibrarySearchTerm] = []
+        var index = 0
+        while index < tokens.count {
+            let token = tokens[index]
+            let fitting = min(longestName, tokens.count - index)
+            if token.isQuoted == false, fitting > 1 {
+                let longest = (2...fitting).reversed().first { count in
+                    let words = tokens[index..<(index + count)]
+                    let isPlain = words.dropFirst().allSatisfy { $0.isQuoted == false && $0.isExcluded == false }
+                    return isPlain && names.contains(fold(words.map(\.text).joined(separator: " ")))
+                }
+                if let longest {
+                    let words = tokens[index..<(index + longest)]
+                    terms.append(LibrarySearchTerm(
+                        text: words.map(\.text).joined(separator: " "),
+                        isExcluded: token.isExcluded,
+                        isQuoted: false,
+                        typed: words.map(\.typed).joined(separator: " ")
+                    ))
+                    index += longest
+                    continue
+                }
+            }
+            terms.append(token)
+            index += 1
+        }
+        return terms
+    }
+
+    /// The words a video's filename must all contain. Excluded words narrow by tag only.
+    static func filenameWords(in text: String) -> [String] {
+        rawTokens(in: text).filter { $0.isExcluded == false }.map(\.text)
+    }
+
+    /// The field's text once the given words are used up.
+    static func text(_ text: String, removing used: [LibrarySearchTerm], tagNames: [String]) -> String {
+        var remaining = used.map(\.typed)
+        return terms(in: text, tagNames: tagNames).filter { term in
+            guard let index = remaining.firstIndex(of: term.typed) else { return true }
+            remaining.remove(at: index)
+            return false
+        }
+        .map(\.typed)
+        .joined(separator: " ")
+    }
+
+    /// Case, accents and full- or half-width forms don't matter when comparing names.
+    static func fold(_ text: String) -> String {
+        text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
+    }
+
+    private static func rawTokens(in text: String) -> [LibrarySearchTerm] {
+        var tokens: [LibrarySearchTerm] = []
+        var scanner = text[...]
+        while let start = scanner.firstIndex(where: { $0.isWhitespace == false }) {
+            scanner = scanner[start...]
+            let isExcluded = scanner.first == "-" && scanner.count > 1
+                && scanner.dropFirst().first?.isWhitespace == false
+            let body = isExcluded ? scanner.dropFirst() : scanner
+            let token: Substring
+            let word: Substring
+            let isQuoted = body.first == "\""
+            if isQuoted {
+                let afterQuote = body.dropFirst()
+                let close = afterQuote.firstIndex(of: "\"")
+                word = afterQuote[..<(close ?? afterQuote.endIndex)]
+                token = scanner[..<(close.map { afterQuote.index(after: $0) } ?? afterQuote.endIndex)]
+            } else {
+                let end = body.firstIndex(where: \.isWhitespace) ?? body.endIndex
+                word = body[..<end]
+                token = scanner[..<end]
+            }
+            scanner = scanner[token.endIndex...]
+            let trimmed = word.trimmingCharacters(in: .whitespaces)
+            // A minus alone is not a word yet: the person is about to type the one it excludes.
+            guard trimmed.isEmpty == false, trimmed != "-" else { continue }
+            tokens.append(LibrarySearchTerm(text: trimmed, isExcluded: isExcluded, isQuoted: isQuoted, typed: String(token)))
+        }
+        return tokens
+    }
+}
+
+/// A place the search can go to: a library list such as Untagged, or a collection.
+struct LibrarySearchDestination: Equatable, Sendable {
+    enum Target: Equatable, Sendable {
+        /// A library list or a manual collection.
+        case filter(LibraryFilter)
+        case smartCollection(id: String)
+    }
+
+    let target: Target
+    let title: String
+}
+
+struct LibrarySearchSuggestion: Equatable, Sendable {
+    enum Action: Equatable, Sendable {
+        /// Filenames that contain every word in the field.
+        case filename
+        /// Videos with every included tag and none of the excluded ones.
+        case tags(included: [String], excluded: [String])
+        case tag(id: String, isExcluded: Bool)
+        case goTo(LibrarySearchDestination)
+    }
+
+    let action: Action
+    /// What stays in the search field, as a filename search, once this is chosen.
+    let remainingText: String
+}
+
+struct LibrarySearchSuggestions: Equatable, Sendable {
+    static let maximumTags = 6
+    static let maximumDestinations = 4
+
+    /// The filename search, and before it the tags every word names when each word is a tag.
+    var top: [LibrarySearchSuggestion] = []
+    var tags: [LibrarySearchSuggestion] = []
+    var destinations: [LibrarySearchSuggestion] = []
+
+    var all: [LibrarySearchSuggestion] { top + tags + destinations }
+    var isEmpty: Bool { all.isEmpty }
+
+    static let none = LibrarySearchSuggestions()
+
+    init(top: [LibrarySearchSuggestion] = [], tags: [LibrarySearchSuggestion] = [], destinations: [LibrarySearchSuggestion] = []) {
+        self.top = top
+        self.tags = tags
+        self.destinations = destinations
+    }
+
+    init(text: String, tags tagRecords: [TagRecord], destinations places: [LibrarySearchDestination]) {
+        let tagNames = tagRecords.map(\.name)
+        let terms = LibrarySearchText.terms(in: text, tagNames: tagNames)
+        guard terms.isEmpty == false else { return }
+        let remaining = { (used: [LibrarySearchTerm]) in
+            LibrarySearchText.text(text, removing: used, tagNames: tagNames)
+        }
+
+        // Every word in the field also matched as one, so "golden ho" still finds Golden Hour.
+        var queries = terms.map { (text: $0.text, isExcluded: $0.isExcluded, used: [$0]) }
+        if terms.count > 1, terms.allSatisfy({ $0.isExcluded == false && $0.isQuoted == false }) {
+            queries.insert((text: terms.map(\.text).joined(separator: " "), isExcluded: false, used: terms), at: 0)
+        }
+
+        var tagSuggestions: [LibrarySearchSuggestion] = []
+        var suggestedTags = Set<String>()
+        for query in queries {
+            for tag in Self.ranked(tagRecords, by: \.name, matching: query.text)
+            where suggestedTags.insert(tag.id).inserted {
+                tagSuggestions.append(LibrarySearchSuggestion(
+                    action: .tag(id: tag.id, isExcluded: query.isExcluded),
+                    remainingText: remaining(query.used)
+                ))
+            }
+        }
+        self.tags = Array(tagSuggestions.prefix(Self.maximumTags))
+
+        var destinationSuggestions: [LibrarySearchSuggestion] = []
+        var suggestedPlaces: [LibrarySearchDestination] = []
+        for query in queries where query.isExcluded == false {
+            for place in Self.ranked(places, by: \.title, matching: query.text) where suggestedPlaces.contains(place) == false {
+                suggestedPlaces.append(place)
+                destinationSuggestions.append(LibrarySearchSuggestion(action: .goTo(place), remainingText: remaining(query.used)))
+            }
+        }
+        self.destinations = Array(destinationSuggestions.prefix(Self.maximumDestinations))
+
+        if LibrarySearchText.filenameWords(in: text).isEmpty == false {
+            top.append(LibrarySearchSuggestion(action: .filename, remainingText: text))
+        }
+        // Words that each name exactly one tag read as "tags A and B" first, as Gmail reads label words.
+        if terms.count > 1 {
+            let named = terms.map { term in
+                (term: term, tags: tagRecords.filter { LibrarySearchText.fold($0.name) == LibrarySearchText.fold(term.text) })
+            }
+            if named.allSatisfy({ $0.tags.count == 1 }) {
+                let included = named.filter { $0.term.isExcluded == false }.map { $0.tags[0].id }
+                let excluded = named.filter { $0.term.isExcluded }.map { $0.tags[0].id }
+                top.insert(
+                    LibrarySearchSuggestion(action: .tags(included: included, excluded: excluded), remainingText: ""),
+                    at: 0
+                )
+            }
+        }
+    }
+
+    /// Names that equal the text first, then names that start with it, then names that contain it.
+    private static func ranked<Item>(_ items: [Item], by name: KeyPath<Item, String>, matching text: String) -> [Item] {
+        let wanted = LibrarySearchText.fold(text)
+        guard wanted.isEmpty == false else { return [] }
+        return items.compactMap { item -> (rank: Int, item: Item)? in
+            let folded = LibrarySearchText.fold(item[keyPath: name])
+            if folded == wanted { return (0, item) }
+            if folded.hasPrefix(wanted) { return (1, item) }
+            if folded.contains(wanted) { return (2, item) }
+            return nil
+        }
+        .enumerated()
+        .sorted { ($0.element.rank, $0.offset) < ($1.element.rank, $1.offset) }
+        .map(\.element.item)
+    }
+}
+
+extension LibraryQueryRule {
+    /// The rule with a tag chosen in the search: kept with the tags already required, or already excluded.
+    func addingSearchTag(_ tagID: String, isExcluded: Bool) -> LibraryQueryRule {
+        var copy = self
+        copy.requiredConditions = copy.requiredConditions.compactMap { condition in
+            guard case let .tags(tagOperator, tagIDs) = condition else { return condition }
+            let others = tagIDs.filter { $0 != tagID }
+            return others.isEmpty ? nil : .tags(operator: tagOperator, tagIDs: others)
+        }
+        let joins: (LibraryTagConditionOperator) -> Bool = isExcluded ? { $0 == .exclude } : { $0 != .exclude }
+        if let index = copy.requiredConditions.firstIndex(where: { condition in
+            guard case let .tags(tagOperator, _) = condition else { return false }
+            return joins(tagOperator)
+        }), case let .tags(tagOperator, tagIDs) = copy.requiredConditions[index] {
+            copy.requiredConditions[index] = .tags(operator: tagOperator, tagIDs: tagIDs + [tagID])
+        } else {
+            copy.requiredConditions.append(.tags(operator: isExcluded ? .exclude : .all, tagIDs: [tagID]))
+        }
+        return copy
+    }
+}

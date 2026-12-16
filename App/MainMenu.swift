@@ -95,6 +95,13 @@ enum MainMenu {
 
     /// ⌘= for Zoom In, a hidden second key next to the ⌘+ the menu shows.
     static let zoomInAlias = KeyShortcut(key: "=", modifiers: [.command])
+    /// ⌘K for Search, a hidden second key next to the ⌘F the menu shows, as in other apps' search.
+    static let searchAlias = KeyShortcut(key: "k", modifiers: [.command])
+    /// Hidden menu items that give a command a second key while its own shortcut is the default.
+    static let hiddenAliases: [Selector: KeyShortcut] = [
+        #selector(MainMenuActions.zoomInThumbnails): zoomInAlias,
+        #selector(MainMenuActions.focusFilenameSearch): searchAlias,
+    ]
 
     static func make(target: MainMenuActions?, includesCheckForUpdates: Bool) -> NSMenu {
         let mainMenu = NSMenu()
@@ -255,11 +262,20 @@ enum MainMenu {
         StandardEditMenu.items().forEach(menu.addItem)
         menu.addItem(.separator())
         menu.addItem(item(
-            String(localized: "menu.searchFilenames", defaultValue: "Search Filenames"),
+            String(localized: "menu.search", defaultValue: "Search"),
             #selector(MainMenuActions.focusFilenameSearch),
             "f",
             target: target
         ))
+        let searchWithCommandK = item(
+            String(localized: "menu.search", defaultValue: "Search"),
+            #selector(MainMenuActions.focusFilenameSearch),
+            "k",
+            target: target
+        )
+        searchWithCommandK.isHidden = true
+        searchWithCommandK.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(searchWithCommandK)
         menu.addItem(item(
             String(localized: "menu.addFilterCondition", defaultValue: "Add Filter Condition"),
             #selector(MainMenuActions.presentAddFilterMenu),
@@ -306,7 +322,7 @@ enum MainMenu {
         menu.addItem(item(
             String(localized: "menu.video.addTags", defaultValue: "Add Tags"),
             #selector(MainMenuActions.addTagsToSelectedVideos),
-            "k",
+            "t",
             target: target
         ))
         let addToCollection = NSMenuItem(
