@@ -67,6 +67,12 @@ enum LibrarySearchText {
         .joined(separator: " ")
     }
 
+    /// Whether a filename contains a searched word, anywhere in it, ignoring what `fold` ignores and
+    /// how its characters are composed.
+    static func matches(_ text: String, word: String) -> Bool {
+        text.range(of: word, options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive]) != nil
+    }
+
     /// Case, accents and full- or half-width forms don't matter when comparing names.
     static func fold(_ text: String) -> String {
         text.folding(options: [.caseInsensitive, .diacriticInsensitive, .widthInsensitive], locale: nil)
