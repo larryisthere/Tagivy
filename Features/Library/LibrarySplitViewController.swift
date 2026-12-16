@@ -94,7 +94,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     private var videoIDsBeingRemoved: [String: Int] = [:]
     private var tags: [TagRecord] = []
     private var collections: [CollectionRecord] = []
-    private var currentBaseFilter: LibraryFilter = .all
+    private var currentBaseFilter: LibraryFilter = .all {
+        didSet { if oldValue != currentBaseFilter { forgetSearch() } }
+    }
     private var temporaryFilenameSearch = ""
     private var currentRule = LibraryQueryRule.standard {
         didSet {
@@ -2588,7 +2590,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
                 return LibraryQueryRequest(
                     baseFilter: filter,
                     temporaryFilenameSearch: suggestion.remainingText,
-                    rule: selectedCollection == nil ? rule : LibraryQueryRule()
+                    // Going somewhere isn't a new search: the conditions in the filter bar go along.
+                    rule: selectedCollection == nil ? currentRule : LibraryQueryRule()
                 )
             case let .smartCollection(id):
                 let rule = collections.first { $0.id == id }?.rule ?? LibraryQueryRule()
