@@ -2411,7 +2411,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         searchSuggestions.hide()
     }
 
-    /// A new tag search replaces the tags the last one added, rather than narrowing it further, once a tag is chosen.
+    /// A new search replaces what the last one added, rather than narrowing it further, once it is chosen.
     private func beginSearchIfNeeded() {
         guard searchStartRule == nil else { return }
         let start = lastSearchConditions.ruleForNewSearch(from: currentRule)
@@ -2441,7 +2441,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
 
     /// Whether a filename choice shows other videos than the words already in the field do.
     private func choosingChangesGrid(_ suggestion: LibrarySearchSuggestion) -> Bool {
-        suggestion.remainingText != temporaryFilenameSearch
+        suggestion.remainingText != temporaryFilenameSearch || searchBaseRule != currentRule
     }
 
     private func endSearchSelectionKeeping() {
@@ -2511,10 +2511,9 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             }
         }
         searchPreview = nil
-        // Filename words replace only the words before them, so they add to the tags a search chose earlier.
         switch suggestion.action {
-        case .tag, .tags: beginSearchIfNeeded()
-        case .filename, .goTo, .clearRecentSearches: break
+        case .tag, .tags, .filename: beginSearchIfNeeded()
+        case .goTo, .clearRecentSearches: break
         }
         switch suggestion.action {
         case .clearRecentSearches:
@@ -2584,9 +2583,9 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         let rule = searchBaseRule
         switch suggestion.action {
         case .filename:
-            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: suggestion.remainingText, rule: currentRule)
+            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: suggestion.remainingText, rule: rule)
         case .clearRecentSearches:
-            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: temporaryFilenameSearch, rule: currentRule)
+            return LibraryQueryRequest(baseFilter: baseFilter, temporaryFilenameSearch: temporaryFilenameSearch, rule: rule)
         case let .tags(included, excluded):
             return LibraryQueryRequest(
                 baseFilter: baseFilter,
