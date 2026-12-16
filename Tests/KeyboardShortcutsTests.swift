@@ -23,7 +23,7 @@ final class KeyboardShortcutsTests: XCTestCase {
     }
 
     private func command(_ action: Selector, in catalog: ShortcutCatalog) throws -> ShortcutCommand {
-        try XCTUnwrap(catalog.menuCommands.first { $0.id == ShortcutCommand.menuID(action: action, exportFormat: nil) })
+        try XCTUnwrap(catalog.menuCommands.first { $0.id == ShortcutCommand.menuID(action: action, variant: nil) })
     }
 
     private func items(in menu: NSMenu) -> [NSMenuItem] {
@@ -56,14 +56,14 @@ final class KeyboardShortcutsTests: XCTestCase {
             KeyShortcut(key: "t", modifiers: [.command])
         )
         let ids = Set(catalog.menuCommands.map(\.id))
-        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSWindow.performClose(_:)), exportFormat: nil)))
-        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSText.copy(_:)), exportFormat: nil)))
-        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSApplication.terminate(_:)), exportFormat: nil)))
-        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(MainMenuActions.undoLastMutation), exportFormat: nil)))
+        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSWindow.performClose(_:)), variant: nil)))
+        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSText.copy(_:)), variant: nil)))
+        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSApplication.terminate(_:)), variant: nil)))
+        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(MainMenuActions.undoLastMutation), variant: nil)))
         for format in NLEExportFormat.allCases {
             XCTAssertTrue(ids.contains(ShortcutCommand.menuID(
                 action: #selector(MainMenuActions.exportSelectedVideosToEditor(_:)),
-                exportFormat: format
+                variant: format.rawValue
             )))
         }
         XCTAssertEqual(ids.count, catalog.menuCommands.count, "Command ids are unique")

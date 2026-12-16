@@ -1038,6 +1038,27 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         preferencesStore.skimmingEnabled.toggle()
     }
 
+    @objc func sortVideosBy(_ sender: NSMenuItem) {
+        chooseArrangement(sender)
+    }
+
+    @objc func setVideoSortDirection(_ sender: NSMenuItem) {
+        chooseArrangement(sender)
+    }
+
+    @objc func groupVideosBy(_ sender: NSMenuItem) {
+        chooseArrangement(sender)
+    }
+
+    @objc func setVideoGroupingDirection(_ sender: NSMenuItem) {
+        chooseArrangement(sender)
+    }
+
+    private func chooseArrangement(_ item: NSMenuItem) {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.chooseArrangement(item)
+    }
+
     @objc func expandAllGroups() {
         guard libraryCommandsAvailable else { return }
         libraryViewController.setAllGroupsExpanded(true)
@@ -1268,6 +1289,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case #selector(toggleSkimming):
             menuItem.state = preferencesStore.skimmingEnabled ? .on : .off
             return true
+        case #selector(sortVideosBy(_:)), #selector(setVideoSortDirection(_:)),
+             #selector(groupVideosBy(_:)), #selector(setVideoGroupingDirection(_:)):
+            let state = libraryCommandsAvailable ? libraryViewController.arrangementState : nil
+            return ArrangementMenu.validate(menuItem, state: state)
         case #selector(expandAllGroups):
             return libraryCommandsAvailable && libraryViewController.canExpandAllGroups
         case #selector(collapseAllGroups):
@@ -1411,8 +1436,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             }
             toggleTagFromShortcut(tagID, videoIDs: videoIDs)
             return true
-        case let .menu(action, exportFormat):
-            guard let item = Self.menuItem(in: NSApp.mainMenu, action: action, exportFormat: exportFormat),
+        case let .menu(action, variant):
+            guard let item = Self.menuItem(in: NSApp.mainMenu, action: action, variant: variant),
                   let menu = item.menu else { return false }
             menu.update()
             guard item.isEnabled else {
@@ -1451,13 +1476,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
     }
 
-    private static func menuItem(in menu: NSMenu?, action: Selector, exportFormat: NLEExportFormat?) -> NSMenuItem? {
+    private static func menuItem(in menu: NSMenu?, action: Selector, variant: String?) -> NSMenuItem? {
         for item in menu?.items ?? [] {
-            if item.action == action, !item.isHidden,
-               (item.representedObject as? NLEExportMenuChoice)?.format == exportFormat {
+            if item.action == action, !item.isHidden, ShortcutCommand.variant(of: item) == variant {
                 return item
             }
-            if let found = menuItem(in: item.submenu, action: action, exportFormat: exportFormat) { return found }
+            if let found = menuItem(in: item.submenu, action: action, variant: variant) { return found }
         }
         return nil
     }

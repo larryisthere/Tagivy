@@ -42,6 +42,10 @@ import AppKit
     func toggleAspectRatioGrid()
     func toggleFileNames()
     func toggleSkimming()
+    func sortVideosBy(_ sender: NSMenuItem)
+    func setVideoSortDirection(_ sender: NSMenuItem)
+    func groupVideosBy(_ sender: NSMenuItem)
+    func setVideoGroupingDirection(_ sender: NSMenuItem)
     func expandAllGroups()
     func collapseAllGroups()
     func toggleLibrarySidebar()
@@ -140,6 +144,14 @@ enum MainMenu {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
         item.target = target
+        return item
+    }
+
+    private static func submenuItem(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: title)
+        items.forEach(submenu.addItem)
+        item.submenu = submenu
         return item
     }
 
@@ -431,6 +443,15 @@ enum MainMenu {
             String(localized: "menu.view.skimming", defaultValue: "Skimming"),
             #selector(MainMenuActions.toggleSkimming),
             target: target
+        ))
+        menu.addItem(.separator())
+        menu.addItem(submenuItem(
+            String(localized: "menu.view.sortBy", defaultValue: "Sort By"),
+            ArrangementMenu.sortItems(target: target)
+        ))
+        menu.addItem(submenuItem(
+            String(localized: "menu.view.groupBy", defaultValue: "Group By"),
+            ArrangementMenu.groupingItems(target: target)
         ))
         menu.addItem(item(
             String(localized: "menu.view.expandAllGroups", defaultValue: "Expand All Groups"),
