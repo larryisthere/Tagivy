@@ -364,7 +364,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         guard canFocusFilenameSearch, let searchField = searchToolbarItem?.searchField else { return }
         view.window?.makeFirstResponder(searchField)
         searchField.selectText(nil)
-        updateSearchSuggestions()
+        updateSearchSuggestions(highlightsFirst: false)
     }
 
     func presentAddFilterMenu() {
@@ -2164,7 +2164,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             if searchSuggestions.isShown {
                 searchSuggestions.moveHighlight(by: 1)
             } else {
-                updateSearchSuggestions()
+                updateSearchSuggestions(highlightsFirst: false)
+                searchSuggestions.moveHighlight(by: 1)
             }
             return true
         case #selector(NSResponder.moveUp(_:)):
@@ -2201,7 +2202,9 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         return editor.delegate === field
     }
 
-    private func updateSearchSuggestions() {
+    /// Typing highlights the first suggestion. Only opening the field highlights nothing, so nothing is
+    /// previewed or chosen until someone types or moves through the list.
+    private func updateSearchSuggestions(highlightsFirst: Bool = true) {
         guard isShowingScanResults == false, isLibraryAvailable, isEditingSearch,
               let field = searchToolbarItem?.searchField else {
             searchSuggestions.hide()
@@ -2232,12 +2235,9 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             selectionBeforeSearch = videoGridViewController.selectedVideos().map(\.id)
         }
         restoresSelectionAtGeneration = nil
-        // With nothing typed, nothing is highlighted, so the grid doesn't jump to a recent search.
-        searchSuggestions.show(
-            searchSuggestionGroups(suggestions),
-            below: field,
-            highlightsFirst: temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-        )
+        // With nothing typed, nothing is highlighted either, so the grid doesn't jump to a recent search.
+        let hasWords = temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
+        searchSuggestions.show(searchSuggestionGroups(suggestions), below: field, highlightsFirst: highlightsFirst && hasWords)
         countSearchSuggestions(suggestions.all)
     }
 
@@ -2249,7 +2249,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
                 guard let self else { return }
                 if self.isEditingSearch {
                     // A click into the field opens the list too, with recent searches when it is empty.
-                    if self.searchSuggestions.isShown == false { self.updateSearchSuggestions() }
+                    if self.searchSuggestions.isShown == false { self.updateSearchSuggestions(highlightsFirst: false) }
                     return
                 }
                 guard self.searchSuggestions.isShown else { return }
@@ -2277,6 +2277,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         if let suggestion = searchSuggestions.highlighted {
             switch suggestion.action {
             case .tag, .tags: chooseSearchSuggestion(suggestion)
+            case .filename where suggestion.remainingText != temporaryFilenameSearch: chooseSearchSuggestion(suggestion)
             case .filename, .goTo, .clearRecentSearches: break
             }
         }
