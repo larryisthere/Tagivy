@@ -453,7 +453,7 @@ final class GridReflowTests: XCTestCase {
             onRelinkVideos: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
             onSelectionChanged: { _ in }, thumbnailURL: { _ in nil }, resolveVideos: { _ in .empty },
             onAssignTagID: { _, _ in },
-            onCancelImport: {}, onImportDroppedItems: { _ in }, onRemoveVideos: { _, _ in },
+            onCancelImport: {}, onImportDroppedItems: { _, _ in }, onRemoveVideos: { _, _ in },
             onUndoLastMutation: {}, onDismissNotification: {},
             defaults: defaults
         )
@@ -602,7 +602,7 @@ final class GridColumnZoomTests: XCTestCase {
             onRelinkVideos: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
             onSelectionChanged: { _ in }, thumbnailURL: { _ in nil }, resolveVideos: { _ in .empty },
             onAssignTagID: { _, _ in },
-            onCancelImport: {}, onImportDroppedItems: { _ in }, onRemoveVideos: { _, _ in },
+            onCancelImport: {}, onImportDroppedItems: { _, _ in }, onRemoveVideos: { _, _ in },
             onUndoLastMutation: {}, onDismissNotification: {},
             defaults: defaults
         )

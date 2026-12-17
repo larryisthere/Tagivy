@@ -4,6 +4,10 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ## [Unreleased]
 
+### Added
+
+- Videos and folders dropped from Finder go where you drop them. Drop them onto the grid while a tag is shown, or onto a tag in the sidebar, and they get that tag; when you create tags from folders, the folder tags are created inside it. Videos already in Tagivy get the tag too. Dropping onto a manual collection, in the grid or the sidebar, adds the videos to it. With a search or filter narrowing the grid, or anywhere else such as All Videos or a smart collection, a drop just imports the videos as before. The import result names where the videos went.
+
 ## [1.0.20] - 2026-12-17
 
 Tagivy 1.0.20 updates your library to a new format the first time it opens it, and going back to an earlier version isn't supported. Tagivy 1.0.19 still opens an updated library, but shows each collection as a smart collection that lists every video, and doesn't know about a video's other copies.

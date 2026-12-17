@@ -175,7 +175,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }()
     init(
         onCancelImport: @escaping () -> Void,
-        onImportDroppedItems: @escaping ([URL]) -> Void,
+        onImportDroppedItems: @escaping ([URL], ImportDestination?) -> Void,
         onScanForNewVideos: @escaping () -> Void,
         onChooseAdditionalScanFolders: @escaping () -> Void,
         onImportScannedVideos: @escaping ([String]) -> Void,
@@ -229,11 +229,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         self.onClearScanResults = onClearScanResults
         // Removed videos leave the grid as soon as the removal is confirmed, while the library
         // deletes them, and come back if the removal fails.
-        let removalLibrary = RemovalLibraryReference()
+        let libraryReference = LibraryReference()
         let onRemoveVideos: ([String], @escaping (Bool) -> Void) -> Void = { videoIDs, completion in
-            removalLibrary.library?.beginRemovingVideos(ids: videoIDs)
+            libraryReference.library?.beginRemovingVideos(ids: videoIDs)
             onRemoveVideos(videoIDs) { succeeded in
-                removalLibrary.library?.endRemovingVideos(ids: videoIDs, succeeded: succeeded)
+                libraryReference.library?.endRemovingVideos(ids: videoIDs, succeeded: succeeded)
                 completion(succeeded)
             }
         }
@@ -273,7 +273,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             resolveVideos: resolveVideos,
             onAssignTagID: onAssignTagID,
             onCancelImport: onCancelImport,
-            onImportDroppedItems: onImportDroppedItems,
+            onImportDroppedItems: { urls in
+                onImportDroppedItems(urls, libraryReference.library?.gridDropDestination)
+            },
             onRemoveVideos: onRemoveVideos,
             onUndoLastMutation: onUndoLastMutation,
             onDismissNotification: onEndVideoRemovalUndo
@@ -286,8 +288,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             scanResultsViewController: scanResults
         )
         super.init(nibName: nil, bundle: nil)
-        removalLibrary.library = self
+        libraryReference.library = self
         sidebarViewController.resolveVideosInScopes = resolveVideosInScopes
+        sidebarViewController.onImportDroppedItems = onImportDroppedItems
         sidebarViewController.canSelectAllVideos = { [weak self] in
             guard let self else { return false }
             return showsLibraryGrid && videoGridViewController.hasVisibleVideos
@@ -1027,11 +1030,25 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         refreshRuleBar()
     }
 
-    private func updateGridEmptyContent() {
+    /// A search or a filter bar condition is narrowing what the grid shows.
+    private var narrowsResults: Bool {
         let rule = currentRule.normalized()
-        let narrowsResults = !temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !rule.conditions.isEmpty || !rule.requiredConditions.isEmpty
             || !rule.requiredTagIDs.isEmpty || !rule.filenameContains.isEmpty
+    }
+
+    var gridDropDestination: ImportDestination? {
+        ImportDestination.forGridDrop(
+            baseFilter: currentBaseFilter,
+            tags: tags,
+            manualCollection: currentManualCollection,
+            showsSmartCollectionOrScanResults: selectedCollection != nil || isShowingScanResults,
+            narrowsResults: narrowsResults
+        )
+    }
+
+    private func updateGridEmptyContent() {
         let hasConstraints = currentBaseFilter != .all || selectedCollection != nil || narrowsResults
         videoGridViewController.setEmptyContent(
             .resolve(libraryAvailable: isLibraryAvailable, hasConstraints: hasConstraints,
@@ -2259,7 +2276,7 @@ private final class ToolbarTitleView: NSView {
 }
 
 @MainActor
-private final class RemovalLibraryReference {
+private final class LibraryReference {
     weak var library: LibrarySplitViewController?
 }
 

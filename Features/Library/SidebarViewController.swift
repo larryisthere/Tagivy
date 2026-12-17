@@ -61,6 +61,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     var resolveVideosInScopes: @MainActor ([VideoScope]) async -> ResolvedVideos = { _ in .empty }
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
     var onAddVideosToCollection: (CollectionRecord, [String]) -> Void = { _, _ in }
+    var onImportDroppedItems: ([URL], ImportDestination?) -> Void = { _, _ in }
     /// Select All while the sidebar has focus selects the videos in the grid, as in Finder and Photos.
     var canSelectAllVideos: () -> Bool = { false }
     var onSelectAllVideos: () -> Void = {}
@@ -131,7 +132,7 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
         outlineView.target = self
         outlineView.doubleAction = #selector(beginInlineRenameFromDoubleClick(_:))
         outlineView.allowsMultipleSelection = true
-        outlineView.registerForDraggedTypes([Self.tagPasteboardType, Self.videoPasteboardType])
+        outlineView.registerForDraggedTypes([Self.tagPasteboardType, Self.videoPasteboardType, .fileURL])
         outlineView.setDraggingSourceOperationMask(.move, forLocal: true)
         // Other apps receive copies; dragging out never moves or deletes the original videos.
         outlineView.setDraggingSourceOperationMask(.copy, forLocal: false)
@@ -712,6 +713,11 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func outlineView(_ outlineView: NSOutlineView, validateDrop info: NSDraggingInfo, proposedItem item: Any?, proposedChildIndex index: Int) -> NSDragOperation {
+        if info.draggingSource == nil {
+            return index == NSOutlineViewDropOnItemIndex
+                && importDestination(for: item) != nil
+                && droppedImportURLs(from: info).isEmpty == false ? .copy : []
+        }
         if info.draggingPasteboard.availableType(from: [Self.videoPasteboardType]) != nil,
            item is TagNode || (item as? CollectionNode)?.collection.kind == .manual,
            index == NSOutlineViewDropOnItemIndex {
@@ -730,6 +736,14 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     func outlineView(_ outlineView: NSOutlineView, acceptDrop info: NSDraggingInfo, item: Any?, childIndex index: Int) -> Bool {
+        if info.draggingSource == nil {
+            let urls = droppedImportURLs(from: info)
+            guard index == NSOutlineViewDropOnItemIndex,
+                  let destination = importDestination(for: item),
+                  urls.isEmpty == false else { return false }
+            onImportDroppedItems(urls, destination)
+            return true
+        }
         if let target = item as? TagNode,
            index == NSOutlineViewDropOnItemIndex,
            let rawVideoIDs = info.draggingPasteboard.string(forType: Self.videoPasteboardType) {
@@ -758,6 +772,24 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
             : tags.filter { $0.parentID == parentID && tagIDs.contains($0.id) == false }.count
         onMoveTags(draggedTags, parentID, sortOrder)
         return true
+    }
+
+    /// Videos and folders from Finder can be dropped onto a tag or a manual collection, like onto a
+    /// folder in Finder.
+    private func importDestination(for item: Any?) -> ImportDestination? {
+        if let tag = (item as? TagNode)?.tag { return .tag(tag) }
+        if let collection = (item as? CollectionNode)?.collection, collection.kind == .manual {
+            return .collection(collection)
+        }
+        return nil
+    }
+
+    private func droppedImportURLs(from info: NSDraggingInfo) -> [URL] {
+        let urls = info.draggingPasteboard.readObjects(
+            forClasses: [NSURL.self],
+            options: [.urlReadingFileURLsOnly: true]
+        ) as? [URL] ?? []
+        return VideoFileDiscovery.importPlan(for: urls).acceptedRoots.map(\.url)
     }
 
     private func tagsInOutlineOrder() -> [TagRecord] {
