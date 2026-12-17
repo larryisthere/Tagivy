@@ -204,6 +204,10 @@ xcodebuild \
 
 自动化检查只验证其中写明的断言。产品逻辑、交互和 UI 仍以用户验收结果为准。
 
+## 支持 Tagivy
+
+Tagivy 免费开源，由一名开发者独立开发和维护。如果它帮你省了时间，可以[请我喝杯咖啡](https://zhxl.me/zh/tagivy/support/)。给仓库点 Star、向朋友推荐 Tagivy、反馈问题，同样是很大的支持。
+
 ## 贡献与安全
 
 欢迎参与改进。提交 Pull Request 前请阅读 [CONTRIBUTING.md](CONTRIBUTING.md)。

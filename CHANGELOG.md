@@ -31,6 +31,7 @@ Tagivy 1.0.20 updates your library to a new format the first time it opens it, a
 - View > Sort By and View > Group By sort and group the grid from the menu bar, with the same choices as the filter bar. Each choice and each order, such as Newest First, can get its own shortcut in Settings > Shortcuts.
 - The Edit menu has Add Sort, Add Grouping, Change Tag Relationship, and Clear Search, Filters, and Sort, which do the same as those controls in the filter bar. They have no shortcut at first; give them one in Settings > Shortcuts. Change Tag Relationship opens the menu of the last tag condition. Settings is wider, and its Shortcuts pane taller, so more commands fit.
 - The tag picker in a filter's editor has a search field: type to narrow the tags, use the Up and Down Arrow keys to move through them, and press Return to check or uncheck the highlighted tag. Escape clears the search, and pressing it again closes the editor.
+- A Help menu opens the Tagivy website, lets you report an issue on GitHub, and has Support Tagivy, which opens the website's page on ways to support Tagivy. The About window has the same Support Tagivy link.
 
 ### Changed
 
