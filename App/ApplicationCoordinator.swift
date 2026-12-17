@@ -76,8 +76,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             }
             coordinator.removeVideos(ids: videoIDs, completion: completion)
         },
-        onRelinkVideo: { [weak self] video in
-            self?.libraryAccessCoordinator?.relinkVideo(video)
+        onRelinkVideos: { [weak self] videos in
+            self?.libraryAccessCoordinator?.relinkVideos(videos)
         },
         onRetryRelinkVideo: { [weak self] videoID in
             self?.libraryAccessCoordinator?.retryRelinkVideo(id: videoID)
@@ -116,24 +116,24 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                 completion: completion
             )
         },
-        onUpdateSmartCollection: { [weak self] id, name, rule, completion in
+        onUpdateCollection: { [weak self] id, name, rule, completion in
             guard let coordinator = self?.libraryAccessCoordinator else {
                 completion(nil)
                 return
             }
-            coordinator.updateSmartCollection(
+            coordinator.updateCollection(
                 id: id,
                 name: name,
                 rule: rule,
                 completion: completion
             )
         },
-        onDeleteSmartCollection: { [weak self] id, completion in
+        onDeleteCollection: { [weak self] id, completion in
             guard let coordinator = self?.libraryAccessCoordinator else {
                 completion(false)
                 return
             }
-            coordinator.deleteSmartCollection(
+            coordinator.deleteCollection(
                 id: id,
                 completion: completion
             )
@@ -279,6 +279,33 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.captureInfo = { [weak self] video in
             await self?.libraryAccessCoordinator?.captureInfo(for: video)
         }
+        libraryViewController.videoCopies = { [weak self] video in
+            await self?.libraryAccessCoordinator?.videoCopies(for: video) ?? []
+        }
+        libraryViewController.onRevealCopy = { [weak self] copy in
+            guard let url = self?.libraryAccessCoordinator?.fileURL(for: copy) else { return }
+            NSWorkspace.shared.activateFileViewerSelecting([url])
+        }
+        libraryViewController.onSetPrimaryCopy = { [weak self] copy, completion in
+            guard let coordinator = self?.libraryAccessCoordinator else { return completion(false) }
+            coordinator.setPrimaryCopy(copy, completion: completion)
+        }
+        libraryViewController.onRemoveCopy = { [weak self] copy, completion in
+            guard let coordinator = self?.libraryAccessCoordinator else { return completion(false) }
+            coordinator.removeCopy(copy, completion: completion)
+        }
+        libraryViewController.countVideos = { [weak self] queries in
+            guard let coordinator = self?.libraryAccessCoordinator else { return queries.map { _ in nil } }
+            return await coordinator.countVideos(queries)
+        }
+        libraryViewController.addedFolder = { [weak self] video in
+            self?.libraryAccessCoordinator?.addedFolder(for: video)
+        }
+        libraryViewController.onMergeDuplicates = { [weak self] videoIDs in
+            guard let self, lockCoordinator.state == .unlocked,
+                  libraryViewController.canMergeAllDuplicateVideos else { return }
+            libraryAccessCoordinator?.mergeDuplicateVideos(containing: videoIDs)
+        }
         libraryViewController.videoCodecTags = { [weak self] in
             await self?.libraryAccessCoordinator?.videoCodecTags() ?? []
         }
@@ -330,6 +357,22 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         shortcutStore.onChange.append { [weak self] in
             self?.shortcutsDidChange()
         }
+        MainMenu.manualCollections = { [weak self] in
+            self?.libraryViewController.collectionsToAddSelectionTo ?? []
+        }
+        libraryViewController.onCreateManualCollection = { [weak self] name, videoIDs, completion in
+            guard let coordinator = self?.libraryAccessCoordinator else {
+                completion(nil)
+                return
+            }
+            coordinator.createManualCollection(name: name, videoIDs: videoIDs, completion: completion)
+        }
+        libraryViewController.onAddVideosToCollection = { [weak self] collection, videoIDs in
+            self?.addVideos(videoIDs, to: collection)
+        }
+        libraryViewController.onRemoveVideosFromCollection = { [weak self] collection, videoIDs in
+            self?.libraryAccessCoordinator?.removeVideos(videoIDs, fromCollection: collection.id)
+        }
         libraryViewController.onGridShortcutKey = { [weak self] event, videoIDs in
             self?.performGridShortcut(event, videoIDs: videoIDs) ?? false
         }
@@ -339,14 +382,20 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.removeShortcut = { [weak self] in
             self?.shortcutBindings().shortcut(forAction: #selector(MainMenuActions.removeSelectedVideos))
         }
-        libraryAccessCoordinator?.onSmartCollectionsChanged = { [weak self] collections in
-            self?.libraryViewController.setSmartCollections(collections)
+        libraryAccessCoordinator?.onCollectionsChanged = { [weak self] collections in
+            self?.libraryViewController.setCollections(collections)
         }
         libraryAccessCoordinator?.onTagAssignmentsChanged = { [weak self] in
             self?.libraryViewController.refreshTagAssignments()
         }
         libraryAccessCoordinator?.onVideoRemovalRestored = { [weak self] videoIDs in
             self?.libraryViewController.showRestoredVideos(videoIDs)
+        }
+        libraryAccessCoordinator?.onDuplicatesFound = { [weak self] summary in
+            self?.showDuplicatesFound(summary)
+        }
+        libraryAccessCoordinator?.onDuplicatesMerged = { [weak self] _ in
+            self?.showDuplicatesMerged()
         }
         libraryAccessCoordinator?.onVideoRemovalUndoDiscarded = { [weak self] in
             self?.libraryViewController.removeVideoRemovalUndoOffer()
@@ -357,19 +406,11 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryAccessCoordinator?.onOperationError = { [weak self] message in
             self?.libraryViewController.setOperationError(message)
         }
-        libraryViewController.configureRecovery(
-            onRecover: { [weak self] in self?.libraryAccessCoordinator?.recoverVideoAccess() },
-            onStop: { [weak self] in self?.libraryAccessCoordinator?.stopAccessRecovery() },
-            onDismiss: { [weak self] in self?.libraryAccessCoordinator?.dismissRecoveryResult() }
-        )
-        libraryAccessCoordinator?.onRecoveryChanged = { [weak self] status in
-            self?.libraryViewController.setRecoveryStatus(status)
-        }
         libraryAccessCoordinator?.onOperationStatusChanged = { [weak self] status in
             self?.libraryViewController.setOperationStatus(status)
         }
-        libraryAccessCoordinator?.onRelinkingVideoChanged = { [weak self] videoID in
-            self?.libraryViewController.setRelinkingVideoID(videoID)
+        libraryAccessCoordinator?.onRelinkingVideosChanged = { [weak self] videoIDs in
+            self?.libraryViewController.setRelinkingVideoIDs(videoIDs)
         }
 
         applyWindowPreferences()
@@ -397,6 +438,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             settingsWasKeyBeforePrivacyHide = nil
             presentedSettingsWindow?.close()
             libraryViewController.setPresetShortcutHintsVisible(false)
+            libraryViewController.hideSearchSuggestions()
             quickLookCoordinator.close()
             if !lockCoordinator.canUseTouchID {
                 stopTouchID()
@@ -771,6 +813,56 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryAccessCoordinator?.scanForNewVideos()
     }
 
+    @objc func findDuplicateVideos() {
+        guard lockCoordinator.state == .unlocked,
+              libraryViewController.canFindDuplicateVideos else { return }
+        libraryAccessCoordinator?.findDuplicateVideos()
+    }
+
+    @objc func mergeAllDuplicateVideos() {
+        guard lockCoordinator.state == .unlocked,
+              libraryViewController.canMergeAllDuplicateVideos else { return }
+        libraryAccessCoordinator?.mergeDuplicateVideos()
+    }
+
+    private func showDuplicatesFound(_ summary: DuplicateVideoSummary) {
+        guard lockCoordinator.state == .unlocked, let window = windowController.window else { return }
+        let unchecked = summary.uncheckedCount > 0
+            ? String(
+                localized: "duplicates.unchecked",
+                defaultValue: "Not compared yet: \(summary.uncheckedCount). Connect their drives and look again."
+            )
+            : nil
+        guard summary.groups.isEmpty == false else {
+            _ = TransientNotice.show(
+                in: window,
+                title: String(localized: "duplicates.none", defaultValue: "No Duplicate Videos"),
+                detail: unchecked
+            )
+            return
+        }
+        libraryViewController.navigateToPreset(.duplicates)
+        _ = TransientNotice.show(
+            in: window,
+            title: String(
+                localized: "duplicates.found",
+                defaultValue: "Found \(summary.videoCount) Duplicate Videos"
+            ),
+            detail: unchecked
+        )
+    }
+
+    private func showDuplicatesMerged() {
+        guard lockCoordinator.state == .unlocked, let window = windowController.window else { return }
+        _ = TransientNotice.show(
+            in: window,
+            title: String(localized: "duplicates.merged", defaultValue: "Merged Duplicates"),
+            action: TransientNotice.Action(title: String(localized: .actionUndo)) { [weak self] in
+                self?.libraryAccessCoordinator?.undoLatestDuplicateMerge()
+            }
+        )
+    }
+
     private func resolveFolderImportMethod() async -> FolderImportMethod? {
         switch preferencesStore.folderImportPreference {
         case .direct:
@@ -946,6 +1038,27 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         preferencesStore.skimmingEnabled.toggle()
     }
 
+    @objc func sortVideosBy(_ sender: NSMenuItem) {
+        chooseArrangement(sender)
+    }
+
+    @objc func setVideoSortDirection(_ sender: NSMenuItem) {
+        chooseArrangement(sender)
+    }
+
+    @objc func groupVideosBy(_ sender: NSMenuItem) {
+        chooseArrangement(sender)
+    }
+
+    @objc func setVideoGroupingDirection(_ sender: NSMenuItem) {
+        chooseArrangement(sender)
+    }
+
+    private func chooseArrangement(_ item: NSMenuItem) {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.chooseArrangement(item)
+    }
+
     @objc func expandAllGroups() {
         guard libraryCommandsAvailable else { return }
         libraryViewController.setAllGroupsExpanded(true)
@@ -1012,6 +1125,40 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.beginCreatingRootTag()
     }
 
+    @objc func newCollection() {
+        guard libraryCommandsAvailable, databaseStore != nil else { return }
+        libraryViewController.createCollection()
+    }
+
+    @objc func addSelectedVideosToCollection(_ sender: NSMenuItem) {
+        guard libraryCommandsAvailable, let collectionID = sender.representedObject as? String else { return }
+        libraryViewController.addSelectedVideos(toCollectionID: collectionID)
+    }
+
+    @objc func removeSelectedVideosFromCollection() {
+        guard libraryCommandsAvailable else { return }
+        libraryViewController.removeSelectedVideosFromCollection()
+    }
+
+    private func addVideos(_ videoIDs: [String], to collection: CollectionRecord) {
+        libraryAccessCoordinator?.addVideos(videoIDs, toCollection: collection.id) { [weak self] outcome in
+            guard let self, lockCoordinator.state == .unlocked,
+                  let window = windowController.window else { return }
+            let title: String
+            switch outcome {
+            case let .added(added) where added.count == 1:
+                title = String(localized: "collection.added.single", defaultValue: "Added to “\(collection.name)”")
+            case let .added(added):
+                title = String(localized: "collection.added.multiple", defaultValue: "Added \(added.count) videos to “\(collection.name)”")
+            case .alreadyIn:
+                title = String(localized: "collection.alreadyIn", defaultValue: "Already in “\(collection.name)”")
+            case .failed:
+                return
+            }
+            _ = TransientNotice.show(in: window, title: title)
+        }
+    }
+
     @objc func focusFilenameSearch() {
         guard lockCoordinator.state == .unlocked else { return }
         libraryViewController.focusFilenameSearch()
@@ -1020,6 +1167,26 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     @objc func presentAddFilterMenu() {
         guard lockCoordinator.state == .unlocked else { return }
         libraryViewController.presentAddFilterMenu()
+    }
+
+    @objc func presentAddSortMenu() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.presentAddSortMenu()
+    }
+
+    @objc func presentAddGroupingMenu() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.presentAddGroupingMenu()
+    }
+
+    @objc func changeTagRelationship() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.changeTagRelationship()
+    }
+
+    @objc func clearSearchFiltersAndSort() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.clearSearchFiltersAndSort()
     }
 
     @objc func showAllVideos() {
@@ -1087,6 +1254,16 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                 && databaseStore != nil
                 && libraryViewController.canScanForNewVideos
         }
+        if menuItem.action == #selector(findDuplicateVideos) {
+            return lockCoordinator.state == .unlocked && libraryIsKey
+                && databaseStore != nil
+                && libraryViewController.canFindDuplicateVideos
+        }
+        if menuItem.action == #selector(mergeAllDuplicateVideos) {
+            return lockCoordinator.state == .unlocked && libraryIsKey
+                && databaseStore != nil
+                && libraryViewController.canMergeAllDuplicateVideos
+        }
         if menuItem.action == #selector(undoLastMutation) {
             guard lockCoordinator.state == .unlocked else { return false }
             if let editor = activeTextEditor {
@@ -1132,6 +1309,10 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         case #selector(toggleSkimming):
             menuItem.state = preferencesStore.skimmingEnabled ? .on : .off
             return true
+        case #selector(sortVideosBy(_:)), #selector(setVideoSortDirection(_:)),
+             #selector(groupVideosBy(_:)), #selector(setVideoGroupingDirection(_:)):
+            let state = libraryCommandsAvailable ? libraryViewController.arrangementState : nil
+            return ArrangementMenu.validate(menuItem, state: state)
         case #selector(expandAllGroups):
             return libraryCommandsAvailable && libraryViewController.canExpandAllGroups
         case #selector(collapseAllGroups):
@@ -1152,6 +1333,15 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                 || (libraryCommandsAvailable && libraryViewController.canQuickLookSelectedVideos)
         case #selector(addTagsToSelectedVideos):
             return libraryCommandsAvailable && libraryViewController.canFocusTagInputForSelection
+        case #selector(newCollection):
+            menuItem.title = menuItem.keyEquivalent.isEmpty
+                ? String(localized: "collection.new", defaultValue: "New Collection")
+                : libraryViewController.newCollectionTitle
+            return libraryCommandsAvailable && databaseStore != nil && libraryViewController.canCreateCollection
+        case #selector(addSelectedVideosToCollection(_:)):
+            return libraryCommandsAvailable && libraryViewController.hasSelectedVideos
+        case #selector(removeSelectedVideosFromCollection):
+            return libraryCommandsAvailable && libraryViewController.canRemoveSelectedVideosFromCollection
         case #selector(removeSelectedVideos):
             if let title = libraryViewController.removeSelectedVideosTitle {
                 menuItem.title = title
@@ -1172,10 +1362,17 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                 && databaseStore != nil
                 && libraryViewController.canFocusFilenameSearch
         }
-        if menuItem.action == #selector(presentAddFilterMenu) {
+        let ruleCommands: [Selector: Bool] = [
+            #selector(presentAddFilterMenu): libraryViewController.canUseRuleCommands,
+            #selector(presentAddSortMenu): libraryViewController.canAddSort,
+            #selector(presentAddGroupingMenu): libraryViewController.canUseRuleCommands,
+            #selector(changeTagRelationship): libraryViewController.canChangeTagRelationship,
+            #selector(clearSearchFiltersAndSort): libraryViewController.canClearSearchFiltersAndSort,
+        ]
+        if let action = menuItem.action, let available = ruleCommands[action] {
             return lockCoordinator.state == .unlocked && libraryIsKey
                 && databaseStore != nil
-                && libraryViewController.canUseRuleCommands
+                && available
         }
         let presets: [Selector: LibraryFilter] = [
             #selector(showAllVideos): .all,
@@ -1266,8 +1463,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             }
             toggleTagFromShortcut(tagID, videoIDs: videoIDs)
             return true
-        case let .menu(action, exportFormat):
-            guard let item = Self.menuItem(in: NSApp.mainMenu, action: action, exportFormat: exportFormat),
+        case let .menu(action, variant):
+            guard let item = Self.menuItem(in: NSApp.mainMenu, action: action, variant: variant),
                   let menu = item.menu else { return false }
             menu.update()
             guard item.isEnabled else {
@@ -1306,13 +1503,12 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         }
     }
 
-    private static func menuItem(in menu: NSMenu?, action: Selector, exportFormat: NLEExportFormat?) -> NSMenuItem? {
+    private static func menuItem(in menu: NSMenu?, action: Selector, variant: String?) -> NSMenuItem? {
         for item in menu?.items ?? [] {
-            if item.action == action, !item.isHidden,
-               (item.representedObject as? NLEExportMenuChoice)?.format == exportFormat {
+            if item.action == action, !item.isHidden, ShortcutCommand.variant(of: item) == variant {
                 return item
             }
-            if let found = menuItem(in: item.submenu, action: action, exportFormat: exportFormat) { return found }
+            if let found = menuItem(in: item.submenu, action: action, variant: variant) { return found }
         }
         return nil
     }

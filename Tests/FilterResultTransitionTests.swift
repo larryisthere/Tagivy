@@ -180,7 +180,7 @@ final class FilterResultTransitionTests: XCTestCase {
         defaults.set(180.0, forKey: "VideoGridItemWidth")
         let grid = VideoGridViewController(
             onOpenVideo: { _ in }, onRevealVideos: { _ in }, onCopyPaths: { _ in },
-            onRelinkVideo: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
+            onRelinkVideos: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
             onSelectionChanged: { _ in }, thumbnailURL: thumbnailURL, resolveVideos: { _ in .empty },
             onAssignTagID: { _, _ in },
             onCancelImport: {}, onImportDroppedItems: { _ in }, onRemoveVideos: { _, _ in },

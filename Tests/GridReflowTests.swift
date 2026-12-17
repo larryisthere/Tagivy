@@ -325,10 +325,132 @@ final class GridReflowTests: XCTestCase {
     }
 
     @MainActor
+    func testEveryPictureTakesThePointerAfterLeavingGroupedDuplicates() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 0)
+        func video(_ index: Int) -> VideoRecord {
+            VideoRecord(
+                id: "v\(index)", libraryID: "test", relativePath: "V\(index).mov", filename: "V\(index).mov",
+                fileExtension: "mov", fileSize: 1, creationDate: nil, modificationDate: nil,
+                duration: 1, width: 320, height: 180, thumbnailID: nil, metadataStatus: .completed,
+                thumbnailStatus: .completed, firstIndexedAt: .distantPast, availability: .available,
+                contentFingerprint: Data([UInt8(index / 2)])
+            )
+        }
+        let duplicates = (0..<16).map(video)
+        // Duplicate Videos, a merge of the first pair, its undo, then a folder without groups.
+        grid.setGroupsDuplicates(true)
+        grid.setVideos(duplicates)
+        collection.layoutSubtreeIfNeeded()
+        grid.removeVideosAhead(ids: ["v1"])
+        collection.layoutSubtreeIfNeeded()
+        grid.setVideos(duplicates)
+        collection.layoutSubtreeIfNeeded()
+        grid.setGroupsDuplicates(false)
+        grid.setVideos((0..<35).map(video))
+        collection.layoutSubtreeIfNeeded()
+
+        let window = try XCTUnwrap(collection.window)
+        let contentView = try XCTUnwrap(window.contentView)
+        var deadPoints: [String] = []
+        for item in collection.visibleItems() {
+            guard let path = collection.indexPath(for: item),
+                  let cell = collection.layoutAttributesForItem(at: path)?.frame,
+                  collection.visibleRect.contains(cell) else { continue }
+            for row in 0..<10 {
+                let point = NSPoint(x: cell.midX, y: cell.minY + 12 + CGFloat(row) * cell.width * 0.04)
+                let hit = contentView.hitTest(contentView.convert(point, from: collection))
+                if hit?.isDescendant(of: item.view) != true || collection.indexPathForItem(at: point) != path {
+                    deadPoints.append("\(path.item)@\(Int(point.y)) hit \(hit.map { String(describing: type(of: $0)) } ?? "nil")")
+                }
+            }
+        }
+        XCTAssertEqual(deadPoints, [])
+    }
+
+    @MainActor
+    func testTheRoomAroundAPictureIsEmptySpaceAsInFinder() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 12)
+        let path = IndexPath(item: 4, section: 0)
+        let cell = try XCTUnwrap(collection.layoutAttributesForItem(at: path)?.frame)
+        let picture = NSPoint(x: cell.midX, y: cell.minY + cell.width / 2)
+        let besidePicture = NSPoint(x: cell.minX + 1, y: picture.y)
+        XCTAssertEqual(collection.indexPathForItem(at: picture), path)
+        XCTAssertNil(collection.indexPathForItem(at: besidePicture))
+
+        // A click beside the pictures deselects everything.
+        grid.selectAllVisibleVideos()
+        click(collection, at: besidePicture)
+        XCTAssertEqual(collection.selectionIndexPaths, [])
+
+        // A click on one of the selected videos leaves only it selected once the button comes up.
+        grid.selectAllVisibleVideos()
+        click(collection, at: picture)
+        XCTAssertEqual(collection.selectionIndexPaths, [path])
+    }
+
+    @MainActor
+    func testShiftArrowGrowsTheRangeAShiftPageStepMade() throws {
+        let suiteName = "GridReflowTests.\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: suiteName))
+        defer { defaults.removePersistentDomain(forName: suiteName) }
+        let (grid, collection) = makeGrid(defaults: defaults, count: 60)
+        grid.focusGrid()
+        XCTAssertEqual(collection.selectionIndexPaths, [IndexPath(item: 0, section: 0)])
+
+        press(VideoGridScrollKey.pageDownKeyCode, modifiers: [.function, .shift], in: collection)
+        let paged = collection.selectionIndexPaths.map(\.item).sorted()
+        XCTAssertGreaterThan(paged.count, 1)
+        XCTAssertEqual(paged, Array(0...paged.last!))
+
+        press(VideoGridScrollKey.rightArrowKeyCode, modifiers: [.function, .numericPad, .shift], in: collection)
+        XCTAssertEqual(collection.selectionIndexPaths.map(\.item).sorted(), Array(0...(paged.last! + 1)))
+
+        press(VideoGridScrollKey.leftArrowKeyCode, modifiers: [.function, .numericPad, .shift], in: collection)
+        press(VideoGridScrollKey.leftArrowKeyCode, modifiers: [.function, .numericPad, .shift], in: collection)
+        XCTAssertEqual(collection.selectionIndexPaths.map(\.item).sorted(), Array(0...(paged.last! - 1)))
+    }
+
+    /// A click whose button comes up right away, as the collection view's own tracking will read it.
+    @MainActor
+    private func click(_ collection: NSCollectionView, at point: NSPoint) {
+        guard let window = collection.window else { return XCTFail("The grid has no window") }
+        let location = collection.convert(point, to: nil)
+        func event(_ type: NSEvent.EventType) -> NSEvent? {
+            NSEvent.mouseEvent(
+                with: type, location: location, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1
+            )
+        }
+        guard let down = event(.leftMouseDown), let up = event(.leftMouseUp) else { return XCTFail("No mouse event") }
+        NSApp.postEvent(up, atStart: false)
+        collection.mouseDown(with: down)
+        // Delivered here only when the collection view didn't take it while following the click.
+        if let pending = NSApp.nextEvent(matching: .leftMouseUp, until: .now, inMode: .default, dequeue: true) {
+            collection.mouseUp(with: pending)
+        }
+    }
+
+    @MainActor
+    private func press(_ keyCode: UInt16, modifiers: NSEvent.ModifierFlags, in collection: NSCollectionView) {
+        guard let event = NSEvent.keyEvent(
+            with: .keyDown, location: .zero, modifierFlags: modifiers, timestamp: 0,
+            windowNumber: collection.window?.windowNumber ?? 0, context: nil, characters: "",
+            charactersIgnoringModifiers: "", isARepeat: false, keyCode: keyCode
+        ) else { return XCTFail("No key event") }
+        collection.keyDown(with: event)
+    }
+
+    @MainActor
     private func makeGrid(defaults: UserDefaults, count: Int) -> (VideoGridViewController, NSCollectionView) {
         let grid = VideoGridViewController(
             onOpenVideo: { _ in }, onRevealVideos: { _ in }, onCopyPaths: { _ in },
-            onRelinkVideo: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
+            onRelinkVideos: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
             onSelectionChanged: { _ in }, thumbnailURL: { _ in nil }, resolveVideos: { _ in .empty },
             onAssignTagID: { _, _ in },
             onCancelImport: {}, onImportDroppedItems: { _ in }, onRemoveVideos: { _, _ in },
@@ -477,7 +599,7 @@ final class GridColumnZoomTests: XCTestCase {
     private func makeGrid(defaults: UserDefaults, width: CGFloat) -> (VideoGridViewController, NSWindow) {
         let grid = VideoGridViewController(
             onOpenVideo: { _ in }, onRevealVideos: { _ in }, onCopyPaths: { _ in },
-            onRelinkVideo: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
+            onRelinkVideos: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
             onSelectionChanged: { _ in }, thumbnailURL: { _ in nil }, resolveVideos: { _ in .empty },
             onAssignTagID: { _, _ in },
             onCancelImport: {}, onImportDroppedItems: { _ in }, onRemoveVideos: { _, _ in },

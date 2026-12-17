@@ -116,10 +116,18 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     }
 
     enum EmptyContent: Equatable {
-        case importVideos, noMatches, hidden
+        case importVideos, noMatches, emptyCollection, hidden
 
-        static func resolve(libraryAvailable: Bool, hasConstraints: Bool, libraryCount: Int) -> Self {
+        /// - Parameter showsWholeManualCollection: a manual collection is shown with no search or filter
+        ///   narrowing it, so an empty grid means nothing was put in it yet.
+        static func resolve(
+            libraryAvailable: Bool,
+            hasConstraints: Bool,
+            libraryCount: Int,
+            showsWholeManualCollection: Bool = false
+        ) -> Self {
             guard libraryAvailable else { return .hidden }
+            if showsWholeManualCollection { return .emptyCollection }
             return !hasConstraints && libraryCount == 0 ? .importVideos : .noMatches
         }
     }
@@ -164,7 +172,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     private let onOpenVideo: (VideoRecord) -> Void
     private let onRevealVideos: ([VideoRecord]) -> Void
     private let onCopyPaths: ([VideoRecord]) -> Void
-    private let onRelinkVideo: (VideoRecord) -> Void
+    private let onRelinkVideos: ([VideoRecord]) -> Void
     private let onRetryRelinkVideo: (String) -> Void
     private let onPreviewVideos: ([VideoRecord]) -> Void
     var onSelectionChanged: ([VideoRecord]) -> Void
@@ -184,12 +192,20 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     /// The removal notice, so it can be taken down once its removal can no longer be undone.
     private var videoRemovalNotice: TransientNotice.ID?
     private var relinkNotice: TransientNotice.ID?
-    private var relinkingVideoID: String?
+    private var relinkingVideoIDs = Set<String>()
     private var relinkBrowsingContextRevision: Int?
     private var browsingContextRevision = 0
     private var videos: [VideoRecord] = []
     private var sections: [GroupSection] = []
     private var grouping = VideoGroupingPreference.standard
+    /// Duplicates show one group per content, whatever grouping is chosen.
+    private var groupsDuplicates = false
+    /// Unavailable Videos groups videos by the folder they were added from, so each group can be
+    /// relinked at once.
+    private var groupsByAddedFolder = false
+    private var isGrouped: Bool { groupsDuplicates || groupsByAddedFolder || grouping.key != .none }
+    var onMergeDuplicates: (([String]) -> Void)?
+    var addedFolder: ((VideoRecord) -> VideoAddedFolder?)?
     private var collapsedGroupIDs = Set<String>()
     private var selectedVideoIDs = Set<String>()
     private var selectionAnchorVideoID: String? {
@@ -228,6 +244,13 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         didSet { if skimsVideos != oldValue { refreshHover() } }
     }
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
+    /// The manual collections the shortcut menu offers to add the selection to.
+    var manualCollections: () -> [CollectionRecord] = { [] }
+    /// The manual collection being shown, whose videos Delete takes out of it.
+    var currentManualCollection: () -> CollectionRecord? = { nil }
+    /// Adds the selection to a manual collection by ID, or to a new one for nil.
+    var onAddSelectionToCollection: (String?) -> Void = { _ in }
+    var onRemoveSelectionFromCollection: () -> Void = {}
     /// A key press in the grid and the selected videos' ids; returns whether a shortcut used it.
     var onShortcutKey: ((NSEvent, () -> [String]) -> Bool)?
     /// Remove's current shortcut, shown on the Remove items of the grid's shortcut menus.
@@ -240,7 +263,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         onOpenVideo: @escaping (VideoRecord) -> Void,
         onRevealVideos: @escaping ([VideoRecord]) -> Void,
         onCopyPaths: @escaping ([VideoRecord]) -> Void,
-        onRelinkVideo: @escaping (VideoRecord) -> Void,
+        onRelinkVideos: @escaping ([VideoRecord]) -> Void,
         onRetryRelinkVideo: @escaping (String) -> Void,
         onPreviewVideos: @escaping ([VideoRecord]) -> Void,
         onSelectionChanged: @escaping ([VideoRecord]) -> Void,
@@ -258,7 +281,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         self.onOpenVideo = onOpenVideo
         self.onRevealVideos = onRevealVideos
         self.onCopyPaths = onCopyPaths
-        self.onRelinkVideo = onRelinkVideo
+        self.onRelinkVideos = onRelinkVideos
         self.onRetryRelinkVideo = onRetryRelinkVideo
         self.onPreviewVideos = onPreviewVideos
         self.onSelectionChanged = onSelectionChanged
@@ -324,8 +347,18 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         collectionView.onSelectionGesture = { [weak self] indexPath, modifiers in
             self?.handleSelectionGesture(at: indexPath, modifiers: modifiers) ?? false
         }
+        collectionView.onClickEnded = { [weak self] in
+            self?.finishNarrowingClick()
+        }
         collectionView.onRemoveSelection = { [weak self] in
             self?.requestRemoveSelectedVideos()
+        }
+        // In a manual collection, Delete takes the selection out of it, as in a Photos album;
+        // Command-Delete still removes videos from the library.
+        collectionView.onDeleteKey = { [weak self] in
+            guard let self, currentManualCollection() != nil, selectedVideoIDs.isEmpty == false else { return false }
+            onRemoveSelectionFromCollection()
+            return true
         }
         collectionView.onOpenSelection = { [weak self] in
             self?.openSelectedVideos()
@@ -487,8 +520,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     func setGrouping(_ preference: VideoGroupingPreference) {
         loadViewIfNeeded()
         guard grouping != preference else { return }
-        let wasGrouped = grouping.key != .none
-        if #available(macOS 26.0, *), wasGrouped, preference.key == .none {
+        let wasGrouped = isGrouped
+        if #available(macOS 26.0, *), wasGrouped, groupsDuplicates == false, preference.key == .none {
             renewScrollViewAfterPinnedHeaders()
         }
         grouping = preference
@@ -506,11 +539,47 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
     }
 
+    func setGroupsDuplicates(_ groupsDuplicates: Bool) {
+        loadViewIfNeeded()
+        guard self.groupsDuplicates != groupsDuplicates else { return }
+        if #available(macOS 26.0, *), groupsDuplicates == false, grouping.key == .none {
+            renewScrollViewAfterPinnedHeaders()
+        }
+        self.groupsDuplicates = groupsDuplicates
+        collapsedGroupIDs.removeAll()
+        rebuildSections()
+        reloadCollectionDataPreservingSelection()
+    }
+
+    func setGroupsByAddedFolder(_ groupsByAddedFolder: Bool) {
+        loadViewIfNeeded()
+        guard self.groupsByAddedFolder != groupsByAddedFolder else { return }
+        if #available(macOS 26.0, *), groupsByAddedFolder == false, groupsDuplicates == false, grouping.key == .none {
+            renewScrollViewAfterPinnedHeaders()
+        }
+        self.groupsByAddedFolder = groupsByAddedFolder
+        collapsedGroupIDs.removeAll()
+        rebuildSections()
+        reloadCollectionDataPreservingSelection()
+    }
+
     private func groupBucket(for video: VideoRecord) -> VideoGroupBucket {
         VideoGroupBucket.bucket(for: video, key: grouping.key)
     }
 
     private func rebuildSections() {
+        if groupsByAddedFolder {
+            sections = Self.addedFolderSections(videos, folder: addedFolder ?? { (_: VideoRecord) -> VideoAddedFolder? in nil })
+            collapsedGroupIDs.formIntersection(sections.map(\.id))
+            updateCollectionLayoutForGrouping()
+            return
+        }
+        if groupsDuplicates {
+            sections = Self.duplicateSections(videos)
+            collapsedGroupIDs.formIntersection(sections.map(\.id))
+            updateCollectionLayoutForGrouping()
+            return
+        }
         guard grouping.key != .none else {
             sections = [GroupSection(id: "all", title: nil, videos: videos)]
             collapsedGroupIDs.removeAll()
@@ -550,9 +619,66 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         updateCollectionLayoutForGrouping()
     }
 
+    /// One section per content, in the order the videos come, named after its first video. A search
+    /// can leave one video of a group; it still shows, so every listed video can be seen.
+    private static func duplicateSections(_ videos: [VideoRecord]) -> [GroupSection] {
+        var order: [Data] = []
+        var members: [Data: [VideoRecord]] = [:]
+        for video in videos {
+            guard let fingerprint = video.contentFingerprint else { continue }
+            if members[fingerprint] == nil { order.append(fingerprint) }
+            members[fingerprint, default: []].append(video)
+        }
+        return order.compactMap { fingerprint in
+            guard let group = members[fingerprint] else { return nil }
+            return GroupSection(
+                id: "duplicates." + fingerprint.map { String(format: "%02x", $0) }.joined(),
+                title: group[0].filename,
+                videos: group
+            )
+        }
+    }
+
+    /// One section per folder, in the order the videos come; videos with no known folder last.
+    static func addedFolderGroups(
+        _ videos: [VideoRecord], folder: (VideoRecord) -> VideoAddedFolder?
+    ) -> [(id: String, title: String?, videos: [VideoRecord])] {
+        var order: [String] = []
+        var titles: [String: String] = [:]
+        var members: [String: [VideoRecord]] = [:]
+        var unknown: [VideoRecord] = []
+        for video in videos {
+            guard let folder = folder(video) else {
+                unknown.append(video)
+                continue
+            }
+            if members[folder.path] == nil {
+                order.append(folder.path)
+                titles[folder.path] = folder.title
+            }
+            members[folder.path, default: []].append(video)
+        }
+        var sections = order.map { path in
+            (id: "folder." + path, title: titles[path], videos: members[path] ?? [])
+        }
+        if unknown.isEmpty == false {
+            sections.append((
+                id: "folder.unknown",
+                title: String(localized: "unavailable.group.unknownFolder", defaultValue: "Unknown Folder"),
+                videos: unknown
+            ))
+        }
+        return sections
+    }
+
+    private static func addedFolderSections(
+        _ videos: [VideoRecord], folder: (VideoRecord) -> VideoAddedFolder?
+    ) -> [GroupSection] {
+        addedFolderGroups(videos, folder: folder).map { GroupSection(id: $0.id, title: $0.title, videos: $0.videos) }
+    }
+
     private func updateCollectionLayoutForGrouping() {
         guard let layout = collectionView.collectionViewLayout as? NSCollectionViewFlowLayout else { return }
-        let isGrouped = grouping.key != .none
         layout.headerReferenceSize = isGrouped ? NSSize(width: 0, height: 34) : .zero
         layout.sectionHeadersPinToVisibleBounds = isGrouped
         layout.sectionInset = NSEdgeInsets(
@@ -565,15 +691,15 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     }
 
     var canExpandAllGroups: Bool {
-        grouping.key != .none && sections.contains { collapsedGroupIDs.contains($0.id) }
+        isGrouped && sections.contains { collapsedGroupIDs.contains($0.id) }
     }
 
     var canCollapseAllGroups: Bool {
-        grouping.key != .none && sections.contains { collapsedGroupIDs.contains($0.id) == false }
+        isGrouped && sections.contains { collapsedGroupIDs.contains($0.id) == false }
     }
 
     func setAllGroupsExpanded(_ expanded: Bool) {
-        guard grouping.key != .none else { return }
+        guard isGrouped else { return }
         let collapsed = expanded ? Set<String>() : Set(sections.map(\.id))
         guard collapsed != collapsedGroupIDs else { return }
         collapsedGroupIDs = collapsed
@@ -701,7 +827,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     /// Relink results are one-off, so they appear as a notice that fades on its own; the import banner is left as it is.
     func setOperationStatus(_ status: LibraryOperationStatus?) {
         loadViewIfNeeded()
-        if status != nil,
+        // A content check finishing later reports wherever the person is now.
+        if let status, status.isFolderRelinkCheckResult == false,
            relinkBrowsingContextRevision != browsingContextRevision {
             return
         }
@@ -759,12 +886,41 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                     self?.onRetryRelinkVideo(videoID)
                 }
             )
+        case let .folderRelinkSucceeded(count):
+            relinkNotice = TransientNotice.show(
+                in: window,
+                title: String(localized: "unavailable.relink.succeeded", defaultValue: "Relinked"),
+                detail: String(
+                    format: String(
+                        localized: "unavailable.relinkFolder.succeeded.detail",
+                        defaultValue: "Videos accessible again: %lld"
+                    ),
+                    count
+                )
+            )
+        case let .folderRelinkUnlinked(count):
+            relinkNotice = TransientNotice.show(
+                in: window,
+                title: String(
+                    localized: "unavailable.relinkFolder.unlinked.title",
+                    defaultValue: "Some Relinked Files Were Different Videos"
+                ),
+                detail: String(
+                    format: String(
+                        localized: "unavailable.relinkFolder.unlinked.detail",
+                        defaultValue: "Unlinked again after checking their content: %lld"
+                    ),
+                    count
+                )
+            )
         }
     }
 
-    func setRelinkingVideoID(_ videoID: String?) {
-        relinkingVideoID = videoID
-        if videoID != nil {
+    func setRelinkingVideoIDs(_ videoIDs: Set<String>) {
+        let headersChange = groupsByAddedFolder && relinkingVideoIDs.isEmpty != videoIDs.isEmpty
+        relinkingVideoIDs = videoIDs
+        if headersChange { reloadCollectionDataPreservingSelection() }
+        if videoIDs.isEmpty == false {
             relinkBrowsingContextRevision = browsingContextRevision
         } else {
             relinkBrowsingContextRevision = nil
@@ -878,7 +1034,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     func setVideos(_ videos: [VideoRecord], resetBrowsingState: Bool = false, isFilterChange: Bool = false) {
         loadViewIfNeeded()
-        if !resetBrowsingState, self.videos.map(\.id) == videos.map(\.id),
+        // Folder groups come from the library, not from the videos, so each new list regroups.
+        if !resetBrowsingState, groupsByAddedFolder == false, self.videos.map(\.id) == videos.map(\.id),
            zip(self.videos, videos).allSatisfy({ groupBucket(for: $0.0).id == groupBucket(for: $0.1).id }) {
             for video in videos { updateVideo(video, refreshThumbnail: false) }
             return
@@ -1224,7 +1381,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         at indexPath: IndexPath
     ) -> NSView {
         guard kind == NSCollectionView.elementKindSectionHeader,
-              grouping.key != .none,
+              isGrouped,
               sections.indices.contains(indexPath.section),
               let header = collectionView.makeSupplementaryView(
                 ofKind: kind,
@@ -1241,7 +1398,29 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             canExpandAll: canExpandAllGroups,
             canCollapseAll: canCollapseAllGroups,
             onToggle: { [weak self] in self?.toggleGroup(section.id) },
-            onSetAllExpanded: { [weak self] expanded in self?.setAllGroupsExpanded(expanded) }
+            onSetAllExpanded: { [weak self] expanded in self?.setAllGroupsExpanded(expanded) },
+            action: groupsDuplicates
+                ? VideoGroupHeaderAction(
+                    title: String(localized: "duplicates.merge", defaultValue: "Merge"),
+                    help: String(
+                        localized: "duplicates.merge.help",
+                        defaultValue: "Keep one video with all their tags, and its files as copies. Files aren’t changed."
+                    )
+                ) { [weak self] in self?.onMergeDuplicates?(section.videos.map(\.id)) }
+                : groupsByAddedFolder && section.id != "folder.unknown"
+                ? VideoGroupHeaderAction(
+                    title: String(localized: "unavailable.inspector.relink", defaultValue: "Relink…"),
+                    help: String(
+                        localized: "unavailable.group.relink.help",
+                        defaultValue: "Relink the videos in this group."
+                    ),
+                    isEnabled: relinkingVideoIDs.isEmpty
+                ) { [weak self] in
+                    let videos = section.videos.filter { $0.availability != .available }
+                    guard videos.isEmpty == false else { return }
+                    self?.onRelinkVideos(videos)
+                }
+                : nil
         )
         return header
     }
@@ -1271,8 +1450,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         notifySelectionChanged()
     }
 
-    /// Arrow keys move the selection inside the collection view: a plain arrow starts a new range from
-    /// the video it lands on, and Shift-arrow moves the range's far end away from any lead set earlier.
+    /// Plain arrow keys move the selection inside the collection view, and the video they land on
+    /// starts a new range.
     private func noteKeyboardSelectionChange(selected indexPaths: Set<IndexPath>) {
         guard let event = NSApp.currentEvent, event.type == .keyDown else { return }
         if event.modifierFlags.contains(.shift) == false,
@@ -1384,6 +1563,12 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             emptyTitleLabel.stringValue = String(localized: "library.noMatches", defaultValue: "No Matching Videos")
             emptyDetailLabel.stringValue = String(localized: "library.noMatches.detail",
                                                   defaultValue: "Try a different search or change the filters.")
+        case .emptyCollection:
+            emptyTitleLabel.stringValue = String(localized: "collection.empty", defaultValue: "No Videos in This Collection")
+            emptyDetailLabel.stringValue = String(
+                localized: "collection.empty.detail",
+                defaultValue: "Drag videos onto the collection in the sidebar, or choose Video > Add to Collection."
+            )
         }
     }
 
@@ -1528,6 +1713,14 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             isEnabled: selected.isEmpty == false
         ))
         menu.addItem(.separator())
+        menu.addItem(addToCollectionMenuItem())
+        if currentManualCollection() != nil {
+            menu.addItem(makeContextMenuItem(
+                title: String(localized: "collection.removeVideos", defaultValue: "Remove from Collection"),
+                action: #selector(removeFromCollectionFromContextMenu(_:)),
+                isEnabled: selected.isEmpty == false
+            ))
+        }
         menu.addItem(EditorExportMenu.item(
             scope: nil,
             isEnabled: true,
@@ -1548,6 +1741,45 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         return menu
     }
 
+    /// Add to Collection: each manual collection other than the one shown, then New Collection.
+    private func addToCollectionMenuItem() -> NSMenuItem {
+        let item = NSMenuItem(
+            title: String(localized: "collection.addVideos", defaultValue: "Add to Collection"),
+            action: nil,
+            keyEquivalent: ""
+        )
+        let submenu = NSMenu(title: item.title)
+        submenu.autoenablesItems = false
+        let shownID = currentManualCollection()?.id
+        let targets = manualCollections().filter { $0.id != shownID }
+        for collection in targets {
+            let collectionItem = makeContextMenuItem(
+                title: collection.name,
+                action: #selector(addToCollectionFromContextMenu(_:)),
+                isEnabled: true
+            )
+            collectionItem.representedObject = collection.id
+            collectionItem.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
+            submenu.addItem(collectionItem)
+        }
+        if targets.isEmpty == false { submenu.addItem(.separator()) }
+        submenu.addItem(makeContextMenuItem(
+            title: String(localized: "collection.new", defaultValue: "New Collection"),
+            action: #selector(addToCollectionFromContextMenu(_:)),
+            isEnabled: true
+        ))
+        item.submenu = submenu
+        return item
+    }
+
+    @objc private func addToCollectionFromContextMenu(_ sender: NSMenuItem) {
+        onAddSelectionToCollection(sender.representedObject as? String)
+    }
+
+    @objc private func removeFromCollectionFromContextMenu(_ sender: NSMenuItem) {
+        onRemoveSelectionFromCollection()
+    }
+
     @objc private func exportToEditorFromContextMenu(_ sender: NSMenuItem) {
         guard let choice = sender.representedObject as? NLEExportMenuChoice else { return }
         exportSelectedVideos(format: choice.format)
@@ -1557,20 +1789,16 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         let menu = NSMenu()
         menu.autoenablesItems = false
 
-        if selected.count == 1,
-           let video = selected.first,
-           video.availability == .unavailable {
+        if selected.isEmpty == false, selected.allSatisfy({ $0.availability != .available }) {
             let relinkItem = NSMenuItem(
-                title: String(
-                    localized: "unavailable.relink.action",
-                    defaultValue: "Relink Original…"
-                ),
-                action: #selector(relinkVideoFromContextMenu(_:)),
+                title: selected.count == 1
+                    ? String(localized: "unavailable.relink.action", defaultValue: "Relink Original…")
+                    : String(localized: "unavailable.relinkFolder.action", defaultValue: "Relink from Folder…"),
+                action: #selector(relinkVideosFromContextMenu(_:)),
                 keyEquivalent: ""
             )
             relinkItem.target = self
-            relinkItem.representedObject = video.id
-            relinkItem.isEnabled = relinkingVideoID != video.id
+            relinkItem.isEnabled = relinkingVideoIDs.isEmpty
             menu.addItem(relinkItem)
         }
         menu.addItem(makeContextMenuItem(
@@ -1699,8 +1927,16 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         return true
     }
 
-    /// Shift with Home, End, Page Up or Page Down: selects from the anchor to the first or last video,
-    /// or moves the far end of the range by a page, as Shift-click would.
+    /// A plain click on one of several selected videos leaves only that video selected once the button
+    /// comes up without a drag, as in Finder.
+    private func finishNarrowingClick() {
+        guard selectionBeforeClickNarrowed != nil else { return }
+        selectionBeforeClickNarrowed = nil
+        syncCollectionSelectionFromIDs()
+    }
+
+    /// Shift with an arrow key, Home, End, Page Up or Page Down: moves the far end of the range from the
+    /// anchor by one video, a row or a page, or to the first or last video, as Shift-click would.
     private func extendSelection(_ key: VideoGridScrollKey) {
         let visibleIndexPaths = visibleItemIndexPaths()
         guard visibleIndexPaths.isEmpty == false else { return }
@@ -1710,8 +1946,8 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         }
         let anchorPosition = position(selectionAnchorVideoID)
             ?? visibleIndexPaths.firstIndex { collectionView.selectionIndexPaths.contains($0) }
-        // Shift-arrow keys grow the range inside the collection view, so without a lead of our own the
-        // far end of the selected run that holds the anchor is where the range last grew to.
+        // Without a lead of our own, as after a selection rectangle, the far end of the selected run
+        // that holds the anchor is where the range last grew to.
         let leadPosition = position(selectionLeadVideoID) ?? anchorPosition.map { anchor -> Int in
             let isSelected = { (index: Int) in
                 self.collectionView.selectionIndexPaths.contains(visibleIndexPaths[index])
@@ -1771,10 +2007,10 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
         copySelectedVideoFilenames()
     }
 
-    @objc private func relinkVideoFromContextMenu(_ sender: NSMenuItem) {
-        guard let video = video(from: sender),
-              video.availability == .unavailable else { return }
-        onRelinkVideo(video)
+    @objc private func relinkVideosFromContextMenu(_ sender: NSMenuItem) {
+        let selected = selectedVideos()
+        guard selected.isEmpty == false, selected.allSatisfy({ $0.availability != .available }) else { return }
+        onRelinkVideos(selected)
     }
 
     @objc private func removeVideosFromContextMenu(_ sender: NSMenuItem) {
@@ -2125,13 +2361,23 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     }
 }
 
+/// The button at the end of a group's title row, such as Merge for a group of duplicates.
+private struct VideoGroupHeaderAction {
+    let title: String
+    let help: String
+    var isEnabled = true
+    let perform: () -> Void
+}
+
 @MainActor
 private final class VideoGroupHeaderView: NSView {
     private let disclosureButton = NSButton()
     private let titleButton = NSButton()
     private let countLabel = NSTextField(labelWithString: "")
+    private let mergeButton = NSButton()
     private let separator = NSBox()
     private var onToggle: (() -> Void)?
+    private var onAction: (() -> Void)?
     private var onSetAllExpanded: ((Bool) -> Void)?
     private var isExpanded = true
     private var canExpandAll = false
@@ -2164,12 +2410,26 @@ private final class VideoGroupHeaderView: NSView {
         countLabel.font = .systemFont(ofSize: 11)
         countLabel.textColor = .secondaryLabelColor
 
+        mergeButton.translatesAutoresizingMaskIntoConstraints = false
+        mergeButton.title = String(localized: "duplicates.merge", defaultValue: "Merge")
+        mergeButton.bezelStyle = .push
+        mergeButton.controlSize = .small
+        mergeButton.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        mergeButton.target = self
+        mergeButton.action = #selector(merge)
+        mergeButton.toolTip = String(
+            localized: "duplicates.merge.help",
+            defaultValue: "Keep one video with all their tags, and its files as copies. Files aren’t changed."
+        )
+        mergeButton.isHidden = true
+
         separator.translatesAutoresizingMaskIntoConstraints = false
         separator.boxType = .separator
 
         addSubview(disclosureButton)
         addSubview(titleButton)
         addSubview(countLabel)
+        addSubview(mergeButton)
         addSubview(separator)
         NSLayoutConstraint.activate([
             disclosureButton.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
@@ -2180,7 +2440,9 @@ private final class VideoGroupHeaderView: NSView {
             titleButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             countLabel.leadingAnchor.constraint(equalTo: titleButton.trailingAnchor, constant: 6),
             countLabel.centerYAnchor.constraint(equalTo: centerYAnchor),
-            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -20),
+            countLabel.trailingAnchor.constraint(lessThanOrEqualTo: mergeButton.leadingAnchor, constant: -8),
+            mergeButton.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
+            mergeButton.centerYAnchor.constraint(equalTo: centerYAnchor),
             separator.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 20),
             separator.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -20),
             separator.bottomAnchor.constraint(equalTo: bottomAnchor),
@@ -2205,9 +2467,17 @@ private final class VideoGroupHeaderView: NSView {
         canExpandAll: Bool,
         canCollapseAll: Bool,
         onToggle: @escaping () -> Void,
-        onSetAllExpanded: @escaping (Bool) -> Void
+        onSetAllExpanded: @escaping (Bool) -> Void,
+        action: VideoGroupHeaderAction? = nil
     ) {
         self.onToggle = onToggle
+        onAction = action?.perform
+        mergeButton.isHidden = action == nil
+        if let action {
+            mergeButton.title = action.title
+            mergeButton.toolTip = action.help
+            mergeButton.isEnabled = action.isEnabled
+        }
         self.onSetAllExpanded = onSetAllExpanded
         self.isExpanded = isExpanded
         self.canExpandAll = canExpandAll
@@ -2225,10 +2495,19 @@ private final class VideoGroupHeaderView: NSView {
         setAccessibilityExpanded(isExpanded)
     }
 
-    /// Clicks anywhere in the row reach the row itself, as with a group header in Finder's list view.
+    /// Clicks anywhere in the row reach the row itself, as with a group header in Finder's list view,
+    /// except on its Merge button.
     override func hitTest(_ point: NSPoint) -> NSView? {
-        guard frame.contains(point) else { return nil }
+        // A header the grid keeps hidden for reuse, where a group was, is no longer there.
+        guard super.hitTest(point) != nil else { return nil }
+        if mergeButton.isHidden == false, mergeButton.frame.contains(convert(point, from: superview)) {
+            return mergeButton
+        }
         return self
+    }
+
+    @objc private func merge() {
+        onAction?()
     }
 
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
@@ -2656,7 +2935,11 @@ private final class VideoCollectionView: NSCollectionView {
     var onContextMenuItem: ((IndexPath) -> NSMenu?)?
     var onPreviewSelection: (() -> Void)?
     var onSelectionGesture: ((IndexPath?, NSEvent.ModifierFlags) -> Bool)?
+    /// The mouse button came up after a click on the grid.
+    var onClickEnded: (() -> Void)?
     var onRemoveSelection: (() -> Void)?
+    /// Delete or Forward Delete without modifiers; returns whether it was used.
+    var onDeleteKey: (() -> Bool)?
     var onOpenSelection: (() -> Void)?
     var onSelectAll: (() -> Void)?
     var onExtendSelection: ((VideoGridScrollKey) -> Void)?
@@ -2745,6 +3028,14 @@ private final class VideoCollectionView: NSCollectionView {
         onSelectAll()
     }
 
+    /// Only an item's picture and name count as the item; the room around them is the grid's empty
+    /// space, as in Finder, so a click there deselects or starts a selection rectangle.
+    override func indexPathForItem(at point: NSPoint) -> IndexPath? {
+        guard let indexPath = super.indexPathForItem(at: point) else { return nil }
+        guard let item = item(at: indexPath) as? VideoCollectionViewItem else { return indexPath }
+        return item.contentContains(item.view.convert(point, from: self)) ? indexPath : nil
+    }
+
     override func mouseDown(with event: NSEvent) {
         let point = convert(event.locationInWindow, from: nil)
         let indexPath = indexPathForItem(at: point)
@@ -2753,9 +3044,16 @@ private final class VideoCollectionView: NSCollectionView {
             return
         }
         super.mouseDown(with: event)
+        // The collection view may follow the click until the button comes up.
+        if NSEvent.pressedMouseButtons & 1 == 0 { onClickEnded?() }
         guard event.clickCount == 2 else { return }
         guard let indexPath else { return }
         onDoubleClickItem?(indexPath)
+    }
+
+    override func mouseUp(with event: NSEvent) {
+        super.mouseUp(with: event)
+        onClickEnded?()
     }
 
     override func menu(for event: NSEvent) -> NSMenu? {
@@ -2765,9 +3063,14 @@ private final class VideoCollectionView: NSCollectionView {
     }
 
     override func keyDown(with event: NSEvent) {
-        if onShortcutKey?(event) == true { return }
         let relevantModifiers: NSEvent.ModifierFlags = [.command, .control, .option, .shift]
         let modifiers = event.modifierFlags.intersection(relevantModifiers)
+        // In a manual collection Delete takes videos out of it, as in a Photos album, even where a
+        // custom shortcut puts Delete on a library command.
+        if event.keyCode == 51 || event.keyCode == 117, modifiers.isEmpty, onDeleteKey?() == true {
+            return
+        }
+        if onShortcutKey?(event) == true { return }
         if event.keyCode == 51, modifiers == [.command] {
             onRemoveSelection?()
             return
@@ -3078,6 +3381,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
 
     override func loadView() {
         let container = VideoCollectionItemView()
+        container.contentContains = { [weak self] point in self?.contentContains(point) ?? false }
         container.wantsLayer = true
 
         thumbnailView.translatesAutoresizingMaskIntoConstraints = false
@@ -3194,6 +3498,7 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         refreshPictureAspect()
         filenameLabel.stringValue = video.filename
         thumbnailView.setDuration(video.duration, fallback: video.fileExtension.uppercased())
+        thumbnailView.setCopyCount(video.copyCount, missing: video.missingCopyCount)
     }
 
     func setShowsFileNames(_ showsFileNames: Bool) {
@@ -3263,6 +3568,11 @@ private final class VideoCollectionViewItem: NSCollectionViewItem {
         }
     }
 
+    /// Whether `point`, in the item's view, is on its picture or on its name.
+    func contentContains(_ point: NSPoint) -> Bool {
+        thumbnailView.frame.contains(point) || (showsFileNames && filenamePillView.frame.contains(point))
+    }
+
     private func updateSelectionAppearance() {
         CATransaction.begin()
         CATransaction.setDisableActions(true)
@@ -3285,6 +3595,7 @@ private final class VideoThumbnailView: NSView {
     private let skimmingView = SkimmingFrameView()
     private let infoShade = NSView()
     private let portraitIcon = NSImageView()
+    private let copiesIcon = NSImageView()
     private let timeLabel = NSTextField(labelWithString: "")
     private let timeGroup = NSStackView()
     private var duration: Double?
@@ -3315,6 +3626,25 @@ private final class VideoThumbnailView: NSView {
             fade.fillMode = .backwards
             layer.add(fade, forKey: "infoAfterZoom")
         }
+    }
+
+    /// Marks a video the library has more than one file of, in orange when some of them can't be
+    /// found, as Details marks those copies.
+    func setCopyCount(_ count: Int, missing: Int) {
+        copiesIcon.isHidden = count < 2
+        guard count > 1 else { return }
+        let label = missing > 0
+            ? String(
+                format: String(localized: "grid.copiesMissing", defaultValue: "%1$lld Copies, %2$lld Can’t Be Found"),
+                count, missing
+            )
+            : String(
+                format: String(localized: "grid.copies", defaultValue: "%lld Copies"),
+                count
+            )
+        copiesIcon.contentTintColor = missing > 0 ? .systemOrange : .white
+        copiesIcon.toolTip = label
+        copiesIcon.setAccessibilityLabel(label)
     }
 
     func setDuration(_ duration: Double?, fallback: String) {
@@ -3480,6 +3810,11 @@ private final class VideoThumbnailView: NSView {
         timeLabel.font = .monospacedDigitSystemFont(ofSize: 11, weight: .semibold)
         timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
 
+        copiesIcon.image = NSImage(systemSymbolName: "square.on.square", accessibilityDescription: nil)
+        copiesIcon.symbolConfiguration = .init(pointSize: 9, weight: .semibold)
+        copiesIcon.contentTintColor = .white
+        copiesIcon.isHidden = true
+        timeGroup.addArrangedSubview(copiesIcon)
         timeGroup.addArrangedSubview(portraitIcon)
         timeGroup.addArrangedSubview(timeLabel)
         timeGroup.translatesAutoresizingMaskIntoConstraints = false
@@ -3664,6 +3999,14 @@ private final class VideoCollectionItemView: NSView {
     /// Laid out from the top, like the grid, so a zoom can resize the cell from its top-left corner
     /// while the picture and labels stay put.
     override var isFlipped: Bool { true }
+
+    /// Whether a point in this view is on the item's picture or name; elsewhere the grid takes the click.
+    var contentContains: ((NSPoint) -> Bool)?
+
+    override func hitTest(_ point: NSPoint) -> NSView? {
+        if let contentContains, contentContains(convert(point, from: superview)) == false { return nil }
+        return super.hitTest(point)
+    }
 
     /// Keeps a dragged item in place. NSCollectionView otherwise fades the source items out while
     /// they are dragged and back in on drop, which reads as reordering, and the grid does not reorder.

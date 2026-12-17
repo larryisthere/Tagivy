@@ -224,7 +224,7 @@ final class MediaProcessingServiceTests: XCTestCase {
     }
 
     // A format that became readable is retried even if the retry couldn't run then: while the
-    // library restored, during access recovery, or after a failed read of the library.
+    // library restored, or after a failed read of the library.
     func testUnreadMediaRetryIsKeptUntilItCanRun() {
         var queue = UnreadMediaRetryQueue()
         XCTAssertNil(queue.request(["mxf"], canRunNow: false))
@@ -252,7 +252,7 @@ final class MediaProcessingServiceTests: XCTestCase {
         XCTAssertTrue(deferred.takeReady(resolvedURLs: [video.id: sourceURL]).isEmpty)
     }
 
-    func testRecoveryReplayDrainsUnrelatedDeferredWorkWithoutEnqueuingRecoveredIDs() {
+    func testAutomaticRecoveryDrainsUnrelatedDeferredWorkWithoutEnqueuingRecoveredIDs() {
         let recovered = makeVideo(id: "recovered")
         let unrelated = makeVideo(id: "unrelated")
         let url = URL(fileURLWithPath: "/synthetic/fixture.mp4")
@@ -261,12 +261,10 @@ final class MediaProcessingServiceTests: XCTestCase {
         var exclusions = RecoveryMediaExclusions()
         deferred.hold(recovered)
         deferred.hold(unrelated)
-        exclusions.beginRecovery([recovered.id])
-        XCTAssertEqual(deferred.takeReady(resolvedURLs: resolved, excluding: exclusions.blockedIDs), [unrelated])
         exclusions.beginAutomaticRecovery(recovered.id)
+        XCTAssertEqual(deferred.takeReady(resolvedURLs: resolved, excluding: exclusions.blockedIDs), [unrelated])
         exclusions.recordRestored(recovered.id)
         exclusions.finishAutomaticRecovery(recovered.id)
-        exclusions.finishRecovery()
         for _ in 0..<2 {
             XCTAssertTrue(deferred.takeReady(resolvedURLs: resolved, excluding: exclusions.blockedIDs).isEmpty)
         }

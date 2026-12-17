@@ -99,7 +99,7 @@ final class InspectorViewController: NSViewController {
     private let loadTagStates: ([String], @escaping ([String: TagAssignmentState]) -> Void) -> Void
     private let filePath: (VideoRecord) -> String?
     private let offlineSourceName: (VideoRecord) -> String?
-    private let onRelinkVideo: (VideoRecord) -> Void
+    private let onRelinkVideos: ([VideoRecord]) -> Void
     private let onRemoveVideos: ([String], @escaping (Bool) -> Void) -> Void
     private var selectedVideo: VideoRecord?
     private var selectedVideos: [VideoRecord] = []
@@ -130,8 +130,10 @@ final class InspectorViewController: NSViewController {
         return button
     }()
     private var browsingContext: InspectorBrowsingContext = .library
-    private var relinkingVideoID: String?
+    private var relinkingVideoIDs = Set<String>()
     var onVideoRemoved: ((Int) -> Void)?
+    /// Escape in the inspector gives the keyboard back to the videos.
+    var onReleaseFocus: (() -> Void)?
     var onShowFormatsSettings: (() -> Void)?
     /// Reads where and with what the video was shot; nil when the file can't be read now.
     var loadCaptureInfo: ((VideoRecord) async -> VideoCaptureInfo?)?
@@ -170,6 +172,18 @@ final class InspectorViewController: NSViewController {
     /// Get Info; the full sentence is for a video whose media couldn't be read at all.
     private var unknownFieldValue = "—"
     private var formatExtensionSubscription: AnyCancellable?
+    /// The video's files, read when Details shows a video that has more than one.
+    var loadVideoCopies: ((VideoRecord) async -> [VideoCopy])?
+    var onRevealCopy: ((VideoCopy) -> Void)?
+    var onSetPrimaryCopy: ((VideoCopy, @escaping (Bool) -> Void) -> Void)?
+    var onRemoveCopy: ((VideoCopy, @escaping (Bool) -> Void) -> Void)?
+    private var videoCopiesCache: (key: String, copies: [VideoCopy])?
+    private var videoCopiesLoadingKey: String?
+    /// Changes when files may have come or gone, so copy statuses are checked again.
+    private var videoCopiesRevision = 0
+    private var videoCopiesTask: Task<Void, Never>?
+    /// The copies the rows on screen show, which their menus act on.
+    private var shownVideoCopies: [VideoCopy] = []
     var selectedVideoIDs: [String] { selectedVideos.map(\.id) }
 
     init(
@@ -177,14 +191,14 @@ final class InspectorViewController: NSViewController {
         loadTagStates: @escaping ([String], @escaping ([String: TagAssignmentState]) -> Void) -> Void,
         filePath: @escaping (VideoRecord) -> String?,
         offlineSourceName: @escaping (VideoRecord) -> String?,
-        onRelinkVideo: @escaping (VideoRecord) -> Void,
+        onRelinkVideos: @escaping ([VideoRecord]) -> Void,
         onRemoveVideos: @escaping ([String], @escaping (Bool) -> Void) -> Void
     ) {
         self.onApplyTagDraft = onApplyTagDraft
         self.loadTagStates = loadTagStates
         self.filePath = filePath
         self.offlineSourceName = offlineSourceName
-        self.onRelinkVideo = onRelinkVideo
+        self.onRelinkVideos = onRelinkVideos
         self.onRemoveVideos = onRemoveVideos
         super.init(nibName: nil, bundle: nil)
         // Installing a format extension changes whether Details asks for one.
@@ -312,9 +326,9 @@ final class InspectorViewController: NSViewController {
         scheduleInitialTagStateLoadIfNeeded()
     }
 
-    func setRelinkingVideoID(_ videoID: String?) {
-        guard relinkingVideoID != videoID else { return }
-        relinkingVideoID = videoID
+    func setRelinkingVideoIDs(_ videoIDs: Set<String>) {
+        guard relinkingVideoIDs != videoIDs else { return }
+        relinkingVideoIDs = videoIDs
         renderSelection()
     }
 
@@ -477,7 +491,18 @@ final class InspectorViewController: NSViewController {
         let pathField = video.availability == .unavailable
             ? (lastKnownLocation.title, lastKnownLocation.value)
             : (String(localized: .detailPath), filePath(video) ?? String(localized: .detailPathUnavailable))
-        addDetailSection(.file, fields: fileFields, stackedField: pathField)
+        if let copies = videoCopies(for: video), copies.count > 1,
+           let primary = copies.first(where: \.isPrimary) {
+            addDetailSection(
+                .file,
+                fields: fileFields,
+                stackedField: (String(localized: .detailPath), primary.path ?? primary.relativePath),
+                accessory: makeCopyList(copies.filter { $0.isPrimary == false })
+            )
+        } else {
+            shownVideoCopies = []
+            addDetailSection(.file, fields: fileFields, stackedField: pathField)
+        }
         let providers = missingFormatProviders(video)
         if providers.isEmpty == false {
             addFormatExtensionHint(fileExtension: video.fileExtension, providers: providers)
@@ -519,6 +544,162 @@ final class InspectorViewController: NSViewController {
 
     private var mode: Mode {
         Self.mode(forSegment: sectionControl.selectedSegment, in: browsingContext)
+    }
+
+    /// The copies of a video with more than one, or nil while they load; Details redraws once they arrive.
+    private func videoCopies(for video: VideoRecord) -> [VideoCopy]? {
+        guard video.copyCount > 1, let loadVideoCopies else { return nil }
+        let key = "\(video.id)|\(video.copyCount)|\(video.missingCopyCount)|\(video.relativePath)|\(video.availability)|\(videoCopiesRevision)"
+        // Until the new statuses arrive, the same video keeps showing its list instead of flickering.
+        let shownWhileLoading = videoCopiesCache.flatMap { $0.key.hasPrefix("\(video.id)|") ? $0.copies : nil }
+        if let cached = videoCopiesCache, cached.key == key { return cached.copies }
+        guard videoCopiesLoadingKey != key else { return shownWhileLoading }
+        videoCopiesLoadingKey = key
+        videoCopiesTask?.cancel()
+        videoCopiesTask = Task { [weak self] in
+            let copies = await loadVideoCopies(video)
+            guard let self, !Task.isCancelled else { return }
+            videoCopiesLoadingKey = nil
+            let previous = videoCopiesCache?.copies ?? []
+            videoCopiesCache = (key, copies)
+            // A list already shown is redrawn even when it shrank to one copy, so it doesn't stay stale.
+            guard previous != copies, copies.count > 1 || previous.count > 1,
+                  selectedVideo?.id == video.id, mode == .details else { return }
+            renderSelection()
+        }
+        return shownWhileLoading
+    }
+
+    /// Checks the shown video's copies again, such as after a drive is connected.
+    func refreshVideoCopies() {
+        videoCopiesRevision += 1
+        guard let video = selectedVideo, mode == .details else { return }
+        _ = videoCopies(for: video)
+    }
+
+    /// Each copy's path, whether it is the primary one or can't be opened, and its actions.
+    private func makeCopyList(_ copies: [VideoCopy]) -> NSView {
+        shownVideoCopies = copies
+        let title = NSTextField(labelWithString: String(localized: "detail.otherCopies", defaultValue: "Other Copies"))
+        title.font = .systemFont(ofSize: 11)
+        title.textColor = .secondaryLabelColor
+        let list = NSStackView(views: [title])
+        list.orientation = .vertical
+        list.alignment = .leading
+        list.spacing = 8
+        for (index, copy) in copies.enumerated() {
+            let row = makeCopyRow(copy, index: index)
+            list.addArrangedSubview(row)
+            row.widthAnchor.constraint(equalTo: list.widthAnchor).isActive = true
+        }
+        return list
+    }
+
+    private func makeCopyRow(_ copy: VideoCopy, index: Int) -> NSView {
+        let pathLabel = NSTextField(wrappingLabelWithString: copy.path ?? copy.relativePath)
+        pathLabel.font = .systemFont(ofSize: 11)
+        pathLabel.textColor = copy.status == .available ? .labelColor : .secondaryLabelColor
+        pathLabel.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+        let text = NSStackView(views: [pathLabel])
+        text.orientation = .vertical
+        text.alignment = .leading
+        text.spacing = 2
+        var notes: [String] = []
+        switch copy.status {
+        case .available: break
+        case .notConnected: notes.append(String(localized: "detail.copy.notConnected", defaultValue: "Not Connected"))
+        case .noAccess: notes.append(String(localized: "detail.copy.noAccess", defaultValue: "No Access"))
+        case .missing: notes.append(String(localized: "detail.copy.missing", defaultValue: "Can’t Be Found"))
+        }
+        if notes.isEmpty == false {
+            let note = NSTextField(labelWithString: notes.joined(separator: " · "))
+            note.font = .systemFont(ofSize: 10)
+            note.textColor = copy.status == .missing ? .systemOrange : .secondaryLabelColor
+            // Above the path, so it reads as the label of this copy and not of the one below.
+            text.insertArrangedSubview(note, at: 0)
+        }
+        pathLabel.widthAnchor.constraint(equalTo: text.widthAnchor).isActive = true
+
+        let menu = copyMenu(for: copy, index: index)
+        let actions = NSButton(
+            image: NSImage(
+                systemSymbolName: "ellipsis.circle",
+                accessibilityDescription: String(localized: "detail.copy.actions", defaultValue: "Copy Actions")
+            ) ?? NSImage(),
+            target: self,
+            action: #selector(showCopyMenu(_:))
+        )
+        actions.isBordered = false
+        actions.contentTintColor = .secondaryLabelColor
+        actions.tag = index
+        actions.toolTip = String(localized: "detail.copy.actions", defaultValue: "Copy Actions")
+        actions.setContentHuggingPriority(.required, for: .horizontal)
+
+        let row = NSStackView(views: [text, actions])
+        row.orientation = .horizontal
+        row.alignment = .top
+        row.spacing = 6
+        row.menu = menu
+        return row
+    }
+
+    private func copyMenu(for copy: VideoCopy, index: Int) -> NSMenu {
+        let menu = NSMenu()
+        let reveal = NSMenuItem(
+            title: String(localized: "video.action.reveal", defaultValue: "Show in Finder"),
+            action: copy.status == .available ? #selector(revealCopy(_:)) : nil,
+            keyEquivalent: ""
+        )
+        let primary = NSMenuItem(
+            title: String(localized: "detail.copy.setPrimary", defaultValue: "Use as Primary Copy"),
+            action: copy.isPrimary ? nil : #selector(setPrimaryCopy(_:)),
+            keyEquivalent: ""
+        )
+        let remove = NSMenuItem(
+            title: String(localized: "detail.copy.remove", defaultValue: "Remove Copy from Tagivy"),
+            action: #selector(removeCopy(_:)),
+            keyEquivalent: ""
+        )
+        for item in [reveal, primary, remove] {
+            item.target = self
+            item.tag = index
+            menu.addItem(item)
+            if item === primary { menu.addItem(.separator()) }
+        }
+        menu.autoenablesItems = false
+        reveal.isEnabled = reveal.action != nil
+        primary.isEnabled = primary.action != nil
+        remove.isEnabled = remove.action != nil
+        return menu
+    }
+
+    @objc private func showCopyMenu(_ sender: NSButton) {
+        guard shownVideoCopies.indices.contains(sender.tag) else { return }
+        let copy = shownVideoCopies[sender.tag]
+        let menu = copyMenu(for: copy, index: sender.tag)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+    }
+
+    @objc private func revealCopy(_ sender: NSMenuItem) {
+        guard shownVideoCopies.indices.contains(sender.tag) else { return }
+        onRevealCopy?(shownVideoCopies[sender.tag])
+    }
+
+    @objc private func setPrimaryCopy(_ sender: NSMenuItem) {
+        guard shownVideoCopies.indices.contains(sender.tag) else { return }
+        onSetPrimaryCopy?(shownVideoCopies[sender.tag]) { [weak self] _ in self?.reloadVideoCopies() }
+    }
+
+    @objc private func removeCopy(_ sender: NSMenuItem) {
+        guard shownVideoCopies.indices.contains(sender.tag) else { return }
+        onRemoveCopy?(shownVideoCopies[sender.tag]) { [weak self] _ in self?.reloadVideoCopies() }
+    }
+
+    private func reloadVideoCopies() {
+        videoCopiesCache = nil
+        videoCopiesLoadingKey = nil
+        guard selectedVideo != nil, mode == .details else { return }
+        renderSelection()
     }
 
     /// Tags and Details are always the first two sections; Unavailable Videos adds Resolve after them,
@@ -619,11 +800,11 @@ final class InspectorViewController: NSViewController {
                 videos.count
             ))
             addSecondaryText(String(
-                localized: "unavailable.resolve.selection.detail",
-                defaultValue: "Relinking requires confirming each original file individually. The current selection can only be removed in a batch."
+                localized: "unavailable.resolve.selection.relinkFolder",
+                defaultValue: "Relink finds these videos in a folder or drive you choose."
             ))
             addUnavailableSelectionCounts(videos)
-            addResolveActions(showsRelink: false)
+            addResolveActions(showsRelink: true)
             return
         }
 
@@ -654,7 +835,7 @@ final class InspectorViewController: NSViewController {
                     defaultValue: "The source is not connected"
                 )
             )])
-            addResolveActions(showsRelink: false)
+            addResolveActions(showsRelink: true)
         case .available:
             addSecondaryText(String(localized: .inspectorEmpty))
         }
@@ -704,19 +885,21 @@ final class InspectorViewController: NSViewController {
     private func addResolveActions(showsRelink: Bool) {
         var buttons: [NSButton] = []
         if showsRelink {
-            let isRelinking = selectedVideo.map { $0.id == relinkingVideoID } ?? false
+            let isRelinking = selectedVideos.contains { relinkingVideoIDs.contains($0.id) }
             let relinkButton = NSButton(
-                title: isRelinking
+                title: !isRelinking
+                    ? String(localized: "unavailable.inspector.relink", defaultValue: "Relink…")
+                    : relinkingVideoIDs.count == 1
                     ? String(
                         localized: "unavailable.relink.checking",
                         defaultValue: "Checking the selected file…"
                     )
-                    : String(localized: "unavailable.inspector.relink", defaultValue: "Relink…"),
+                    : String(localized: "unavailable.relinkFolder.finding", defaultValue: "Finding Videos…"),
                 target: self,
                 action: #selector(relinkSelectedVideo)
             )
             relinkButton.bezelColor = .controlAccentColor
-            relinkButton.isEnabled = isRelinking == false
+            relinkButton.isEnabled = relinkingVideoIDs.isEmpty
             buttons.append(relinkButton)
         }
         let removeButton = NSButton(
@@ -724,7 +907,7 @@ final class InspectorViewController: NSViewController {
             target: self,
             action: #selector(removeSelectedUnavailableVideos)
         )
-        removeButton.isEnabled = selectedVideos.contains { $0.id == relinkingVideoID } == false
+        removeButton.isEnabled = selectedVideos.contains { relinkingVideoIDs.contains($0.id) } == false
         buttons.append(removeButton)
         let row = NSStackView(views: buttons)
         row.orientation = .horizontal
@@ -738,10 +921,10 @@ final class InspectorViewController: NSViewController {
     }
 
     @objc private func relinkSelectedVideo() {
-        guard let selectedVideo,
-              selectedVideo.id != relinkingVideoID,
-              selectedVideo.availability == .unavailable else { return }
-        onRelinkVideo(selectedVideo)
+        let videos = selectedVideos
+        guard videos.isEmpty == false, relinkingVideoIDs.isEmpty,
+              videos.allSatisfy({ $0.availability != .available }) else { return }
+        onRelinkVideos(videos)
     }
 
     @objc private func removeSelectedUnavailableVideos() {
@@ -1403,6 +1586,12 @@ final class InspectorViewController: NSViewController {
         renderSelection()
     }
 
+    /// Escape on a tag in the list, or any other inspector control that doesn't use it.
+    override func cancelOperation(_ sender: Any?) {
+        guard let onReleaseFocus else { return super.cancelOperation(sender) }
+        onReleaseFocus()
+    }
+
     /// Add Tags in the Video menu: shows the Tags section and puts the cursor in its search field,
     /// where typing finds a tag or offers to create it.
     var canFocusTagInput: Bool {
@@ -1916,6 +2105,16 @@ extension InspectorViewController: NSSearchFieldDelegate {
             return true
         case #selector(NSResponder.insertNewline(_:)):
             return addFirstListedTag()
+        case #selector(NSResponder.cancelOperation(_:)):
+            // Escape clears the typed name first, as in the toolbar search.
+            if tagSearchField.stringValue.isEmpty == false {
+                tagSearchText = ""
+                tagSearchField.stringValue = ""
+                renderSelection()
+            } else {
+                onReleaseFocus?()
+            }
+            return true
         default:
             return false
         }

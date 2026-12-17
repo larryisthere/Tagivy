@@ -5,15 +5,23 @@ struct LibraryRuleBarContext {
     let temporarySearch: String
     var rule: LibraryQueryRule
     let presetSort: LibraryVideoSort?
+    var defaultSort: LibraryVideoSort = .standard
     let tags: [TagRecord]
-    let smartCollection: SmartCollectionRecord?
+    let collection: CollectionRecord?
     let isDirty: Bool
     let canSaveAsSmartCollection: Bool
     var grouping: VideoGroupingPreference
 
     var hasUserAddedConditions: Bool {
         temporarySearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty == false
-            || rule.isStandard == false
+            || rule.sort != defaultSort
+            || ruleWithoutSort.isStandard == false
+    }
+
+    private var ruleWithoutSort: LibraryQueryRule {
+        var rule = rule
+        rule.sort = .standard
+        return rule
     }
 
     var canSaveRuleAsSmartCollection: Bool {
@@ -22,7 +30,7 @@ struct LibraryRuleBarContext {
 }
 
 @MainActor
-final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
+final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, NSMenuDelegate {
     var onRuleChanged: ((LibraryQueryRule) -> Void)?
     var onClearTemporarySearch: (() -> Void)?
     var onClearRules: (() -> Void)?
@@ -39,7 +47,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         rule: .standard,
         presetSort: nil,
         tags: [],
-        smartCollection: nil,
+        collection: nil,
         isDirty: false,
         canSaveAsSmartCollection: true,
         grouping: .standard
@@ -47,9 +55,19 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     private let chipStack = NSStackView()
     private let actionStack = NSStackView()
     private weak var addFilterButton: NSButton?
+    private weak var sortButton: NSButton?
+    private weak var groupingButton: NSButton?
+    private weak var lastTagOperatorButton: NSButton?
 
     func refreshShortcutHints() {
-        addFilterButton?.toolTip = Self.addFilterToolTip()
+        guard isViewLoaded, activePopover == nil else { return }
+        render()
+    }
+
+    /// The title, with the shortcut of the menu command that does the same, which has none by default.
+    private static func toolTip(_ title: String, action: Selector) -> String {
+        let shortcut = ShortcutHints.text(for: action, default: "")
+        return ToolbarShortcutHint.toolTip(label: title, shortcut: shortcut?.isEmpty == false ? shortcut : nil)
     }
 
     private static func addFilterToolTip() -> String {
@@ -59,8 +77,11 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         return String(localized: "filter.addShortcutTooltip", defaultValue: "Add Filter Condition (\(shortcut))")
     }
     private var activePopover: NSPopover?
+    /// A menu command, which acts once the editor it closed is gone.
+    private var actionAfterPopoverCloses: (() -> Void)?
     private weak var activeEditor: LibraryRuleEditorViewController?
     private var videoCodecTags: [String] = []
+    private weak var codecSubmenu: NSMenu?
 
     override func loadView() {
         let root = RuleBarBackgroundView()
@@ -124,13 +145,21 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             onRuleChanged?(rule)
         }
         render()
+        if let action = actionAfterPopoverCloses {
+            actionAfterPopoverCloses = nil
+            view.layoutSubtreeIfNeeded()
+            DispatchQueue.main.async(execute: action)
+        }
     }
 
     private func render() {
         chipStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         actionStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        sortButton = nil
+        groupingButton = nil
+        lastTagOperatorButton = nil
 
-        let heading = NSTextField(labelWithString: context.smartCollection?.name
+        let heading = NSTextField(labelWithString: context.collection?.name
             ?? String(localized: "filter.heading", defaultValue: "Filter"))
         heading.font = .systemFont(ofSize: 11, weight: .semibold)
         heading.textColor = .secondaryLabelColor
@@ -148,8 +177,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             addConnectorIfNeeded(hasPreviousRule)
             chipStack.addArrangedSubview(removableChip(
                 String(
-                    localized: "filter.temporarySearch",
-                    defaultValue: "Temporary search: \(context.temporarySearch)"
+                    localized: "filter.filenameContains",
+                    defaultValue: "Filename contains “\(context.temporarySearch)”"
                 ),
                 action: #selector(clearTemporarySearch)
             ))
@@ -170,7 +199,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
                 conditionLabel(condition),
                 tag: index,
                 editAction: #selector(editRequiredCondition(_:)),
-                removeAction: #selector(removeRequiredCondition(_:))
+                removeAction: #selector(removeRequiredCondition(_:)),
+                tagOperatorAction: #selector(showRequiredTagOperatorMenu(_:)),
+                condition: condition
             )
             chipStack.addArrangedSubview(conditionView)
             hasPreviousRule = true
@@ -200,7 +231,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
                     conditionLabel(condition),
                     tag: index,
                     editAction: #selector(editCondition(_:)),
-                    removeAction: #selector(removeCondition(_:))
+                    removeAction: #selector(removeCondition(_:)),
+                    tagOperatorAction: #selector(showConditionTagOperatorMenu(_:)),
+                    condition: condition
                 )
                 conditionView.setAccessibilityIdentifier("filter.condition.\(index)")
                 chipStack.addArrangedSubview(conditionView)
@@ -243,18 +276,20 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
 
         if let presetSort = context.presetSort {
             chipStack.addArrangedSubview(staticChip(sortLabel(presetSort)))
-        } else if context.rule.sort == .standard {
+        } else if context.rule.sort == context.defaultSort {
             let addSortTitle = String(localized: "filter.addSort", defaultValue: "Add Sort")
             let addSort = chipButton(addSortTitle, style: .add)
             addSort.target = self
-            addSort.action = #selector(editSort(_:))
-            addSort.toolTip = addSortTitle
+            addSort.action = #selector(showSortMenu(_:))
+            addSort.toolTip = Self.toolTip(addSortTitle, action: #selector(MainMenuActions.presentAddSortMenu))
             addSort.setAccessibilityLabel(addSortTitle)
+            sortButton = addSort
             chipStack.addArrangedSubview(addSort)
         } else {
             let sortButton = chipButton(sortLabel())
             sortButton.target = self
-            sortButton.action = #selector(editSort(_:))
+            sortButton.action = #selector(showSortMenu(_:))
+            self.sortButton = sortButton
             chipStack.addArrangedSubview(removableChipView(
                 mainButton: sortButton,
                 removeAction: #selector(removeSort)
@@ -274,8 +309,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         )
         groupingButton.target = self
         groupingButton.action = #selector(showGroupingMenu(_:))
-        groupingButton.toolTip = groupingTooltip()
+        groupingButton.toolTip = Self.toolTip(groupingTooltip(), action: #selector(MainMenuActions.presentAddGroupingMenu))
         groupingButton.setAccessibilityLabel(groupingTooltip())
+        self.groupingButton = groupingButton
         if context.grouping.key == .none {
             chipStack.addArrangedSubview(groupingButton)
         } else {
@@ -296,7 +332,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     private func renderActions() {
-        if context.smartCollection != nil, context.isDirty {
+        if context.collection != nil, context.isDirty {
             let status = NSTextField(
                 labelWithString: String(localized: "filter.modified", defaultValue: "Rule Modified")
             )
@@ -315,7 +351,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
                 String(localized: "filter.update", defaultValue: "Update"),
                 action: #selector(updateRule)
             ))
-        } else if context.smartCollection == nil {
+        } else if context.collection == nil {
             let clearTitle = String(
                 localized: "filter.clearTooltip",
                 defaultValue: "Clear search, filters, and sort"
@@ -325,6 +361,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
                 title: clearTitle,
                 action: #selector(clearRules)
             )
+            clear.toolTip = Self.toolTip(clearTitle, action: #selector(MainMenuActions.clearSearchFiltersAndSort))
             clear.isEnabled = context.hasUserAddedConditions
             let saveTitle = String(localized: "action.save", defaultValue: "Save")
             let saveDescription = String(
@@ -348,9 +385,10 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
 
     private func chipButton(
         _ title: String,
-        style: RuleBarButton.Style = .plain
+        style: RuleBarButton.Style = .plain,
+        showsMenuIndicator: Bool = false
     ) -> RuleBarButton {
-        let button = RuleBarButton(title: title, style: style)
+        let button = RuleBarButton(title: title, style: style, showsMenuIndicator: showsMenuIndicator)
         button.setContentHuggingPriority(.required, for: .horizontal)
         return button
     }
@@ -389,22 +427,47 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     private func removableChip(_ title: String, action: Selector) -> NSView {
         removableChipView(
             mainButton: chipButton(title),
-            removeAction: action,
-            appearance: .accent
+            removeAction: action
         )
     }
 
+    /// A tag condition splits into its relationship, which pops a menu to switch it in one step, and
+    /// its tags, which open the editor.
     private func removableEditableChip(
         _ title: String,
         tag: Int? = nil,
         editAction: Selector,
-        removeAction: Selector
+        removeAction: Selector,
+        tagOperatorAction: Selector? = nil,
+        condition: LibraryFilterCondition? = nil
     ) -> NSView {
-        let button = chipButton(title)
+        var relationshipButton: NSButton?
+        var buttonTitle = title
+        if let tagOperatorAction, case let .tags(tagOperator, tagIDs) = condition {
+            let relationship = chipButton(tagOperator.chipTitle, showsMenuIndicator: true)
+            if let tag { relationship.tag = tag }
+            relationship.target = self
+            relationship.action = tagOperatorAction
+            relationship.toolTip = Self.toolTip(
+                String(localized: "filter.changeRelationship", defaultValue: "Change Relationship"),
+                action: #selector(MainMenuActions.changeTagRelationship)
+            )
+            relationship.setAccessibilityRole(.popUpButton)
+            relationship.setAccessibilityLabel(tagOperator.chipTitle)
+            relationshipButton = relationship
+            lastTagOperatorButton = relationship
+            buttonTitle = joinedTagNames(tagIDs)
+        }
+        let button = chipButton(buttonTitle)
         if let tag { button.tag = tag }
         button.target = self
         button.action = editAction
+        if relationshipButton != nil {
+            button.toolTip = title
+            button.setAccessibilityLabel(title)
+        }
         return removableChipView(
+            leadingButton: relationshipButton,
             mainButton: button,
             removeAction: removeAction,
             tag: tag
@@ -412,6 +475,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     private func removableChipView(
+        leadingButton: NSButton? = nil,
         mainButton: NSButton,
         removeAction: Selector,
         tag: Int? = nil,
@@ -429,7 +493,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         remove.action = removeAction
         remove.toolTip = removeTitle
         remove.setAccessibilityLabel(removeTitle)
-        let stack = NSStackView(views: [mainButton, remove])
+        let stack = NSStackView(views: [leadingButton, mainButton, remove].compactMap { $0 })
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 0
@@ -499,47 +563,19 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     private func sortLabel(_ sort: LibraryVideoSort) -> String {
-        guard sort != .standard else {
+        guard sort != context.defaultSort else {
             return String(localized: "filter.addSort", defaultValue: "Add Sort")
         }
-        let key = sortKeyTitle(sort.key)
-        let direction = sortDirectionTitle(sort)
+        let key = sort.key.title
+        let direction = sort.directionTitle
         return String(localized: "filter.sortSummary", defaultValue: "Sort: \(key) · \(direction)")
-    }
-
-    private func sortKeyTitle(_ key: LibraryVideoSortKey) -> String {
-        switch key {
-        case .filename: String(localized: "filter.sort.filename", defaultValue: "Filename")
-        case .added: String(localized: "filter.sort.added", defaultValue: "Date Added")
-        case .created: String(localized: "filter.sort.created", defaultValue: "Date Created")
-        case .modified: String(localized: "filter.sort.modified", defaultValue: "Date Modified")
-        case .duration: String(localized: "filter.sort.duration", defaultValue: "Duration")
-        case .fileSize: String(localized: "filter.sort.fileSize", defaultValue: "File Size")
-        case .resolution: String(localized: "filter.sort.resolution", defaultValue: "Resolution")
-        }
-    }
-
-    private func sortDirectionTitle(_ sort: LibraryVideoSort) -> String {
-        if sort.key == .filename {
-            return sort.direction == .ascending
-                ? String(localized: "filter.sort.az", defaultValue: "A to Z")
-                : String(localized: "filter.sort.za", defaultValue: "Z to A")
-        }
-        if [.added, .created, .modified].contains(sort.key) {
-            return sort.direction == .descending
-                ? String(localized: "filter.sort.newest", defaultValue: "Newest First")
-                : String(localized: "filter.sort.oldest", defaultValue: "Oldest First")
-        }
-        return sort.direction == .ascending
-            ? String(localized: "filter.sort.smallest", defaultValue: "Smallest First")
-            : String(localized: "filter.sort.largest", defaultValue: "Largest First")
     }
 
     private func groupingLabel() -> String {
         guard context.grouping.key != .none else {
             return String(localized: "grouping.add", defaultValue: "Add Grouping")
         }
-        let key = groupingKeyTitle(context.grouping.key)
+        let key = context.grouping.key.title
         return String(localized: "grouping.summary", defaultValue: "Group: \(key)")
     }
 
@@ -547,54 +583,12 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         guard context.grouping.key != .none else {
             return String(localized: "grouping.add", defaultValue: "Add Grouping")
         }
-        let key = groupingKeyTitle(context.grouping.key)
+        let key = context.grouping.key.title
         guard context.grouping.key.hasDirection else {
             return String(localized: "grouping.summary", defaultValue: "Group: \(key)")
         }
-        let direction = groupingDirectionTitle(context.grouping)
+        let direction = context.grouping.directionTitle
         return String(localized: "grouping.tooltip", defaultValue: "Group by \(key), \(direction)")
-    }
-
-    private func groupingKeyTitle(_ key: VideoGroupingKey) -> String {
-        switch key {
-        case .none:
-            String(localized: "grouping.none", defaultValue: "No Grouping")
-        case .addedDate:
-            String(localized: "filter.sort.added", defaultValue: "Date Added")
-        case .createdDate:
-            String(localized: "filter.sort.created", defaultValue: "Date Created")
-        case .modifiedDate:
-            String(localized: "filter.sort.modified", defaultValue: "Date Modified")
-        case .duration:
-            String(localized: "filter.sort.duration", defaultValue: "Duration")
-        case .fileSize:
-            String(localized: "filter.sort.fileSize", defaultValue: "File Size")
-        case .resolution:
-            String(localized: "filter.sort.resolution", defaultValue: "Resolution")
-        case .orientation:
-            String(localized: "filter.type.orientation", defaultValue: "Orientation")
-        case .codec:
-            String(localized: "filter.type.codec", defaultValue: "Codec")
-        case .frameRate:
-            String(localized: "filter.type.frameRate", defaultValue: "Frame Rate")
-        }
-    }
-
-    private func groupingDirectionTitle(_ grouping: VideoGroupingPreference) -> String {
-        if grouping.key == .codec {
-            return grouping.direction == .ascending
-                ? String(localized: "filter.sort.az", defaultValue: "A to Z")
-                : String(localized: "filter.sort.za", defaultValue: "Z to A")
-        }
-        let usesDateDirection = [.addedDate, .createdDate, .modifiedDate].contains(grouping.key)
-        if usesDateDirection {
-            return grouping.direction == .descending
-                ? String(localized: "filter.sort.newest", defaultValue: "Newest First")
-                : String(localized: "filter.sort.oldest", defaultValue: "Oldest First")
-        }
-        return grouping.direction == .descending
-            ? String(localized: "filter.sort.largest", defaultValue: "Largest First")
-            : String(localized: "filter.sort.smallest", defaultValue: "Smallest First")
     }
 
     private func mutateRule(_ mutation: (inout LibraryQueryRule) -> Void) {
@@ -606,14 +600,51 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     func presentAddFilterMenu() {
-        loadViewIfNeeded()
-        activePopover?.close()
-        DispatchQueue.main.async { [weak self] in
-            guard let self,
-                  let addFilterButton,
-                  addFilterButton.isEnabled else { return }
-            showAddFilterMenu(addFilterButton)
+        popUpMenu(of: \.addFilterButton) { $0.showAddFilterMenu($1) }
+    }
+
+    func presentAddSortMenu() {
+        popUpMenu(of: \.sortButton) { $0.showSortMenu($1) }
+    }
+
+    func presentAddGroupingMenu() {
+        popUpMenu(of: \.groupingButton) { $0.showGroupingMenu($1) }
+    }
+
+    /// The relationship menu of the last tag condition, the one nearest the rest of the bar's controls.
+    func presentTagRelationshipMenu() {
+        popUpMenu(of: \.lastTagOperatorButton) { _, button in
+            _ = button.sendAction(button.action, to: button.target)
         }
+    }
+
+    func clearSearchFiltersAndSort() {
+        guard context.collection == nil, context.hasUserAddedConditions else { return }
+        afterClosingEditor { [weak self] in self?.onClearRules?() }
+    }
+
+    /// Pops up the menu a rule bar button shows, as a click on it would, scrolling the bar to it first.
+    private func popUpMenu(
+        of button: KeyPath<LibraryRuleBarViewController, NSButton?>,
+        _ show: @escaping (LibraryRuleBarViewController, NSButton) -> Void
+    ) {
+        loadViewIfNeeded()
+        afterClosingEditor { [weak self] in
+            guard let self, let target = self[keyPath: button], target.isEnabled else { return }
+            target.scrollToVisible(target.bounds)
+            show(self, target)
+        }
+    }
+
+    /// Closing an editor applies it and redraws the bar once its animation ends, so a menu command
+    /// acts after that.
+    private func afterClosingEditor(_ action: @escaping () -> Void) {
+        guard let activePopover else {
+            DispatchQueue.main.async(execute: action)
+            return
+        }
+        actionAfterPopoverCloses = action
+        activePopover.close()
     }
 
     @objc private func clearTemporarySearch() {
@@ -646,7 +677,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
     }
 
     @objc private func removeSort() {
-        mutateRule { $0.sort = .standard }
+        let defaultSort = context.defaultSort
+        mutateRule { $0.sort = defaultSort }
     }
 
     @objc private func removeGrouping() {
@@ -655,59 +687,70 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         render()
     }
 
+    private var arrangementState: ArrangementMenuState {
+        ArrangementMenuState(
+            sort: context.presetSort == nil ? context.rule.sort : nil,
+            defaultSort: context.defaultSort,
+            grouping: context.grouping
+        )
+    }
+
+    /// The same items as View > Sort By, so the menu bar and the rule bar sort alike.
+    @objc private func showSortMenu(_ sender: NSButton) {
+        popUpArrangementMenu(ArrangementMenu.sortItems(target: self), under: sender)
+    }
+
+    /// The same items as View > Group By.
     @objc private func showGroupingMenu(_ sender: NSButton) {
+        popUpArrangementMenu(ArrangementMenu.groupingItems(target: self), under: sender)
+    }
+
+    private func popUpArrangementMenu(_ items: [NSMenuItem], under button: NSButton) {
         activePopover?.close()
         let menu = NSMenu()
         menu.autoenablesItems = false
-        for key in VideoGroupingKey.allCases {
-            let item = NSMenuItem(
-                title: groupingKeyTitle(key),
-                action: #selector(selectGroupingKey(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = key.rawValue
-            item.state = context.grouping.key == key ? .on : .off
-            item.isEnabled = true
-            menu.addItem(item)
-            if key == .none { menu.addItem(.separator()) }
-        }
-
-        menu.addItem(.separator())
-        for direction in VideoGroupingDirection.allCases.reversed() {
-            let candidate = VideoGroupingPreference(key: context.grouping.key, direction: direction)
-            let item = NSMenuItem(
-                title: groupingDirectionTitle(candidate),
-                action: #selector(selectGroupingDirection(_:)),
-                keyEquivalent: ""
-            )
-            item.target = self
-            item.representedObject = direction.rawValue
-            item.state = context.grouping.direction == direction ? .on : .off
-            item.isEnabled = context.grouping.key.hasDirection
+        let state = arrangementState
+        for item in items {
+            if item.isSeparatorItem == false {
+                item.isEnabled = ArrangementMenu.validate(item, state: state)
+                // Collection Order appears only where it applies.
+                if item.action == #selector(MainMenuActions.sortVideosBy(_:)), item.isEnabled == false { continue }
+            }
             menu.addItem(item)
         }
-        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
     }
 
-    @objc private func selectGroupingKey(_ sender: NSMenuItem) {
-        guard let rawValue = sender.representedObject as? String,
-              let key = VideoGroupingKey(rawValue: rawValue) else { return }
-        context.grouping.select(key)
-        onGroupingChanged?(context.grouping)
-        render()
+    @objc func sortVideosBy(_ sender: NSMenuItem) {
+        chooseSort(sender)
     }
 
-    @objc private func selectGroupingDirection(_ sender: NSMenuItem) {
-        guard let rawValue = sender.representedObject as? String,
-              let direction = VideoGroupingDirection(rawValue: rawValue) else { return }
-        context.grouping.direction = direction
-        onGroupingChanged?(context.grouping)
+    @objc func setVideoSortDirection(_ sender: NSMenuItem) {
+        chooseSort(sender)
+    }
+
+    private func chooseSort(_ item: NSMenuItem) {
+        guard let sort = ArrangementMenu.sort(choosing: item, from: context.rule.sort) else { return }
+        mutateRule { $0.sort = sort }
+    }
+
+    @objc func groupVideosBy(_ sender: NSMenuItem) {
+        chooseGrouping(sender)
+    }
+
+    @objc func setVideoGroupingDirection(_ sender: NSMenuItem) {
+        chooseGrouping(sender)
+    }
+
+    private func chooseGrouping(_ item: NSMenuItem) {
+        guard let grouping = ArrangementMenu.grouping(choosing: item, from: context.grouping) else { return }
+        context.grouping = grouping
+        onGroupingChanged?(grouping)
         render()
     }
 
     @objc private func showAddFilterMenu(_ sender: NSButton) {
-        // Read the library's codecs while the menu is open, so a codec filter can offer them at once.
+        // Read the library's codecs while the menu is open, so the Codec submenu can list them.
         Task { [weak self] in await self?.refreshVideoCodecTags() }
         let menu = NSMenu()
         menu.autoenablesItems = false
@@ -728,17 +771,115 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             let item = NSMenuItem(title: title, action: #selector(addFilter(_:)), keyEquivalent: "")
             item.target = self
             item.representedObject = kind
-            if kind == "tags" {
+            // A choice with a few fixed answers offers them in a submenu, so the whole condition can be
+            // picked from the keyboard in one menu, the way the arrow keys and Return move through it.
+            switch kind {
+            case "tags":
                 item.isEnabled = context.tags.isEmpty == false
+                item.submenu = filterSubmenu(title, choices: LibraryTagConditionOperator.allCases.map {
+                    ($0.rawValue, $0.title)
+                }, action: #selector(addTagsFilter(_:)))
+            case "orientation":
+                item.submenu = filterSubmenu(title, choices: VideoOrientation.allCases.map {
+                    ($0.rawValue, $0.title)
+                }, action: #selector(addOrientationFilter(_:)))
+            case "codec":
+                let submenu = NSMenu(title: title)
+                submenu.autoenablesItems = false
+                submenu.delegate = self
+                item.submenu = submenu
+                codecSubmenu = submenu
+            default:
+                break
             }
             menu.addItem(item)
         }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.height + 4), in: sender)
     }
 
+    private func filterSubmenu(_ title: String, choices: [(String, String)], action: Selector) -> NSMenu {
+        let submenu = NSMenu(title: title)
+        submenu.autoenablesItems = false
+        for (value, choiceTitle) in choices {
+            let item = NSMenuItem(title: choiceTitle, action: action, keyEquivalent: "")
+            item.target = self
+            item.representedObject = value
+            submenu.addItem(item)
+        }
+        return submenu
+    }
+
+    /// Lists the codecs when the Codec submenu opens, by then usually read afresh for this menu.
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        guard videoCodecTags.isEmpty == false else {
+            let empty = NSMenuItem(
+                title: String(localized: "filter.validation.noCodecs", defaultValue: "No videos have codec information yet."),
+                action: nil,
+                keyEquivalent: ""
+            )
+            empty.isEnabled = false
+            menu.addItem(empty)
+            return
+        }
+        for tag in videoCodecTags {
+            let item = NSMenuItem(
+                title: VideoCodec.name(tag: tag) ?? tag,
+                action: #selector(addCodecFilter(_:)),
+                keyEquivalent: ""
+            )
+            item.target = self
+            item.representedObject = tag
+            menu.addItem(item)
+        }
+    }
+
+    @objc private func addTagsFilter(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let tagOperator = LibraryTagConditionOperator(rawValue: rawValue),
+              context.tags.isEmpty == false else { return }
+        presentNewConditionEditor(.tags(operator: tagOperator, tagIDs: []))
+    }
+
+    @objc private func addOrientationFilter(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let orientation = VideoOrientation(rawValue: rawValue) else { return }
+        addConditionWithoutEditor(.orientation(orientation))
+    }
+
+    @objc private func addCodecFilter(_ sender: NSMenuItem) {
+        guard let tag = sender.representedObject as? String else { return }
+        addConditionWithoutEditor(.videoCodec(tag))
+    }
+
+    /// A condition with nothing left to choose applies at once, unless the same one is already there.
+    private func addConditionWithoutEditor(_ condition: LibraryFilterCondition) {
+        var rule = context.rule
+        rule.conditions.append(condition)
+        guard hasDuplicateCondition(in: rule, editing: .condition(rule.conditions.count - 1)) == false else {
+            NSSound.beep()
+            return
+        }
+        mutateRule { $0 = rule }
+    }
+
+    private func presentNewConditionEditor(_ condition: LibraryFilterCondition) {
+        guard let addFilterButton else { return }
+        var editorRule = context.rule
+        editorRule.conditions.append(condition)
+        presentEditor(
+            .condition(editorRule.conditions.count - 1),
+            rule: editorRule,
+            relativeTo: addFilterButton,
+            isNew: true
+        )
+    }
+
     @objc private func addFilter(_ sender: NSMenuItem) {
         guard let kind = sender.representedObject as? String else { return }
-        if kind == "filename" {
+        let condition: LibraryFilterCondition
+        switch kind {
+        case "filename":
             guard let addFilterButton else { return }
             var editorRule = context.rule
             editorRule.filenameContains.append("")
@@ -749,20 +890,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
                 isNew: true
             )
             return
-        }
-        guard let addFilterButton else { return }
-        var editorRule = context.rule
-        let condition: LibraryFilterCondition
-        switch kind {
-        case "tags":
-            guard context.tags.isEmpty == false else { return }
-            condition = .tags(operator: .all, tagIDs: [])
         case "untagged":
-            // Nothing to choose, so it applies without an editor.
-            editorRule.conditions.append(.untagged)
-            guard hasDuplicateCondition(in: editorRule, editing: .condition(editorRule.conditions.count - 1)) == false
-            else { return }
-            mutateRule { $0 = editorRule }
+            addConditionWithoutEditor(.untagged)
             return
         case "added":
             condition = NumericConditionKind.addedWithinDays.defaultCondition
@@ -774,23 +903,58 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             condition = NumericConditionKind.fileSize.defaultCondition
         case "resolution":
             condition = NumericConditionKind.resolution.defaultCondition
-        case "orientation":
-            condition = .orientation(.portrait)
-        case "codec":
-            // Offers the codecs read last; the editor takes the library's current list when it arrives.
-            condition = .videoCodec(videoCodecTags.first ?? "")
         case "frameRate":
             condition = NumericConditionKind.frameRate.defaultCondition
         default:
+            // Tags, Orientation and Codec are chosen in their submenus.
             return
         }
-        editorRule.conditions.append(condition)
-        presentEditor(
-            .condition(editorRule.conditions.count - 1),
-            rule: editorRule,
-            relativeTo: addFilterButton,
-            isNew: true
-        )
+        presentNewConditionEditor(condition)
+    }
+
+    @objc private func showRequiredTagOperatorMenu(_ sender: NSButton) {
+        showTagOperatorMenu(for: .requiredCondition(sender.tag), under: sender)
+    }
+
+    @objc private func showConditionTagOperatorMenu(_ sender: NSButton) {
+        showTagOperatorMenu(for: .condition(sender.tag), under: sender)
+    }
+
+    private func showTagOperatorMenu(for mode: LibraryRuleEditorViewController.Mode, under button: NSButton) {
+        // A click that closes an open editor only closes it, since closing redraws the bar under the click.
+        guard activePopover == nil else {
+            activePopover?.close()
+            return
+        }
+        guard button.window != nil,
+              let condition = context.rule.condition(at: mode),
+              case let .tags(current, _) = condition else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for tagOperator in LibraryTagConditionOperator.allCases {
+            let item = NSMenuItem(title: tagOperator.title, action: #selector(chooseTagOperator(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = tagOperator == current ? .on : .off
+            item.representedObject = TagOperatorChoice(mode: mode, condition: condition, tagOperator: tagOperator)
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
+    }
+
+    @objc private func chooseTagOperator(_ sender: NSMenuItem) {
+        // The rule can change while the menu is open; the choice applies only to the condition it was made for.
+        guard let choice = sender.representedObject as? TagOperatorChoice,
+              context.rule.condition(at: choice.mode) == choice.condition,
+              case let .tags(current, tagIDs) = choice.condition,
+              current != choice.tagOperator else { return }
+        var rule = context.rule
+        rule.setCondition(.tags(operator: choice.tagOperator, tagIDs: tagIDs), at: choice.mode)
+        // Switching into a condition that is already there would only repeat it.
+        guard hasDuplicateCondition(in: rule, editing: choice.mode) == false else {
+            NSSound.beep()
+            return
+        }
+        mutateRule { $0 = rule }
     }
 
     @objc private func editFilename(_ sender: NSButton) {
@@ -813,14 +977,6 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         presentEditor(.condition(sender.tag), relativeTo: sender)
     }
 
-    @objc private func editSort(_ sender: NSButton) {
-        presentEditor(
-            .sort,
-            relativeTo: sender,
-            isNew: context.rule.sort == .standard
-        )
-    }
-
     private func presentEditor(
         _ mode: LibraryRuleEditorViewController.Mode,
         rule: LibraryQueryRule? = nil,
@@ -835,7 +991,6 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             rule: editorRule,
             tags: context.tags,
             videoCodecTags: videoCodecTags,
-            isNew: isNew,
             isDuplicate: { [weak self] rule in
                 self?.hasDuplicateCondition(in: rule, editing: mode) ?? false
             },
@@ -849,6 +1004,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         popover.behavior = .transient
         popover.delegate = self
         popover.contentViewController = editor
+        actionAfterPopoverCloses = nil
         activePopover = popover
         activeEditor = editor
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
@@ -864,6 +1020,8 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
         guard tags != videoCodecTags else { return }
         videoCodecTags = tags
         activeEditor?.updateVideoCodecTags(tags)
+        // The Codec submenu may already be open with the list read before.
+        if let codecSubmenu { menuNeedsUpdate(codecSubmenu) }
     }
 
     /// Edits in the popover filter the library as they happen; closing it keeps the last valid edit.
@@ -900,7 +1058,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate {
             return rule.conditions.enumerated().contains { otherIndex, condition in
                 otherIndex != index && conditionsAreEquivalent(condition, candidate)
             }
-        case .requiredTags, .matchMode, .sort:
+        case .requiredTags, .matchMode:
             return false
         }
     }
@@ -955,10 +1113,19 @@ private final class RuleBarButton: NSButton {
     private var trackingArea: NSTrackingArea?
     private var isHovered = false
 
-    init(title: String, style: Style) {
+    private let showsMenuIndicator: Bool
+
+    init(title: String, style: Style, showsMenuIndicator: Bool = false) {
         ruleBarStyle = style
+        self.showsMenuIndicator = showsMenuIndicator
         super.init(frame: .zero)
         self.title = title
+        if showsMenuIndicator {
+            image = NSImage(systemSymbolName: "chevron.down", accessibilityDescription: nil)?
+                .withSymbolConfiguration(.init(pointSize: 8, weight: .semibold))
+            imagePosition = .imageTrailing
+            imageHugsTitle = true
+        }
         isBordered = false
         bezelStyle = .regularSquare
         controlSize = .small
@@ -981,7 +1148,8 @@ private final class RuleBarButton: NSButton {
         let titleSize = (title as NSString).size(withAttributes: [
             .font: font ?? NSFont.systemFont(ofSize: 11),
         ])
-        return NSSize(width: ceil(titleSize.width) + 16, height: 27)
+        let indicatorWidth = showsMenuIndicator ? ceil(image?.size.width ?? 0) + 4 : 0
+        return NSSize(width: ceil(titleSize.width) + indicatorWidth + 16, height: 27)
     }
 
     override var isEnabled: Bool {
@@ -1213,7 +1381,7 @@ private final class RuleBarChipContainer: NSView {
 }
 
 @MainActor
-private final class LibraryRuleEditorViewController: NSViewController, NSTextFieldDelegate {
+private final class LibraryRuleEditorViewController: NSViewController, NSSearchFieldDelegate {
     private static let popoverWidth: CGFloat = 320
     private static let fieldWidth: CGFloat = 292
     private static let maximumPopoverHeight: CGFloat = 320
@@ -1225,26 +1393,33 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         case requiredCondition(Int)
         case matchMode
         case condition(Int)
-        case sort
     }
 
     private let mode: Mode
     private var rule: LibraryQueryRule
     private let tags: [TagRecord]
     private var videoCodecTags: [String]
-    private let isNew: Bool
     private let isDuplicate: (LibraryQueryRule) -> Bool
     private let onApply: (LibraryQueryRule) -> Void
     private let onClose: () -> Void
     private weak var validationLabel: NSTextField?
-    private weak var sortDirectionPopup: NSPopUpButton?
+    private var textEndObserver: NSObjectProtocol?
+    private weak var tagSearchField: NSSearchField?
+    private var tagRows: [TagChoiceRow] = []
+    private weak var tagList: NSStackView?
+    private var highlightedTagRow: TagChoiceRow? {
+        didSet {
+            oldValue?.isHighlighted = false
+            highlightedTagRow?.isHighlighted = true
+            if let highlightedTagRow { highlightedTagRow.scrollToVisible(highlightedTagRow.bounds) }
+        }
+    }
 
     init(
         mode: Mode,
         rule: LibraryQueryRule,
         tags: [TagRecord],
         videoCodecTags: [String],
-        isNew: Bool,
         isDuplicate: @escaping (LibraryQueryRule) -> Bool,
         onApply: @escaping (LibraryQueryRule) -> Void,
         onClose: @escaping () -> Void
@@ -1253,7 +1428,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         self.rule = rule
         self.tags = tags
         self.videoCodecTags = videoCodecTags
-        self.isNew = isNew
         self.isDuplicate = isDuplicate
         self.onApply = onApply
         self.onClose = onClose
@@ -1267,8 +1441,64 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
     }
 
     override func loadView() {
-        view = NSView()
+        let root = RuleEditorRootView()
+        root.onClose = { [weak self] in self?.onClose() }
+        view = root
         rebuildContent()
+    }
+
+    override func viewDidAppear() {
+        super.viewDidAppear()
+        view.window?.autorecalculatesKeyViewLoop = true
+        focusFirstField()
+        textEndObserver = NotificationCenter.default.addObserver(
+            forName: NSControl.textDidEndEditingNotification,
+            object: nil,
+            queue: .main
+        ) { [weak self] notification in
+            let movement = notification.userInfo?["NSTextMovement"] as? Int
+            let fieldID = (notification.object as AnyObject?).map(ObjectIdentifier.init)
+            MainActor.assumeIsolated {
+                guard let self, movement == NSTextMovement.return.rawValue,
+                      let fieldID, Self.containsView(withID: fieldID, in: self.view) else { return }
+                // Return in any field, such as a range's minimum, closes the editor once the value just typed
+                // has been taken.
+                DispatchQueue.main.async { [weak self] in self?.onClose() }
+            }
+        }
+    }
+
+    override func viewWillDisappear() {
+        super.viewWillDisappear()
+        if let textEndObserver {
+            NotificationCenter.default.removeObserver(textEndObserver)
+            self.textEndObserver = nil
+        }
+    }
+
+    /// Starts where typing helps: the tag search, the filename, or a number's field. Without one, the
+    /// editor itself takes Return and Escape; Tab reaches pop-up menus when Keyboard Navigation is on.
+    private func focusFirstField() {
+        guard let window = view.window else { return }
+        let field = tagSearchField ?? Self.firstEditableField(in: view)
+        guard let field else {
+            window.makeFirstResponder(view)
+            return
+        }
+        window.makeFirstResponder(field)
+        field.selectText(nil)
+    }
+
+    private static func containsView(withID id: ObjectIdentifier, in view: NSView) -> Bool {
+        view.subviews.contains { ObjectIdentifier($0) == id || containsView(withID: id, in: $0) }
+    }
+
+    private static func firstEditableField(in view: NSView) -> NSTextField? {
+        for subview in view.subviews where subview.isHidden == false {
+            if let field = subview as? NSTextField, field.isEditable, field.isEnabled { return field }
+            if let field = firstEditableField(in: subview) { return field }
+        }
+        return nil
     }
 
     /// Replaces the editor's content inside the same root view, so the popover keeps its
@@ -1278,6 +1508,10 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             view.window?.makeFirstResponder(nil)
         }
         view.subviews.forEach { $0.removeFromSuperview() }
+        highlightedTagRow = nil
+        tagRows = []
+        tagSearchField = nil
+        tagList = nil
 
         let stack = NSStackView()
         stack.orientation = .vertical
@@ -1303,8 +1537,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             addConditionEditor(to: stack)
         case .matchMode:
             addMatchModeEditor(to: stack)
-        case .sort:
-            addSortEditor(to: stack)
         }
 
         let validation = NSTextField(wrappingLabelWithString: "")
@@ -1337,6 +1569,9 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             width: Self.popoverWidth,
             height: min(Self.maximumPopoverHeight, fittedHeight)
         )
+        if view.window != nil {
+            DispatchQueue.main.async { [weak self] in self?.focusFirstField() }
+        }
     }
 
     private var editorTitle: String {
@@ -1349,8 +1584,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             String(localized: "filter.editor.condition", defaultValue: "Edit Filter")
         case .matchMode:
             String(localized: "filter.editor.match", defaultValue: "Filter Relationship")
-        case .sort:
-            String(localized: "filter.editor.sort", defaultValue: "Sort Videos")
         }
     }
 
@@ -1374,11 +1607,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             title: String(localized: "filter.field.text", defaultValue: "Text"),
             to: stack
         )
-        DispatchQueue.main.async { [weak self, weak field] in
-            guard let self, let field else { return }
-            view.window?.makeFirstResponder(field)
-            field.selectText(nil)
-        }
     }
 
     private func addTagCheckboxes(
@@ -1406,8 +1634,9 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         scroll.layer?.masksToBounds = true
         let list = FlippedRuleEditorStackView()
         list.orientation = .vertical
-        list.alignment = .leading
-        list.spacing = 4
+        // Rows span the list, also after the search hides and shows them again.
+        list.alignment = .width
+        list.spacing = 0
         for tag in tags {
             let checkbox = NSButton(
                 checkboxWithTitle: tag.name,
@@ -1416,8 +1645,23 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             )
             checkbox.identifier = NSUserInterfaceItemIdentifier(tag.id)
             checkbox.state = selected.contains(tag.id) ? .on : .off
-            list.addArrangedSubview(checkbox)
+            let row = TagChoiceRow(checkbox: checkbox, searchKey: LibrarySearchText.fold(tag.name))
+            list.addArrangedSubview(row)
+            tagRows.append(row)
         }
+        tagList = list
+
+        // As in Slack's and Mixpanel's pickers: type to narrow the list, ↑↓ to move, Return to check.
+        let search = NSSearchField()
+        search.placeholderString = String(localized: "filter.searchTags", defaultValue: "Search Tags")
+        search.delegate = self
+        search.sendsSearchStringImmediately = true
+        search.translatesAutoresizingMaskIntoConstraints = false
+        search.controlSize = .small
+        search.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        search.widthAnchor.constraint(equalToConstant: Self.fieldWidth).isActive = true
+        tagSearchField = search
+
         let listHeight = ceil(list.fittingSize.height)
         let visibleHeight = min(
             Self.maximumTagListHeight,
@@ -1433,11 +1677,69 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         scroll.documentView = list
         scroll.hasVerticalScroller = listHeight > visibleHeight - 12
         scroll.heightAnchor.constraint(equalToConstant: visibleHeight).isActive = true
+        let picker = NSStackView(views: [search, scroll])
+        picker.orientation = .vertical
+        picker.alignment = .leading
+        picker.spacing = 6
         addLabeledControl(
-            scroll,
+            picker,
             title: String(localized: "filter.field.tags", defaultValue: "Tags"),
             to: stack
         )
+    }
+
+    private func filterTagRows(_ text: String) {
+        let query = LibrarySearchText.fold(text.trimmingCharacters(in: .whitespaces))
+        for row in tagRows {
+            row.isHidden = query.isEmpty == false && row.searchKey.contains(query) == false
+        }
+        if let list = tagList {
+            list.layoutSubtreeIfNeeded()
+            let visibleHeight = list.enclosingScrollView?.contentSize.height ?? list.frame.height
+            list.setFrameSize(NSSize(
+                width: list.frame.width,
+                height: max(visibleHeight - 12, ceil(list.fittingSize.height))
+            ))
+        }
+        highlightedTagRow = query.isEmpty ? nil : tagRows.first { $0.isHidden == false }
+    }
+
+    private func moveTagHighlight(down: Bool) {
+        let visible = tagRows.filter { $0.isHidden == false }
+        guard visible.isEmpty == false else { return }
+        guard let current = highlightedTagRow, let index = visible.firstIndex(where: { $0 === current }) else {
+            highlightedTagRow = down ? visible.first : visible.last
+            return
+        }
+        highlightedTagRow = visible[max(0, min(visible.count - 1, index + (down ? 1 : -1)))]
+    }
+
+    /// Keys in the tag search: ↑↓ move through the list, Return checks or unchecks the highlighted tag and
+    /// selects the text for the next one; with no tag highlighted it closes. Escape clears, then closes.
+    private func handleTagSearchCommand(_ commandSelector: Selector, in textView: NSTextView) -> Bool {
+        switch commandSelector {
+        case #selector(NSResponder.moveDown(_:)):
+            moveTagHighlight(down: true)
+        case #selector(NSResponder.moveUp(_:)):
+            moveTagHighlight(down: false)
+        case #selector(NSResponder.insertNewline(_:)):
+            guard let row = highlightedTagRow else {
+                onClose()
+                return true
+            }
+            row.checkbox.performClick(nil)
+            textView.selectAll(nil)
+        case #selector(NSResponder.cancelOperation(_:)):
+            guard textView.string.isEmpty else {
+                textView.string = ""
+                filterTagRows("")
+                return true
+            }
+            onClose()
+        default:
+            return false
+        }
+        return true
     }
 
     private func addMatchModeEditor(to stack: NSStackView) {
@@ -1493,11 +1795,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         switch condition {
         case let .tags(tagOperator, tagIDs):
             let operatorPopup = NSPopUpButton()
-            let operators: [(LibraryTagConditionOperator, String)] = [
-                (.all, String(localized: "filter.operator.all", defaultValue: "Include All")),
-                (.any, String(localized: "filter.operator.any", defaultValue: "Include Any")),
-                (.exclude, String(localized: "filter.operator.exclude", defaultValue: "Exclude")),
-            ]
+            let operators = LibraryTagConditionOperator.allCases.map { ($0, $0.title) }
             operators.forEach { value, title in
                 operatorPopup.addItem(withTitle: title)
                 operatorPopup.lastItem?.representedObject = value.rawValue
@@ -1595,47 +1893,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         }
     }
 
-    private func addSortEditor(to stack: NSStackView) {
-        let keyPopup = NSPopUpButton()
-        let keys: [(LibraryVideoSortKey, String)] = [
-            (.filename, String(localized: "filter.sort.filename", defaultValue: "Filename")),
-            (.added, String(localized: "filter.sort.added", defaultValue: "Date Added")),
-            (.created, String(localized: "filter.sort.created", defaultValue: "Date Created")),
-            (.modified, String(localized: "filter.sort.modified", defaultValue: "Date Modified")),
-            (.duration, String(localized: "filter.sort.duration", defaultValue: "Duration")),
-            (.fileSize, String(localized: "filter.sort.fileSize", defaultValue: "File Size")),
-            (.resolution, String(localized: "filter.sort.resolution", defaultValue: "Resolution")),
-        ]
-        keys.forEach { key, title in
-            keyPopup.addItem(withTitle: title)
-            keyPopup.lastItem?.representedObject = key.rawValue
-        }
-        keyPopup.selectItem(at: keys.firstIndex { $0.0 == rule.sort.key } ?? 0)
-        keyPopup.target = self
-        keyPopup.action = #selector(changeSortKey(_:))
-        addLabeledControl(
-            keyPopup,
-            title: String(localized: "filter.field.sortBy", defaultValue: "Sort By"),
-            to: stack
-        )
-
-        let directionPopup = NSPopUpButton()
-        let directions = sortDirectionOptions(for: rule.sort.key)
-        directions.forEach { direction, title in
-            directionPopup.addItem(withTitle: title)
-            directionPopup.lastItem?.representedObject = direction.rawValue
-        }
-        directionPopup.selectItem(at: directions.firstIndex { $0.0 == rule.sort.direction } ?? 0)
-        directionPopup.target = self
-        directionPopup.action = #selector(changeSortDirection(_:))
-        sortDirectionPopup = directionPopup
-        addLabeledControl(
-            directionPopup,
-            title: String(localized: "filter.field.order", defaultValue: "Order"),
-            to: stack
-        )
-    }
-
     private func addLabeledControl(
         _ control: NSView,
         title: String,
@@ -1678,7 +1935,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         switch mode {
         case let .requiredCondition(index): (true, index)
         case let .condition(index): (false, index)
-        case .filename, .requiredTags, .matchMode, .sort: nil
+        case .filename, .requiredTags, .matchMode: nil
         }
     }
 
@@ -1698,40 +1955,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
             guard rule.conditions.indices.contains(location.index) else { return }
             rule.conditions[location.index] = condition
         }
-    }
-
-    private func sortDirectionOptions(
-        for key: LibraryVideoSortKey
-    ) -> [(LibraryVideoSortDirection, String)] {
-        if key == .filename {
-            return [
-                (.ascending, String(localized: "filter.sort.az", defaultValue: "A to Z")),
-                (.descending, String(localized: "filter.sort.za", defaultValue: "Z to A")),
-            ]
-        }
-        if [.added, .created, .modified].contains(key) {
-            return [
-                (.descending, String(localized: "filter.sort.newest", defaultValue: "Newest First")),
-                (.ascending, String(localized: "filter.sort.oldest", defaultValue: "Oldest First")),
-            ]
-        }
-        return [
-            (.ascending, String(localized: "filter.sort.smallest", defaultValue: "Smallest First")),
-            (.descending, String(localized: "filter.sort.largest", defaultValue: "Largest First")),
-        ]
-    }
-
-    private func refreshSortDirectionPopup() {
-        guard let sortDirectionPopup else { return }
-        let directions = sortDirectionOptions(for: rule.sort.key)
-        sortDirectionPopup.removeAllItems()
-        directions.forEach { direction, title in
-            sortDirectionPopup.addItem(withTitle: title)
-            sortDirectionPopup.lastItem?.representedObject = direction.rawValue
-        }
-        sortDirectionPopup.selectItem(
-            at: directions.firstIndex { $0.0 == rule.sort.direction } ?? 0
-        )
     }
 
     private func draftDidChange(rebuild: Bool = false) {
@@ -1780,13 +2003,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
                     defaultValue: "No videos have codec information yet."
                 )
             }
-        case .sort:
-            if isNew, rule.sort == .standard {
-                return String(
-                    localized: "filter.validation.selectSort",
-                    defaultValue: "Choose a non-default sort order."
-                )
-            }
         case .matchMode:
             break
         }
@@ -1814,6 +2030,10 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
     }
 
     func controlTextDidChange(_ notification: Notification) {
+        if let search = notification.object as? NSSearchField, search === tagSearchField {
+            filterTagRows(search.stringValue)
+            return
+        }
         guard case let .filename(index) = mode,
               rule.filenameContains.indices.contains(index),
               let field = notification.object as? NSTextField else { return }
@@ -1914,29 +2134,14 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
         draftDidChange()
     }
 
-    @objc private func changeSortKey(_ sender: NSPopUpButton) {
-        guard let rawValue = sender.selectedItem?.representedObject as? String,
-              let key = LibraryVideoSortKey(rawValue: rawValue) else { return }
-        let defaultDirection: LibraryVideoSortDirection = [.added, .created, .modified].contains(key)
-            ? .descending
-            : .ascending
-        rule.sort = LibraryVideoSort(key: key, direction: defaultDirection)
-        refreshSortDirectionPopup()
-        draftDidChange()
-    }
-
-    @objc private func changeSortDirection(_ sender: NSPopUpButton) {
-        guard let rawValue = sender.selectedItem?.representedObject as? String,
-              let direction = LibraryVideoSortDirection(rawValue: rawValue) else { return }
-        rule.sort = LibraryVideoSort(key: rule.sort.key, direction: direction)
-        draftDidChange()
-    }
-
     override func cancelOperation(_ sender: Any?) {
         onClose()
     }
 
     func control(_ control: NSControl, textView: NSTextView, doCommandBy commandSelector: Selector) -> Bool {
+        if control === tagSearchField {
+            return handleTagSearchCommand(commandSelector, in: textView)
+        }
         guard commandSelector == #selector(NSResponder.insertNewline(_:))
             || commandSelector == #selector(NSResponder.cancelOperation(_:)) else { return false }
         onClose()
@@ -1947,6 +2152,113 @@ private final class LibraryRuleEditorViewController: NSViewController, NSTextFie
 @MainActor
 private final class FlippedRuleEditorStackView: NSStackView {
     override var isFlipped: Bool { true }
+}
+
+/// Takes Return and Escape when no field in the editor has focus; without Keyboard Navigation the
+/// pop-up menus and checkboxes can't take focus.
+@MainActor
+private final class RuleEditorRootView: NSView {
+    /// Return, Enter and Escape all close it: edits apply as they're made.
+    var onClose: (() -> Void)?
+
+    override var acceptsFirstResponder: Bool { true }
+
+    override func keyDown(with event: NSEvent) {
+        let closingKeys: Set<UInt16> = [36, 76, 53]
+        if closingKeys.contains(event.keyCode), let onClose {
+            onClose()
+            return
+        }
+        super.keyDown(with: event)
+    }
+}
+
+/// A tag's checkbox in the tag picker, with the highlight the arrow keys move.
+@MainActor
+private final class TagChoiceRow: NSView {
+    let checkbox: NSButton
+    let searchKey: String
+    var isHighlighted = false {
+        didSet { needsDisplay = true }
+    }
+
+    init(checkbox: NSButton, searchKey: String) {
+        self.checkbox = checkbox
+        self.searchKey = searchKey
+        super.init(frame: .zero)
+        wantsLayer = true
+        layer?.cornerRadius = 4
+        checkbox.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(checkbox)
+        NSLayoutConstraint.activate([
+            checkbox.leadingAnchor.constraint(equalTo: leadingAnchor, constant: 4),
+            checkbox.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor, constant: -4),
+            checkbox.topAnchor.constraint(equalTo: topAnchor, constant: 2),
+            checkbox.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -2),
+        ])
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) {
+        fatalError("init(coder:) has not been implemented")
+    }
+
+    override var wantsUpdateLayer: Bool { true }
+
+    override func updateLayer() {
+        layer?.backgroundColor = isHighlighted
+            ? NSColor.controlAccentColor.withAlphaComponent(0.16).cgColor
+            : NSColor.clear.cgColor
+    }
+}
+
+private struct TagOperatorChoice {
+    let mode: LibraryRuleEditorViewController.Mode
+    let condition: LibraryFilterCondition
+    let tagOperator: LibraryTagConditionOperator
+}
+
+private extension LibraryQueryRule {
+    func condition(at mode: LibraryRuleEditorViewController.Mode) -> LibraryFilterCondition? {
+        switch mode {
+        case let .requiredCondition(index):
+            requiredConditions.indices.contains(index) ? requiredConditions[index] : nil
+        case let .condition(index):
+            conditions.indices.contains(index) ? conditions[index] : nil
+        case .filename, .requiredTags, .matchMode:
+            nil
+        }
+    }
+
+    mutating func setCondition(_ condition: LibraryFilterCondition, at mode: LibraryRuleEditorViewController.Mode) {
+        switch mode {
+        case let .requiredCondition(index) where requiredConditions.indices.contains(index):
+            requiredConditions[index] = condition
+        case let .condition(index) where conditions.indices.contains(index):
+            conditions[index] = condition
+        default:
+            break
+        }
+    }
+}
+
+extension LibraryTagConditionOperator {
+    /// The start of a tag condition's chip, before its tag names.
+    var chipTitle: String {
+        switch self {
+        case .all: String(localized: "filter.tagsRelationship.all", defaultValue: "Tags include all")
+        case .any: String(localized: "filter.tagsRelationship.any", defaultValue: "Tags include any")
+        case .exclude: String(localized: "filter.tagsRelationship.exclude", defaultValue: "Exclude tags")
+        }
+    }
+
+    var title: String {
+        switch self {
+        case .all: String(localized: "filter.operator.all", defaultValue: "Include All")
+        case .any: String(localized: "filter.operator.any", defaultValue: "Include Any")
+        case .exclude: String(localized: "filter.operator.exclude", defaultValue: "Exclude")
+        }
+    }
 }
 
 extension VideoOrientation {

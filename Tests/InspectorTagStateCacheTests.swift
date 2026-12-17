@@ -14,7 +14,7 @@ final class InspectorTagStateCacheTests: XCTestCase {
             },
             filePath: { _ in nil },
             offlineSourceName: { _ in nil },
-            onRelinkVideo: { _ in },
+            onRelinkVideos: { _ in },
             onRemoveVideos: { _, completion in completion(false) }
         )
         inspector.loadViewIfNeeded()
@@ -22,20 +22,24 @@ final class InspectorTagStateCacheTests: XCTestCase {
         let video = makeVideo(id: "video")
 
         inspector.setSelection([video])
-        drainMainQueue()
+        drainMainQueue(until: { loadedSelections.isEmpty == false })
         XCTAssertEqual(loadedSelections, [["video"]])
 
         inspector.setSelection([])
         drainMainQueue()
         inspector.refreshTagAssignments()
         inspector.setSelection([video])
-        drainMainQueue()
+        drainMainQueue(until: { loadedSelections.count >= 2 })
 
         XCTAssertEqual(loadedSelections, [["video"], ["video"]])
     }
 
-    private func drainMainQueue() {
-        RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+    /// Runs the main queue until the load happens, so a slow machine waits longer instead of failing.
+    private func drainMainQueue(until done: () -> Bool = { false }) {
+        let deadline = Date().addingTimeInterval(2)
+        repeat {
+            RunLoop.main.run(until: Date().addingTimeInterval(0.05))
+        } while done() == false && Date() < deadline
     }
 
     private func makeTag(id: String) -> TagRecord {

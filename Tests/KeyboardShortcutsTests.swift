@@ -23,7 +23,7 @@ final class KeyboardShortcutsTests: XCTestCase {
     }
 
     private func command(_ action: Selector, in catalog: ShortcutCatalog) throws -> ShortcutCommand {
-        try XCTUnwrap(catalog.menuCommands.first { $0.id == ShortcutCommand.menuID(action: action, exportFormat: nil) })
+        try XCTUnwrap(catalog.menuCommands.first { $0.id == ShortcutCommand.menuID(action: action, variant: nil) })
     }
 
     private func items(in menu: NSMenu) -> [NSMenuItem] {
@@ -53,17 +53,17 @@ final class KeyboardShortcutsTests: XCTestCase {
         let catalog = makeCatalog()
         XCTAssertEqual(
             try command(#selector(MainMenuActions.addTagsToSelectedVideos), in: catalog).defaultShortcut,
-            KeyShortcut(key: "k", modifiers: [.command])
+            KeyShortcut(key: "t", modifiers: [.command])
         )
         let ids = Set(catalog.menuCommands.map(\.id))
-        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSWindow.performClose(_:)), exportFormat: nil)))
-        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSText.copy(_:)), exportFormat: nil)))
-        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSApplication.terminate(_:)), exportFormat: nil)))
-        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(MainMenuActions.undoLastMutation), exportFormat: nil)))
+        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSWindow.performClose(_:)), variant: nil)))
+        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSText.copy(_:)), variant: nil)))
+        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(NSApplication.terminate(_:)), variant: nil)))
+        XCTAssertFalse(ids.contains(ShortcutCommand.menuID(action: #selector(MainMenuActions.undoLastMutation), variant: nil)))
         for format in NLEExportFormat.allCases {
             XCTAssertTrue(ids.contains(ShortcutCommand.menuID(
                 action: #selector(MainMenuActions.exportSelectedVideosToEditor(_:)),
-                exportFormat: format
+                variant: format.rawValue
             )))
         }
         XCTAssertEqual(ids.count, catalog.menuCommands.count, "Command ids are unique")
@@ -128,7 +128,7 @@ final class KeyboardShortcutsTests: XCTestCase {
         let openItem = try XCTUnwrap(items(in: menu).first { $0.action == #selector(MainMenuActions.openSelectedVideos) })
         XCTAssertEqual(KeyShortcut(menuItem: openItem), KeyShortcut(key: "e", modifiers: [.command, .option]))
         XCTAssertEqual(bindings.command(using: KeyShortcut(key: "t", modifiers: []))?.id, addTags.id)
-        XCTAssertNil(bindings.command(using: KeyShortcut(key: "k", modifiers: [.command])))
+        XCTAssertNil(bindings.command(using: KeyShortcut(key: "t", modifiers: [.command])))
     }
 
     func testZoomInKeepsItsSecondKeyOnlyWhileUnchangedAndUnclaimed() throws {
@@ -146,6 +146,38 @@ final class KeyboardShortcutsTests: XCTestCase {
         XCTAssertEqual(try aliasItem(after: []).keyEquivalent, "=")
         XCTAssertEqual(try aliasItem(after: [(zoomIn, KeyShortcut(key: "z", modifiers: [.command, .option]))]).keyEquivalent, "")
         XCTAssertEqual(try aliasItem(after: [(actualSize, MainMenu.zoomInAlias)]).keyEquivalent, "")
+    }
+
+    func testSearchKeepsCommandKOnlyWhileUnchangedAndUnclaimed() throws {
+        let catalog = makeCatalog()
+        let store = KeyboardShortcutStore(defaults: defaults)
+        let search = try command(#selector(MainMenuActions.focusFilenameSearch), in: catalog)
+        let addTags = try command(#selector(MainMenuActions.addTagsToSelectedVideos), in: catalog)
+        func aliasItem(after change: [(ShortcutCommand, KeyShortcut?)]) throws -> NSMenuItem {
+            store.resetAll()
+            store.set(change)
+            let menu = MainMenu.make(target: nil, includesCheckForUpdates: false)
+            ShortcutBindings(catalog: catalog, tags: [], store: store).apply(to: menu)
+            return try XCTUnwrap(items(in: menu).first { $0.action == #selector(MainMenuActions.focusFilenameSearch) && $0.isHidden })
+        }
+        XCTAssertEqual(try aliasItem(after: []).keyEquivalent, "k")
+        XCTAssertEqual(try aliasItem(after: [(search, KeyShortcut(key: "f", modifiers: [.command, .option]))]).keyEquivalent, "")
+        // A command someone set to ⌘K keeps it.
+        XCTAssertEqual(try aliasItem(after: [(addTags, MainMenu.searchAlias)]).keyEquivalent, "")
+    }
+
+    func testAShortcutSomeoneChoseKeepsItsKeyWhenADefaultMovesThere() throws {
+        let catalog = makeCatalog()
+        let store = KeyboardShortcutStore(defaults: defaults)
+        let beach = TagRecord(id: "beach", libraryID: "l", name: "Beach", parentID: nil, color: nil, sortOrder: 0, source: "manual", videoCount: 0)
+        let tagCommand = try XCTUnwrap(ShortcutCatalog.tagCommands(for: [beach]).first)
+        let addTags = try command(#selector(MainMenuActions.addTagsToSelectedVideos), in: catalog)
+        let commandT = KeyShortcut(key: "t", modifiers: [.command])
+        XCTAssertEqual(addTags.defaultShortcut, commandT)
+        store.set([(tagCommand, commandT)])
+        let bindings = ShortcutBindings(catalog: catalog, tags: [beach], store: store)
+        XCTAssertEqual(bindings.command(using: commandT)?.id, tagCommand.id)
+        XCTAssertNil(bindings.shortcut(for: addTags))
     }
 
     func testTagCommandsFollowTheTagTree() {

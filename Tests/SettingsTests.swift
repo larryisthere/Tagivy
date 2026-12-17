@@ -61,6 +61,12 @@ final class SettingsTests: XCTestCase {
         )
     }
 
+    // Switching panes changes only the window's height, as in other Mac apps' settings.
+    func testShortcutsPaneIsAsWideAsTheOtherPanes() {
+        let shortcuts = ShortcutsSettingsViewController.paneSize
+        XCTAssertEqual(shortcuts.width, SettingsPaneLayout.width)
+    }
+
     func testWindowsOfferNoTabBar() {
         XCTAssertFalse(NSWindow.allowsAutomaticWindowTabbing)
         XCTAssertEqual(MainWindowController().window?.tabbingMode, .disallowed)

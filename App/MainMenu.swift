@@ -11,12 +11,19 @@ import AppKit
 
     func importVideos()
     func scanForNewVideos()
+    func findDuplicateVideos()
+    func mergeAllDuplicateVideos()
     func createRootTag()
+    func newCollection()
     func saveAsSmartCollection()
 
     func undoLastMutation()
     func focusFilenameSearch()
     func presentAddFilterMenu()
+    func presentAddSortMenu()
+    func presentAddGroupingMenu()
+    func changeTagRelationship()
+    func clearSearchFiltersAndSort()
 
     func openSelectedVideos()
     func quickLookSelectedVideos()
@@ -24,6 +31,8 @@ import AppKit
     func copySelectedVideoPaths()
     func copySelectedVideoFilenames()
     func addTagsToSelectedVideos()
+    func addSelectedVideosToCollection(_ sender: NSMenuItem)
+    func removeSelectedVideosFromCollection()
     func exportSelectedVideosToEditor(_ sender: NSMenuItem)
     func removeSelectedVideos()
 
@@ -37,6 +46,10 @@ import AppKit
     func toggleAspectRatioGrid()
     func toggleFileNames()
     func toggleSkimming()
+    func sortVideosBy(_ sender: NSMenuItem)
+    func setVideoSortDirection(_ sender: NSMenuItem)
+    func groupVideosBy(_ sender: NSMenuItem)
+    func setVideoGroupingDirection(_ sender: NSMenuItem)
     func expandAllGroups()
     func collapseAllGroups()
     func toggleLibrarySidebar()
@@ -50,10 +63,53 @@ import AppKit
     func showLibraryWindow()
 }
 
+/// Lists the manual collections in Video > Add to Collection each time it opens.
+@MainActor
+final class CollectionMenuFiller: NSObject, NSMenuDelegate {
+    private weak var target: MainMenuActions?
+
+    init(target: MainMenuActions?) {
+        self.target = target
+    }
+
+    func menuNeedsUpdate(_ menu: NSMenu) {
+        menu.removeAllItems()
+        let collections = MainMenu.manualCollections()
+        for collection in collections {
+            let item = NSMenuItem(
+                title: collection.name,
+                action: #selector(MainMenuActions.addSelectedVideosToCollection(_:)),
+                keyEquivalent: ""
+            )
+            item.target = target
+            item.representedObject = collection.id
+            item.image = NSImage(systemSymbolName: "rectangle.stack", accessibilityDescription: nil)
+            menu.addItem(item)
+        }
+        if collections.isEmpty == false { menu.addItem(.separator()) }
+        let newItem = NSMenuItem(
+            title: String(localized: "collection.new", defaultValue: "New Collection"),
+            action: #selector(MainMenuActions.newCollection),
+            keyEquivalent: ""
+        )
+        newItem.target = target
+        menu.addItem(newItem)
+    }
+}
+
 @MainActor
 enum MainMenu {
+    static var manualCollections: () -> [CollectionRecord] = { [] }
+
     /// ⌘= for Zoom In, a hidden second key next to the ⌘+ the menu shows.
     static let zoomInAlias = KeyShortcut(key: "=", modifiers: [.command])
+    /// ⌘K for Search, a hidden second key next to the ⌘F the menu shows, as in other apps' search.
+    static let searchAlias = KeyShortcut(key: "k", modifiers: [.command])
+    /// Hidden menu items that give a command a second key while its own shortcut is the default.
+    static let hiddenAliases: [Selector: KeyShortcut] = [
+        #selector(MainMenuActions.zoomInThumbnails): zoomInAlias,
+        #selector(MainMenuActions.focusFilenameSearch): searchAlias,
+    ]
 
     static func make(target: MainMenuActions?, includesCheckForUpdates: Bool) -> NSMenu {
         let mainMenu = NSMenu()
@@ -92,6 +148,14 @@ enum MainMenu {
         let item = NSMenuItem(title: title, action: action, keyEquivalent: key)
         item.keyEquivalentModifierMask = modifiers
         item.target = target
+        return item
+    }
+
+    private static func submenuItem(_ title: String, _ items: [NSMenuItem]) -> NSMenuItem {
+        let item = NSMenuItem(title: title, action: nil, keyEquivalent: "")
+        let submenu = NSMenu(title: title)
+        items.forEach(submenu.addItem)
+        item.submenu = submenu
         return item
     }
 
@@ -162,11 +226,28 @@ enum MainMenu {
             "r",
             target: target
         ))
+        menu.addItem(item(
+            String(localized: "duplicates.find", defaultValue: "Find Duplicate Videos"),
+            #selector(MainMenuActions.findDuplicateVideos),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "duplicates.mergeAll", defaultValue: "Merge All Duplicates"),
+            #selector(MainMenuActions.mergeAllDuplicateVideos),
+            target: target
+        ))
         menu.addItem(.separator())
         menu.addItem(item(
             String(localized: .menuFileNewTag),
             #selector(MainMenuActions.createRootTag),
             "n", [.command, .shift],
+            target: target
+        ))
+        // Takes the videos selected in the grid, as New Album does in Photos.
+        menu.addItem(item(
+            String(localized: "collection.new", defaultValue: "New Collection"),
+            #selector(MainMenuActions.newCollection),
+            "n",
             target: target
         ))
         menu.addItem(item(
@@ -197,15 +278,45 @@ enum MainMenu {
         StandardEditMenu.items().forEach(menu.addItem)
         menu.addItem(.separator())
         menu.addItem(item(
-            String(localized: "menu.searchFilenames", defaultValue: "Search Filenames"),
+            String(localized: "menu.search", defaultValue: "Search"),
             #selector(MainMenuActions.focusFilenameSearch),
             "f",
             target: target
         ))
+        let searchWithCommandK = item(
+            String(localized: "menu.search", defaultValue: "Search"),
+            #selector(MainMenuActions.focusFilenameSearch),
+            "k",
+            target: target
+        )
+        searchWithCommandK.isHidden = true
+        searchWithCommandK.allowsKeyEquivalentWhenHidden = true
+        menu.addItem(searchWithCommandK)
         menu.addItem(item(
             String(localized: "menu.addFilterCondition", defaultValue: "Add Filter Condition"),
             #selector(MainMenuActions.presentAddFilterMenu),
             "f", [.command, .shift],
+            target: target
+        ))
+        // The rest of the rule bar's controls have no default shortcut; Settings > Shortcuts can give them one.
+        menu.addItem(item(
+            String(localized: "filter.addSort", defaultValue: "Add Sort"),
+            #selector(MainMenuActions.presentAddSortMenu),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "grouping.add", defaultValue: "Add Grouping"),
+            #selector(MainMenuActions.presentAddGroupingMenu),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.changeTagRelationship", defaultValue: "Change Tag Relationship"),
+            #selector(MainMenuActions.changeTagRelationship),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: "menu.clearSearchFiltersAndSort", defaultValue: "Clear Search, Filters, and Sort"),
+            #selector(MainMenuActions.clearSearchFiltersAndSort),
             target: target
         ))
         return menu
@@ -248,7 +359,24 @@ enum MainMenu {
         menu.addItem(item(
             String(localized: "menu.video.addTags", defaultValue: "Add Tags"),
             #selector(MainMenuActions.addTagsToSelectedVideos),
-            "k",
+            "t",
+            target: target
+        ))
+        let addToCollection = NSMenuItem(
+            title: String(localized: "collection.addVideos", defaultValue: "Add to Collection"),
+            action: nil,
+            keyEquivalent: ""
+        )
+        let collectionMenu = NSMenu(title: addToCollection.title)
+        let filler = CollectionMenuFiller(target: target)
+        collectionMenu.delegate = filler
+        // The menu holds its delegate weakly; the item keeps it.
+        addToCollection.representedObject = filler
+        addToCollection.submenu = collectionMenu
+        menu.addItem(addToCollection)
+        menu.addItem(item(
+            String(localized: "collection.removeVideos", defaultValue: "Remove from Collection"),
+            #selector(MainMenuActions.removeSelectedVideosFromCollection),
             target: target
         ))
         let exportItem = EditorExportMenu.item(
@@ -340,6 +468,15 @@ enum MainMenu {
             String(localized: "menu.view.skimming", defaultValue: "Skimming"),
             #selector(MainMenuActions.toggleSkimming),
             target: target
+        ))
+        menu.addItem(.separator())
+        menu.addItem(submenuItem(
+            String(localized: "menu.view.sortBy", defaultValue: "Sort By"),
+            ArrangementMenu.sortItems(target: target)
+        ))
+        menu.addItem(submenuItem(
+            String(localized: "menu.view.groupBy", defaultValue: "Group By"),
+            ArrangementMenu.groupingItems(target: target)
         ))
         menu.addItem(item(
             String(localized: "menu.view.expandAllGroups", defaultValue: "Expand All Groups"),
@@ -455,17 +592,26 @@ enum SidebarRenameKey {
 }
 
 /// Home, End, Page Up and Page Down scroll the grid without changing the selection, as in Finder.
-/// With Shift they extend the selection instead, to the first or last video or by a page.
+/// With Shift they extend the selection instead, to the first or last video or by a page, as Shift
+/// with an arrow key does by one video or one row, so every Shift key grows the same range.
 enum VideoGridScrollKey: Equatable {
     case top
     case bottom
     case pageUp
     case pageDown
+    case left
+    case right
+    case up
+    case down
 
     static let homeKeyCode: UInt16 = 115
     static let pageUpKeyCode: UInt16 = 116
     static let endKeyCode: UInt16 = 119
     static let pageDownKeyCode: UInt16 = 121
+    static let leftArrowKeyCode: UInt16 = 123
+    static let rightArrowKeyCode: UInt16 = 124
+    static let downArrowKeyCode: UInt16 = 125
+    static let upArrowKeyCode: UInt16 = 126
 
     init?(_ event: NSEvent) {
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]).isEmpty else { return nil }
@@ -474,7 +620,15 @@ enum VideoGridScrollKey: Equatable {
 
     static func selectionExtension(_ event: NSEvent) -> VideoGridScrollKey? {
         guard event.modifierFlags.intersection([.command, .control, .option, .shift]) == .shift else { return nil }
-        return VideoGridScrollKey(keyDown: event)
+        if let key = VideoGridScrollKey(keyDown: event) { return key }
+        guard event.type == .keyDown else { return nil }
+        switch event.keyCode {
+        case leftArrowKeyCode: return .left
+        case rightArrowKeyCode: return .right
+        case upArrowKeyCode: return .up
+        case downArrowKeyCode: return .down
+        default: return nil
+        }
     }
 
     private init?(keyDown event: NSEvent) {
@@ -498,26 +652,31 @@ enum VideoGridScrollKey: Equatable {
         case .bottom: target = maximum
         case .pageUp: target = current - page
         case .pageDown: target = current + page
+        case .left, .right, .up, .down: target = current
         }
         return min(max(target, 0), maximum)
     }
 
     /// The position, among `frames` in grid order, that Shift with this key extends the selection
-    /// to from the video at `lead`: the first or last video, or the one about a page above or below
-    /// in the same column.
+    /// to from the video at `lead`: the first or last video, the one before or after it, or the one
+    /// a row or about a page above or below in the same column.
     func selectionTarget(from lead: Int, frames: [NSRect], pageHeight: CGFloat) -> Int? {
         guard frames.indices.contains(lead) else { return nil }
         switch self {
         case .top: return 0
         case .bottom: return frames.count - 1
-        case .pageUp, .pageDown:
+        case .left: return max(lead - 1, 0)
+        case .right: return min(lead + 1, frames.count - 1)
+        case .pageUp, .pageDown, .up, .down:
             let leadFrame = frames[lead]
-            let targetY = self == .pageDown ? leadFrame.midY + pageHeight : leadFrame.midY - pageHeight
+            let distance = self == .pageUp || self == .pageDown ? pageHeight : 0
+            let goesDown = self == .pageDown || self == .down
+            let targetY = goesDown ? leadFrame.midY + distance : leadFrame.midY - distance
             // The row nearest the target height without going past it, at least one row on; then the
             // nearest column in it. At the first or last row the lead stays where it is.
             let rowYs = Set(frames.map(\.midY))
             let rowY: CGFloat
-            if self == .pageDown {
+            if goesDown {
                 let below = rowYs.filter { $0 > leadFrame.midY }
                 rowY = below.filter { $0 <= targetY }.max() ?? below.min() ?? leadFrame.midY
             } else {

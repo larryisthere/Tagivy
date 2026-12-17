@@ -31,18 +31,18 @@ final class MainMenuTests: XCTestCase {
             (#selector(MainMenuActions.importVideos), Shortcut("i", [.command, .shift])),
             (#selector(MainMenuActions.scanForNewVideos), Shortcut("r", [.command])),
             (#selector(MainMenuActions.createRootTag), Shortcut("n", [.command, .shift])),
+            (#selector(MainMenuActions.newCollection), Shortcut("n", [.command])),
             (#selector(MainMenuActions.saveAsSmartCollection), Shortcut("s", [.command])),
             (#selector(NSWindow.performClose(_:)), Shortcut("w", [.command])),
 
             (#selector(MainMenuActions.undoLastMutation), Shortcut("z", [.command])),
-            (#selector(MainMenuActions.focusFilenameSearch), Shortcut("f", [.command])),
             (#selector(MainMenuActions.presentAddFilterMenu), Shortcut("f", [.command, .shift])),
 
             (#selector(MainMenuActions.openSelectedVideos), Shortcut("o", [.command])),
             (#selector(MainMenuActions.quickLookSelectedVideos), Shortcut("y", [.command])),
             (#selector(MainMenuActions.revealSelectedVideos), Shortcut("r", [.command, .shift])),
             (#selector(MainMenuActions.copySelectedVideoPaths), Shortcut("c", [.command, .option])),
-            (#selector(MainMenuActions.addTagsToSelectedVideos), Shortcut("k", [.command])),
+            (#selector(MainMenuActions.addTagsToSelectedVideos), Shortcut("t", [.command])),
             (#selector(MainMenuActions.removeSelectedVideos), Shortcut("\u{8}", [.command])),
 
             (#selector(MainMenuActions.showAllVideos), Shortcut("1", [.command])),
@@ -80,6 +80,22 @@ final class MainMenuTests: XCTestCase {
         let filenameItem = videoItems[pathIndex + 1]
         XCTAssertEqual(filenameItem.action, #selector(MainMenuActions.copySelectedVideoFilenames))
         XCTAssertEqual(filenameItem.keyEquivalent, "")
+    }
+
+    // The filter bar's other controls follow Add Filter Condition in the Edit menu without a shortcut,
+    // so Settings > Shortcuts can give them one without taking a key from another command.
+    func testFilterBarControlsFollowAddFilterConditionWithoutShortcuts() throws {
+        let menu = MainMenu.make(target: nil, includesCheckForUpdates: false)
+        let editItems = try XCTUnwrap(menu.items[2].submenu).items
+        let addFilterIndex = try XCTUnwrap(editItems.firstIndex { $0.action == #selector(MainMenuActions.presentAddFilterMenu) })
+        let following = editItems[(addFilterIndex + 1)...].prefix(4)
+        XCTAssertEqual(following.map(\.action), [
+            #selector(MainMenuActions.presentAddSortMenu),
+            #selector(MainMenuActions.presentAddGroupingMenu),
+            #selector(MainMenuActions.changeTagRelationship),
+            #selector(MainMenuActions.clearSearchFiltersAndSort),
+        ])
+        XCTAssertTrue(following.allSatisfy { $0.keyEquivalent.isEmpty })
     }
 
     // A toolbar button's tooltip names the shortcut of the menu command it runs, if it has one.
@@ -160,7 +176,7 @@ final class MainMenuTests: XCTestCase {
             onImportScannedVideos: { _ in },
             onClearScanResults: {},
             onRemoveVideos: { _, completion in completion(false) },
-            onRelinkVideo: { _ in },
+            onRelinkVideos: { _ in },
             onRetryRelinkVideo: { _ in },
             onUndoLastMutation: {},
             onEndVideoRemovalUndo: {},
@@ -175,8 +191,8 @@ final class MainMenuTests: XCTestCase {
             offlineSourceName: { _ in nil },
             onQueryChanged: { _, _, _ in },
             onCreateSmartCollection: { _, _, completion in completion(nil) },
-            onUpdateSmartCollection: { _, _, _, completion in completion(nil) },
-            onDeleteSmartCollection: { _, completion in completion(false) },
+            onUpdateCollection: { _, _, _, completion in completion(nil) },
+            onDeleteCollection: { _, completion in completion(false) },
             onCreateTag: { _, _ in },
             onRenameTag: { _, _ in },
             onDeleteTags: { _ in },
@@ -204,6 +220,16 @@ final class MainMenuTests: XCTestCase {
 
         XCTAssertEqual(visible.map { Shortcut($0.keyEquivalent, $0.keyEquivalentModifierMask) }, [Shortcut("+", [.command])])
         XCTAssertEqual(hidden.map { Shortcut($0.keyEquivalent, $0.keyEquivalentModifierMask) }, [Shortcut("=", [.command])])
+        XCTAssertTrue(hidden.allSatisfy(\.allowsKeyEquivalentWhenHidden))
+    }
+
+    func testSearchShowsCommandFAndAlsoAnswersCommandK() {
+        let search = allItems().filter { $0.action == #selector(MainMenuActions.focusFilenameSearch) }
+        let visible = search.filter { $0.isHidden == false }
+        let hidden = search.filter(\.isHidden)
+
+        XCTAssertEqual(visible.map { Shortcut($0.keyEquivalent, $0.keyEquivalentModifierMask) }, [Shortcut("f", [.command])])
+        XCTAssertEqual(hidden.map { Shortcut($0.keyEquivalent, $0.keyEquivalentModifierMask) }, [Shortcut("k", [.command])])
         XCTAssertTrue(hidden.allSatisfy(\.allowsKeyEquivalentWhenHidden))
     }
 
@@ -272,7 +298,7 @@ final class MainMenuTests: XCTestCase {
         XCTAssertEqual(item.keyEquivalent, "")
         let catalog = ShortcutCatalog(defaultMenu: menu)
         XCTAssertTrue(catalog.menuCommands.contains {
-            $0.id == ShortcutCommand.menuID(action: #selector(MainMenuActions.toggleSkimming), exportFormat: nil)
+            $0.id == ShortcutCommand.menuID(action: #selector(MainMenuActions.toggleSkimming), variant: nil)
         })
     }
 
@@ -337,6 +363,34 @@ final class MainMenuTests: XCTestCase {
         // A page shorter than a row still moves one row.
         XCTAssertEqual(VideoGridScrollKey.pageDown.selectionTarget(from: 4, frames: frames, pageHeight: 40), 7)
         XCTAssertEqual(VideoGridScrollKey.pageUp.selectionTarget(from: 4, frames: frames, pageHeight: 40), 1)
+    }
+
+    func testShiftArrowKeysExtendTheSameRangeAsShiftPageKeys() throws {
+        let keys: [(UInt16, VideoGridScrollKey)] = [
+            (VideoGridScrollKey.leftArrowKeyCode, .left),
+            (VideoGridScrollKey.rightArrowKeyCode, .right),
+            (VideoGridScrollKey.upArrowKeyCode, .up),
+            (VideoGridScrollKey.downArrowKeyCode, .down),
+        ]
+        for (code, key) in keys {
+            let arrow: NSEvent.ModifierFlags = [.function, .numericPad]
+            XCTAssertEqual(VideoGridScrollKey.selectionExtension(try keyEvent(code, modifiers: arrow.union(.shift))), key)
+            // Plain arrows move the selection and don't scroll; Command and Option keep their own meanings.
+            XCTAssertNil(VideoGridScrollKey(try keyEvent(code, modifiers: arrow)))
+            XCTAssertNil(VideoGridScrollKey.selectionExtension(try keyEvent(code, modifiers: arrow)))
+            XCTAssertNil(VideoGridScrollKey.selectionExtension(try keyEvent(code, modifiers: arrow.union([.shift, .command]))))
+        }
+        let frames = (0..<12).map { NSRect(x: CGFloat($0 % 3) * 100, y: CGFloat($0 / 3) * 100, width: 100, height: 100) }
+        XCTAssertEqual(VideoGridScrollKey.right.selectionTarget(from: 4, frames: frames, pageHeight: 250), 5)
+        XCTAssertEqual(VideoGridScrollKey.right.selectionTarget(from: 5, frames: frames, pageHeight: 250), 6)
+        XCTAssertEqual(VideoGridScrollKey.left.selectionTarget(from: 3, frames: frames, pageHeight: 250), 2)
+        XCTAssertEqual(VideoGridScrollKey.down.selectionTarget(from: 4, frames: frames, pageHeight: 250), 7)
+        XCTAssertEqual(VideoGridScrollKey.up.selectionTarget(from: 4, frames: frames, pageHeight: 250), 1)
+        // At either end the far end stays put.
+        XCTAssertEqual(VideoGridScrollKey.left.selectionTarget(from: 0, frames: frames, pageHeight: 250), 0)
+        XCTAssertEqual(VideoGridScrollKey.right.selectionTarget(from: 11, frames: frames, pageHeight: 250), 11)
+        XCTAssertEqual(VideoGridScrollKey.down.selectionTarget(from: 10, frames: frames, pageHeight: 250), 10)
+        XCTAssertEqual(VideoGridScrollKey.up.selectionTarget(from: 1, frames: frames, pageHeight: 250), 1)
     }
 
     func testGridPageScrollingStaysInsideTheContent() {

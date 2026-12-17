@@ -97,6 +97,10 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
     let mediaSourceInfo: MediaSourceInfo?
     let contentFingerprint: Data?
     let isCloudPlaceholder: Bool
+    /// Files of this same content the library knows of; more than one are copies of the video.
+    let copyCount: Int
+    /// Copies that can't be found where they were, on a drive that is connected.
+    let missingCopyCount: Int
 
     init(
         id: String,
@@ -119,7 +123,9 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
         invalidatedAt: Date? = nil,
         mediaSourceInfo: MediaSourceInfo? = nil,
         contentFingerprint: Data? = nil,
-        isCloudPlaceholder: Bool = false
+        isCloudPlaceholder: Bool = false,
+        copyCount: Int = 1,
+        missingCopyCount: Int = 0
     ) {
         self.id = id
         self.libraryID = libraryID
@@ -142,6 +148,8 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
         self.mediaSourceInfo = mediaSourceInfo
         self.contentFingerprint = contentFingerprint
         self.isCloudPlaceholder = isCloudPlaceholder
+        self.copyCount = copyCount
+        self.missingCopyCount = missingCopyCount
     }
 
     var accessPresentation: VideoThumbnailStatus {
@@ -152,6 +160,29 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
         _ availability: Availability,
         unavailableReason: UnavailableReason? = nil,
         isCloudPlaceholder: Bool = false
+    ) -> VideoRecord {
+        replacing(
+            availability: availability,
+            unavailableReason: unavailableReason,
+            isCloudPlaceholder: isCloudPlaceholder,
+            missingCopyCount: missingCopyCount
+        )
+    }
+
+    func withMissingCopyCount(_ missingCopyCount: Int) -> VideoRecord {
+        replacing(
+            availability: availability,
+            unavailableReason: unavailableReason,
+            isCloudPlaceholder: isCloudPlaceholder,
+            missingCopyCount: missingCopyCount
+        )
+    }
+
+    private func replacing(
+        availability: Availability,
+        unavailableReason: UnavailableReason?,
+        isCloudPlaceholder: Bool,
+        missingCopyCount: Int
     ) -> VideoRecord {
         VideoRecord(
             id: id,
@@ -174,7 +205,9 @@ struct VideoRecord: Equatable, Identifiable, Sendable {
             invalidatedAt: invalidatedAt,
             mediaSourceInfo: mediaSourceInfo,
             contentFingerprint: contentFingerprint,
-            isCloudPlaceholder: isCloudPlaceholder
+            isCloudPlaceholder: isCloudPlaceholder,
+            copyCount: copyCount,
+            missingCopyCount: missingCopyCount
         )
     }
 }
@@ -306,6 +339,11 @@ struct RemovedVideoLocation: Equatable, Sendable {
     let fallbackPathKey: Data?
     let lastKnownPath: String?
     var requiresRecoveryVerification: Bool = false
+    var volumeIdentifier: Data?
+    var fileResourceIdentifier: Data?
+    var fileSize: Int64?
+    var modificationDate: Date?
+    var isPrimary = false
 }
 
 struct RemovedVideoTagRelation: Equatable, Sendable {
@@ -314,8 +352,60 @@ struct RemovedVideoTagRelation: Equatable, Sendable {
     let createdAt: Date
 }
 
+/// A video's place in a manual collection.
+struct CollectionMembership: Equatable, Sendable {
+    let collectionID: String
+    let videoID: String
+    let position: Double
+    let addedAt: Date
+}
+
 struct VideoRemovalSnapshot: Equatable, Sendable {
     let videos: [RemovedVideoRecord]
     let locations: [RemovedVideoLocation]
     let tagRelations: [RemovedVideoTagRelation]
+    let collectionMemberships: [CollectionMembership]
+}
+
+/// One file of a video, as Details lists it.
+struct VideoCopy: Equatable, Sendable {
+    enum Status: Equatable, Sendable {
+        case available
+        /// On a drive that isn't connected; nothing is wrong.
+        case notConnected
+        /// Tagivy can no longer open the folder it is in.
+        case noAccess
+        /// Not where it was, on a drive that is connected.
+        case missing
+    }
+
+    let videoID: String
+    let sourceID: String
+    let relativePath: String
+    let path: String?
+    let isPrimary: Bool
+    let status: Status
+}
+
+/// What merging one group of duplicates changed, so the merge can be undone.
+struct VideoMergeSnapshot: Equatable, Sendable {
+    /// The record the group became, with its copies and tags as they were before the merge.
+    let survivor: VideoRemovalSnapshot
+    /// The group's other records, with the copies and tags they had.
+    let merged: VideoRemovalSnapshot
+
+    var survivorID: String? { survivor.videos.first?.id }
+}
+
+/// The library's duplicates: records whose files have the same content.
+struct DuplicateVideoSummary: Equatable, Sendable {
+    /// Each group's record IDs, the one a merge keeps first.
+    let groups: [[String]]
+    /// Videos whose content Tagivy hasn't read yet, such as ones only on a disconnected drive, so
+    /// they can't be compared.
+    let uncheckedCount: Int
+
+    var videoCount: Int { groups.reduce(0) { $0 + $1.count } }
+
+    static let empty = DuplicateVideoSummary(groups: [], uncheckedCount: 0)
 }

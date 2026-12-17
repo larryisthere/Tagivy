@@ -73,18 +73,6 @@ struct IndexedFileIdentity: Equatable, Sendable {
 struct IndexedRelocationHints {
     private var pending: [IndexedFileEvent] = []
     private var deadline: ContinuousClock.Instant?
-    private var holdingForRecovery = false
-
-    mutating func holdForRecovery(at now: ContinuousClock.Instant) {
-        _ = retained(at: now)
-        holdingForRecovery = true
-    }
-
-    mutating func resumeAfterRecovery(at now: ContinuousClock.Instant) {
-        guard holdingForRecovery else { return }
-        holdingForRecovery = false
-        deadline = pending.isEmpty ? nil : now.advanced(by: .seconds(4))
-    }
 
     mutating func append(_ batch: [IndexedFileEvent], now: ContinuousClock.Instant) {
         _ = retained(at: now)
@@ -98,7 +86,7 @@ struct IndexedRelocationHints {
     }
 
     mutating func retained(at now: ContinuousClock.Instant) -> [IndexedFileEvent] {
-        if !holdingForRecovery, let deadline, now >= deadline {
+        if let deadline, now >= deadline {
             pending.removeAll()
             self.deadline = nil
         }

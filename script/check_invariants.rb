@@ -233,6 +233,13 @@ check("Project generator and Xcode project agree on version and build number") d
   end
 end
 
+check("Lost access comes back only through automatic recovery of the recorded path or through Relink") do
+  calls = offenders(/\brestoreOriginalPathAccess\(/, allowed: ["Core/Database/DatabaseStore.swift"])
+  coordinator = read("Core/FileAccess/LibraryAccessCoordinator.swift")
+  automatic = coordinator[/private func restoreAccessibleProtectedVideos\(\).*?\n    \}\n/m].to_s
+  "expected one call, from restoreAccessibleProtectedVideos: #{calls.join("; ")}" unless calls.size == 1 && automatic.include?("restoreOriginalPathAccess(")
+end
+
 check("CHANGELOG has an entry for the current version") do
   version = read("VideoTagManager.xcodeproj/project.pbxproj")[/MARKETING_VERSION = "?([^";]+)"?;/, 1]
   "no `## [#{version}]` or `## #{version}` heading" unless read("CHANGELOG.md").match?(/^##\s*\[?v?#{Regexp.escape(version.to_s)}\]?/)
