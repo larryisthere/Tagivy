@@ -4,6 +4,10 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ## [Unreleased]
 
+### Fixed
+
+- An empty tag, or an empty item such as Untagged, now shows No Videos instead of No Matching Videos with a hint to change your search or filters. That hint now appears only when a search or filter is narrowing what you see.
+
 ## [1.0.20] - 2026-12-17
 
 Tagivy 1.0.20 updates your library to a new format the first time it opens it, and going back to an earlier version isn't supported. Tagivy 1.0.19 still opens an updated library, but shows each collection as a smart collection that lists every video, and doesn't know about a video's other copies.

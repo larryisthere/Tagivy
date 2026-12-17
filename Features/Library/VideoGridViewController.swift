@@ -116,19 +116,23 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     }
 
     enum EmptyContent: Equatable {
-        case importVideos, noMatches, emptyCollection, hidden
+        case importVideos, noMatches, noVideos, emptyCollection, hidden
 
-        /// - Parameter showsWholeManualCollection: a manual collection is shown with no search or filter
-        ///   narrowing it, so an empty grid means nothing was put in it yet.
+        /// - Parameters:
+        ///   - showsAllVideos: All Videos is shown, not a tag, collection, or other sidebar item.
+        ///   - narrowsResults: a search or a filter bar condition is narrowing what the grid shows.
+        ///   - showsManualCollection: a manual collection is shown.
         static func resolve(
             libraryAvailable: Bool,
-            hasConstraints: Bool,
             libraryCount: Int,
-            showsWholeManualCollection: Bool = false
+            showsAllVideos: Bool,
+            narrowsResults: Bool,
+            showsManualCollection: Bool = false
         ) -> Self {
             guard libraryAvailable else { return .hidden }
-            if showsWholeManualCollection { return .emptyCollection }
-            return !hasConstraints && libraryCount == 0 ? .importVideos : .noMatches
+            if narrowsResults { return .noMatches }
+            if showsManualCollection { return .emptyCollection }
+            return showsAllVideos && libraryCount == 0 ? .importVideos : .noVideos
         }
     }
     private var emptyContent: EmptyContent = .importVideos
@@ -1555,6 +1559,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     private func updateEmptyState() {
         emptyState.isHidden = !videos.isEmpty || emptyContent == .hidden
+        emptyDetailLabel.isHidden = emptyContent == .noVideos
         switch emptyContent {
         case .importVideos, .hidden:
             emptyTitleLabel.stringValue = String(localized: .importEmptyTitle)
@@ -1563,6 +1568,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             emptyTitleLabel.stringValue = String(localized: "library.noMatches", defaultValue: "No Matching Videos")
             emptyDetailLabel.stringValue = String(localized: "library.noMatches.detail",
                                                   defaultValue: "Try a different search or change the filters.")
+        case .noVideos:
+            emptyTitleLabel.stringValue = String(localized: "library.noVideos", defaultValue: "No Videos")
+            emptyDetailLabel.stringValue = ""
         case .emptyCollection:
             emptyTitleLabel.stringValue = String(localized: "collection.empty", defaultValue: "No Videos in This Collection")
             emptyDetailLabel.stringValue = String(

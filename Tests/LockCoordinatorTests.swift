@@ -258,16 +258,24 @@ final class RecoveryReadBudgetTests: XCTestCase {
     }
 
     @MainActor
-    func testFilteredEmptyNeverOffersImportAndUnavailableIndexHidesEmptyPrompt() {
+    func testEmptyGridNamesSearchAndFiltersOnlyWhenTheyNarrowResults() {
         typealias Empty = VideoGridViewController.EmptyContent
-        XCTAssertEqual(Empty.resolve(libraryAvailable: true, hasConstraints: false, libraryCount: 0), .importVideos)
-        XCTAssertEqual(Empty.resolve(libraryAvailable: true, hasConstraints: true, libraryCount: 0), .noMatches)
-        XCTAssertEqual(Empty.resolve(libraryAvailable: true, hasConstraints: true, libraryCount: 1), .noMatches)
-        XCTAssertEqual(Empty.resolve(libraryAvailable: false, hasConstraints: false, libraryCount: 0), .hidden)
-        XCTAssertEqual(
-            Empty.resolve(libraryAvailable: true, hasConstraints: true, libraryCount: 5, showsWholeManualCollection: true),
-            .emptyCollection
-        )
+        func resolve(
+            available: Bool = true, count: Int = 5, all: Bool = false,
+            narrows: Bool = false, manual: Bool = false
+        ) -> Empty {
+            Empty.resolve(libraryAvailable: available, libraryCount: count, showsAllVideos: all,
+                          narrowsResults: narrows, showsManualCollection: manual)
+        }
+        XCTAssertEqual(resolve(count: 0, all: true), .importVideos)
+        XCTAssertEqual(resolve(count: 0, all: true, narrows: true), .noMatches)
+        XCTAssertEqual(resolve(narrows: true), .noMatches)
+        // An empty tag or sidebar item such as Untagged, with nothing typed or filtered.
+        XCTAssertEqual(resolve(), .noVideos)
+        XCTAssertEqual(resolve(count: 0), .noVideos)
+        XCTAssertEqual(resolve(manual: true), .emptyCollection)
+        XCTAssertEqual(resolve(narrows: true, manual: true), .noMatches)
+        XCTAssertEqual(resolve(available: false, count: 0, all: true), .hidden)
     }
 
     func testStandardEditShortcutsReachTheFocusedView() {
