@@ -80,8 +80,11 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
         fitColumnsToWidth()
     }
 
+    /// Taller than the other panes: the list of commands is long.
+    static let paneSize = NSSize(width: SettingsPaneLayout.width, height: 600)
+
     override func loadView() {
-        let view = NSView(frame: NSRect(x: 0, y: 0, width: 500, height: 480))
+        let view = NSView(frame: NSRect(origin: .zero, size: Self.paneSize))
         self.view = view
 
         searchField.placeholderString = String(localized: "shortcuts.search", defaultValue: "Search Commands")
@@ -213,8 +216,8 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
             view.addSubview(subview)
         }
         NSLayoutConstraint.activate([
-            view.widthAnchor.constraint(equalToConstant: 500),
-            view.heightAnchor.constraint(equalToConstant: 480),
+            view.widthAnchor.constraint(equalToConstant: Self.paneSize.width),
+            view.heightAnchor.constraint(equalToConstant: Self.paneSize.height),
             topRow.topAnchor.constraint(equalTo: view.topAnchor, constant: 20),
             topRow.leadingAnchor.constraint(equalTo: view.leadingAnchor, constant: 20),
             topRow.trailingAnchor.constraint(equalTo: view.trailingAnchor, constant: -20),

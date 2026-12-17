@@ -1169,6 +1169,26 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.presentAddFilterMenu()
     }
 
+    @objc func presentAddSortMenu() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.presentAddSortMenu()
+    }
+
+    @objc func presentAddGroupingMenu() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.presentAddGroupingMenu()
+    }
+
+    @objc func changeTagRelationship() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.changeTagRelationship()
+    }
+
+    @objc func clearSearchFiltersAndSort() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.clearSearchFiltersAndSort()
+    }
+
     @objc func showAllVideos() {
         libraryViewController.navigateToPreset(.all)
     }
@@ -1342,10 +1362,17 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
                 && databaseStore != nil
                 && libraryViewController.canFocusFilenameSearch
         }
-        if menuItem.action == #selector(presentAddFilterMenu) {
+        let ruleCommands: [Selector: Bool] = [
+            #selector(presentAddFilterMenu): libraryViewController.canUseRuleCommands,
+            #selector(presentAddSortMenu): libraryViewController.canAddSort,
+            #selector(presentAddGroupingMenu): libraryViewController.canUseRuleCommands,
+            #selector(changeTagRelationship): libraryViewController.canChangeTagRelationship,
+            #selector(clearSearchFiltersAndSort): libraryViewController.canClearSearchFiltersAndSort,
+        ]
+        if let action = menuItem.action, let available = ruleCommands[action] {
             return lockCoordinator.state == .unlocked && libraryIsKey
                 && databaseStore != nil
-                && libraryViewController.canUseRuleCommands
+                && available
         }
         let presets: [Selector: LibraryFilter] = [
             #selector(showAllVideos): .all,
