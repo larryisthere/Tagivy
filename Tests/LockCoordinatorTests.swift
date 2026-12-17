@@ -287,7 +287,7 @@ final class RecoveryReadBudgetTests: XCTestCase {
             onRelinkVideos: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
             onSelectionChanged: { reported = $0.map(\.id) }, thumbnailURL: { _ in nil },
             resolveVideos: { _ in .empty }, onAssignTagID: { _, _ in },
-            onCancelImport: {}, onImportDroppedItems: { _, _ in }, onRemoveVideos: { _, _ in },
+            onCancelImport: {}, onImportDroppedItems: { _ in }, onRemoveVideos: { _, _ in },
             onUndoLastMutation: {}, onDismissNotification: {}
         )
         grid.view.frame = CGRect(x: 0, y: 0, width: 680, height: 664)
@@ -316,7 +316,7 @@ final class RecoveryReadBudgetTests: XCTestCase {
             onRelinkVideos: { _ in }, onRetryRelinkVideo: { _ in }, onPreviewVideos: { _ in },
             onSelectionChanged: { _ in }, thumbnailURL: { _ in nil }, resolveVideos: { _ in .empty },
             onAssignTagID: { _, _ in },
-            onCancelImport: {}, onImportDroppedItems: { _, _ in }, onRemoveVideos: { _, _ in },
+            onCancelImport: {}, onImportDroppedItems: { _ in }, onRemoveVideos: { _, _ in },
             onUndoLastMutation: {}, onDismissNotification: {}
         )
         let viewport = grid.view
