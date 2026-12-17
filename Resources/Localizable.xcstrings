@@ -3753,6 +3753,28 @@
         }
       }
     },
+    "library.noVideos" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "No Videos"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "ビデオがありません"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "没有视频"
+          }
+        }
+      }
+    },
     "library.offline" : {
       "extractionState" : "manual",
       "localizations" : {
