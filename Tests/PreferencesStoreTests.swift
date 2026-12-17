@@ -33,14 +33,14 @@ final class PreferencesStoreTests: XCTestCase {
         let store = PreferencesStore(defaults: defaults)
 
         XCTAssertEqual(store.folderImportPreference, .ask)
-        XCTAssertFalse(store.includeSelectedFolderAsRootTag)
+        XCTAssertTrue(store.includeSelectedFolderAsRootTag)
 
         store.folderImportPreference = .folderTags
-        store.includeSelectedFolderAsRootTag = true
+        store.includeSelectedFolderAsRootTag = false
 
         let restored = PreferencesStore(defaults: defaults)
         XCTAssertEqual(restored.folderImportPreference, .folderTags)
-        XCTAssertTrue(restored.includeSelectedFolderAsRootTag)
+        XCTAssertFalse(restored.includeSelectedFolderAsRootTag)
     }
 
     func testUnknownFolderImportPreferenceFallsBackToAsk() {

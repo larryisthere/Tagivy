@@ -129,7 +129,7 @@ final class PreferencesStore: ObservableObject {
         ) ?? .ask
         includeSelectedFolderAsRootTag = defaults.object(
             forKey: Key.includeSelectedFolderAsRootTag
-        ) as? Bool ?? false
+        ) as? Bool ?? true
         if defaults.object(forKey: Key.receivesBetaUpdates) == nil, isBetaBuild {
             defaults.set(true, forKey: Key.receivesBetaUpdates)
         }
