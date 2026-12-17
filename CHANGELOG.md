@@ -6,7 +6,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ### Added
 
-- A Help menu opens the Tagivy website, lets you report an issue on GitHub, and has Support Tagivy, which opens a page where you can buy the developer a coffee. The About window has the same Support Tagivy link.
+- A Help menu opens the Tagivy website, lets you report an issue on GitHub, and has Support Tagivy, which opens the website's page on ways to support Tagivy. The About window has the same Support Tagivy link.
 
 ## [1.0.20] - 2026-12-17
 

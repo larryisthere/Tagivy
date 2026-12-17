@@ -286,10 +286,12 @@ final class MainMenuTests: XCTestCase {
         XCTAssertNotEqual(MainMenu.windowMenu(in: menu), helpMenu)
     }
 
-    func testWebsiteOpensInTheAppLanguage() {
+    func testWebsiteAndSupportPagesOpenInTheAppLanguage() {
         XCTAssertEqual(AppLinks.website(language: "zh-Hans").absoluteString, "https://zhxl.me/zh/tagivy/")
         XCTAssertEqual(AppLinks.website(language: "en").absoluteString, "https://zhxl.me/tagivy/")
         XCTAssertEqual(AppLinks.website(language: "ja").absoluteString, "https://zhxl.me/tagivy/")
+        XCTAssertEqual(AppLinks.support(language: "zh-Hans").absoluteString, "https://zhxl.me/zh/tagivy/support/")
+        XCTAssertEqual(AppLinks.support(language: "ja").absoluteString, "https://zhxl.me/tagivy/support/")
     }
 
     func testWindowMenuShowsTheMainWindowWithoutAShortcut() throws {

@@ -781,7 +781,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         )
         credits.append(NSAttributedString(
             string: String(localized: .menuHelpSupport(AppConfiguration.displayName)),
-            attributes: [.font: font, .link: AppLinks.support, .paragraphStyle: centered]
+            attributes: [.font: font, .link: AppLinks.support(), .paragraphStyle: centered]
         ))
         var options: [NSApplication.AboutPanelOptionKey: Any] = [.credits: credits]
         if let displayVersion = version.displayVersion { options[.applicationVersion] = displayVersion }
@@ -799,7 +799,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
     }
 
     @objc func openSupportPage() {
-        NSWorkspace.shared.open(AppLinks.support)
+        NSWorkspace.shared.open(AppLinks.support())
     }
 
     @objc func showLibraryWindow() {
