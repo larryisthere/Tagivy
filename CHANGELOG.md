@@ -6,7 +6,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ## [1.0.20] - 2026-12-17
 
-Tagivy 1.0.20 updates your library to a new format the first time it opens it. After that, Tagivy 1.0.19 and earlier can't open the library, so you can't go back to an earlier version.
+Tagivy 1.0.20 updates your library to a new format the first time it opens it, and going back to an earlier version isn't supported. Tagivy 1.0.19 still opens an updated library, but shows each collection as a smart collection that lists every video, and doesn't know about a video's other copies.
 
 ### Added
 
