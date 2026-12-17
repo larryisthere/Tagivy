@@ -206,7 +206,7 @@ Automated checks validate only their stated assertions. Product logic, interacti
 
 ## Support Tagivy
 
-Tagivy is free and open source, built and maintained by one developer. If it saves you time, you can [buy me a coffee](https://buymeacoffee.com/larryisthere). Starring the repo, sharing Tagivy, and reporting issues help just as much.
+Tagivy is free and open source, built and maintained by one developer. If it saves you time, you can [buy me a coffee](https://zhxl.me/tagivy/support/). Starring the repo, sharing Tagivy, and reporting issues help just as much.
 
 ## Contributing and security
 
