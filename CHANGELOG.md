@@ -6,7 +6,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ### Changed
 
-- When you import a folder and create tags from its folders, the folder you chose now becomes a tag too by default, so videos directly inside it are tagged as well. The import sheet and Settings explain what happens to those videos when the option is off. If you already changed the option, Tagivy keeps your choice.
+- When you import a folder and create tags from its folders, the folder you chose now becomes a tag too by default, so videos directly inside it are tagged as well. The import sheet and Settings explain what happens to those videos when the option is off. If you already set this option, Tagivy keeps your choice.
 
 ## [1.0.20] - 2026-12-17
 
