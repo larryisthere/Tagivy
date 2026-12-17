@@ -18,6 +18,25 @@ enum AppConfiguration {
     static var versionDescription: String { version.description }
 }
 
+/// Web pages the Help menu and the About window open in the browser.
+enum AppLinks {
+    static let issues = URL(string: "https://github.com/larryisthere/Tagivy/issues")!
+
+    /// The product page in the app's language: Chinese under /zh/, English for every other language.
+    static func website(language: String? = Bundle.main.preferredLocalizations.first) -> URL {
+        URL(string: websitePath(language: language))!
+    }
+
+    /// The website's support page, which names the current way to donate, so it can change without an update.
+    static func support(language: String? = Bundle.main.preferredLocalizations.first) -> URL {
+        URL(string: websitePath(language: language) + "support/")!
+    }
+
+    private static func websitePath(language: String?) -> String {
+        language?.hasPrefix("zh") == true ? "https://zhxl.me/zh/tagivy/" : "https://zhxl.me/tagivy/"
+    }
+}
+
 /// The version as people read it: "1.0.18 Beta 5" in a beta, "1.0.18" in a release, plus the build.
 struct AppVersion: Equatable {
     let marketingVersion: String?
