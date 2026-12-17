@@ -2323,88 +2323,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Off: Japan › Tokyo. On: Travel Footage › Japan › Tokyo. Multiple folders become separate root tags."
+            "value" : "On: Travel Footage › Japan › Tokyo, and videos directly in Travel Footage are tagged with it. Off: Japan › Tokyo, and videos directly in the selected folder get no folder tag."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "オフ: 日本 › 東京。オン: 旅行素材 › 日本 › 東京。複数のフォルダはそれぞれ別のルートタグになります。"
+            "value" : "オン: 旅行素材 › 日本 › 東京。“旅行素材”の直下にあるビデオにもそのタグが付きます。オフ: 日本 › 東京。選択したフォルダの直下にあるビデオにはフォルダタグが付きません。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "关闭：日本 › 东京；开启：旅行素材 › 日本 › 东京。多个文件夹会分别成为根标签。"
-          }
-        }
-      }
-    },
-    "folderImport.mapping.direct" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "Direct import creates no folder tags. Finder aliases and symbolic links are skipped, and Finder tags remain available."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "そのまま読み込む場合、フォルダのタグは作成されません。Finder のエイリアスとシンボリックリンクはスキップされ、Finder タグは引き続き使用できます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "直接导入不会创建目录标签。目录别名和符号链接会跳过，Finder 标签继续保留。"
-          }
-        }
-      }
-    },
-    "folderImport.mapping.excludeRoot" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The selected folder is excluded by default. Tags start with its first level of subfolders. Finder aliases and symbolic links are skipped."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "デフォルトでは選択したフォルダ自体はタグになりません。タグはその 1 階層下のサブフォルダから作成されます。Finder のエイリアスとシンボリックリンクはスキップされます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "所选文件夹默认不会成为标签，标签从其内部第一层目录开始创建。目录别名和符号链接会跳过。"
-          }
-        }
-      }
-    },
-    "folderImport.mapping.includeRoot" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "The selected folder becomes the root tag, including for videos directly inside it. Finder aliases and symbolic links are skipped."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "選択したフォルダがルートタグになり、その直下にあるビデオにも付けられます。Finder のエイリアスとシンボリックリンクはスキップされます。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "所选文件夹会成为根标签；根目录直属视频也会关联该标签。目录别名和符号链接会跳过。"
+            "value" : "开启：旅行素材 › 日本 › 东京，直接放在“旅行素材”里的视频也会打上它。关闭：日本 › 东京，直接放在所选文件夹里的视频不会有目录标签。"
           }
         }
       }
@@ -2438,19 +2369,19 @@
         "en" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "Create hierarchical tags from folders inside the selection. Existing videos receive any missing folder tags."
+            "value" : "Create hierarchical tags from folder names. Videos already in Tagivy get any missing folder tags."
           }
         },
         "ja" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "選択範囲内のフォルダから階層タグを作成します。既存のビデオには、足りないフォルダタグが追加されます。"
+            "value" : "フォルダ名から階層タグを作成します。Tagivy にすでにあるビデオには、足りないフォルダタグが追加されます。"
           }
         },
         "zh-Hans" : {
           "stringUnit" : {
             "state" : "translated",
-            "value" : "使用所选文件夹内的目录名称创建层级标签；已有视频会追加缺少的标签。"
+            "value" : "用文件夹名称创建层级标签；已在 Tagivy 中的视频会补上缺少的标签。"
           }
         }
       }
@@ -4897,29 +4828,6 @@
           "stringUnit" : {
             "state" : "translated",
             "value" : "导入"
-          }
-        }
-      }
-    },
-    "settings.includeSelectedFolderHelp" : {
-      "extractionState" : "manual",
-      "localizations" : {
-        "en" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "When disabled, folder tags start with the first level inside each selected folder. In Ask Every Time mode, this is the default shown in the import sheet."
-          }
-        },
-        "ja" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "オフのとき、フォルダタグは選択した各フォルダの 1 階層下から作成されます。“毎回確認”のときは、読み込みシートに表示されるデフォルト値になります。"
-          }
-        },
-        "zh-Hans" : {
-          "stringUnit" : {
-            "state" : "translated",
-            "value" : "关闭时，目录标签从每个所选文件夹内的第一层开始创建；设为“每次询问”时，这也是导入 Sheet 中的默认值。"
           }
         }
       }
