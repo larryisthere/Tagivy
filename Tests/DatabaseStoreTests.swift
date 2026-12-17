@@ -1150,6 +1150,96 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(nestedStates[tokyo.id], .on)
     }
 
+    func testImportIntoTagNestsFolderTagsUnderIt() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "Travel"))
+        let destinationID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Trips", parentID: nil)
+        let existingJapanID = try await store.createTag(
+            libraryID: LibraryRecord.primaryID, name: "Japan", parentID: destinationID
+        )
+        let discovered = [
+            makeDiscoveredVideo(path: "Root.mp4", size: 10),
+            makeDiscoveredVideo(path: "Japan/Tokyo/Clip.mp4", size: 20),
+        ]
+
+        let withoutRoot = try await store.importVideos(
+            sourceID: "source-a",
+            discoveredVideos: discovered,
+            folderTagOptions: FolderTagImportOptions(selectedRootName: nil),
+            destinationTagID: destinationID
+        )
+        var tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
+        let tokyo = try XCTUnwrap(tags.first(where: { $0.name == "Tokyo" }))
+        let rootVideo = try XCTUnwrap(withoutRoot.importedVideos.first(where: { $0.filename == "Root.mp4" }))
+        let nestedVideo = try XCTUnwrap(withoutRoot.importedVideos.first(where: { $0.filename == "Clip.mp4" }))
+        XCTAssertEqual(withoutRoot.createdFolderTagIDs, [tokyo.id])
+        XCTAssertEqual(tokyo.parentID, existingJapanID)
+        XCTAssertEqual(tags.filter { $0.parentID == nil }.map(\.id), [destinationID])
+        var rootStates = try await store.tagAssignmentStates(videoIDs: [rootVideo.id], tags: tags)
+        let nestedStates = try await store.tagAssignmentStates(videoIDs: [nestedVideo.id], tags: tags)
+        XCTAssertEqual(rootStates[destinationID], .on)
+        XCTAssertEqual(nestedStates[tokyo.id], .on)
+        XCTAssertEqual(nestedStates[destinationID], .off)
+
+        _ = try await store.importVideos(
+            sourceID: "source-a",
+            discoveredVideos: discovered,
+            folderTagOptions: FolderTagImportOptions(selectedRootName: "Travel"),
+            destinationTagID: destinationID
+        )
+        tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
+        let travel = try XCTUnwrap(tags.first(where: { $0.name == "Travel" }))
+        XCTAssertEqual(travel.parentID, destinationID)
+        rootStates = try await store.tagAssignmentStates(videoIDs: [rootVideo.id], tags: tags)
+        XCTAssertEqual(rootStates[travel.id], .on)
+    }
+
+    func testImportIntoTagTagsVideosAlreadyInTheLibraryToo() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "Clips"))
+        let discovered = [makeDiscoveredVideo(path: "A.mp4", size: 10)]
+        let first = try await store.importVideos(sourceID: "source-a", discoveredVideos: discovered)
+        let destinationID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Picks", parentID: nil)
+
+        let again = try await store.importVideos(
+            sourceID: "source-a",
+            discoveredVideos: discovered + [makeDiscoveredVideo(path: "B.mp4", size: 20)],
+            destinationTagID: destinationID
+        )
+
+        let tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
+        let states = try await store.tagAssignmentStates(
+            videoIDs: again.addedVideoIDs + again.existingVideoIDs, tags: tags
+        )
+        XCTAssertEqual(again.existingVideoIDs, first.addedVideoIDs)
+        XCTAssertEqual(again.addedVideoIDs.count, 1)
+        XCTAssertEqual(states[destinationID], .on)
+    }
+
+    func testImportIntoRemovedTagImportsWithoutTagging() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "Clips"))
+
+        let result = try await store.importVideos(
+            sourceID: "source-a",
+            discoveredVideos: [makeDiscoveredVideo(path: "A.mp4", size: 10)],
+            destinationTagID: "removed-tag"
+        )
+
+        XCTAssertEqual(result.addedCount, 1)
+        let tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
+        XCTAssertTrue(tags.isEmpty)
+    }
+
     func testFolderTagImportReusesNormalizedSiblingsAcrossPaths() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }

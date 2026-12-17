@@ -2572,6 +2572,28 @@
         }
       }
     },
+    "import.completed.destination" : {
+      "localizations" : {
+        "en" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "Imported to “%@”"
+          }
+        },
+        "ja" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "“%@”に読み込みました"
+          }
+        },
+        "zh-Hans" : {
+          "stringUnit" : {
+            "state" : "translated",
+            "value" : "已导入到“%@”"
+          }
+        }
+      }
+    },
     "import.completed.drop" : {
       "extractionState" : "manual",
       "localizations" : {

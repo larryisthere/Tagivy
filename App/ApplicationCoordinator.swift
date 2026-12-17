@@ -58,7 +58,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
 
     private lazy var libraryViewController = LibrarySplitViewController(
         onCancelImport: { [weak self] in self?.libraryAccessCoordinator?.cancelImport() },
-        onImportDroppedItems: { [weak self] urls in self?.libraryAccessCoordinator?.importDroppedItems(urls) },
+        onImportDroppedItems: { [weak self] urls, destination in
+            self?.libraryAccessCoordinator?.importDroppedItems(urls, into: destination)
+        },
         onScanForNewVideos: { [weak self] in self?.libraryAccessCoordinator?.scanForNewVideos() },
         onChooseAdditionalScanFolders: { [weak self] in
             self?.libraryAccessCoordinator?.chooseAdditionalScanFolders()
