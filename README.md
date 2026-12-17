@@ -204,6 +204,10 @@ Run `ruby script/check_invariants.rb` to check project-wide rules locally. Bundl
 
 Automated checks validate only their stated assertions. Product logic, interaction, and UI remain subject to user acceptance.
 
+## Support Tagivy
+
+Tagivy is free and open source, built and maintained by one developer. If it saves you time, you can [buy me a coffee](https://zhxl.me/tagivy/support/). Starring the repo, sharing Tagivy, and reporting issues help just as much.
+
 ## Contributing and security
 
 Contributions are welcome. See [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
