@@ -1032,11 +1032,12 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         let narrowsResults = !temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !rule.conditions.isEmpty || !rule.requiredConditions.isEmpty
             || !rule.requiredTagIDs.isEmpty || !rule.filenameContains.isEmpty
-        let hasConstraints = currentBaseFilter != .all || selectedCollection != nil || narrowsResults
         videoGridViewController.setEmptyContent(
-            .resolve(libraryAvailable: isLibraryAvailable, hasConstraints: hasConstraints,
+            .resolve(libraryAvailable: isLibraryAvailable,
                      libraryCount: libraryVideoCount,
-                     showsWholeManualCollection: currentManualCollection != nil && narrowsResults == false)
+                     showsAllVideos: currentBaseFilter == .all && selectedCollection == nil,
+                     narrowsResults: narrowsResults,
+                     showsManualCollection: currentManualCollection != nil)
         )
     }
 

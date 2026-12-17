@@ -8,6 +8,10 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 - When you import a folder and create tags from its folders, the folder you chose now becomes a tag too by default, so videos directly inside it are tagged as well. The import sheet and Settings explain what happens to those videos when the option is off. If you already set this option, Tagivy keeps your choice.
 
+### Fixed
+
+- An empty tag, or an empty item such as Untagged, now shows No Videos instead of No Matching Videos with a hint to change your search or filters. That hint now appears only when a search or filter is narrowing what you see.
+
 ## [1.0.20] - 2026-12-17
 
 Tagivy 1.0.20 updates your library to a new format the first time it opens it, and going back to an earlier version isn't supported. Tagivy 1.0.19 still opens an updated library, but shows each collection as a smart collection that lists every video, and doesn't know about a video's other copies.
