@@ -1436,12 +1436,10 @@ final class LibraryAccessCoordinator {
                 let uniqueExistingVideoIDs = stableUniqueVideoIDs(existingVideoIDs)
                     .filter { addedVideoIDSet.contains($0) == false }
                 onImportStateChanged?(.completed(LibraryImportSummary(
-                    title: request.destination.map { destination in
-                        String(
-                            localized: "import.completed.destination",
-                            defaultValue: "Imported to “\(destination.name)”"
-                        )
-                    } ?? request.completionTitle,
+                    title: completionTitle(
+                        for: request,
+                        importedAny: addedCount + existingCount > 0
+                    ),
                     addedCount: addedCount,
                     existingCount: existingCount,
                     failedVideoCount: failedVideoCount,
@@ -1466,6 +1464,15 @@ final class LibraryAccessCoordinator {
                 onImportStateChanged?(.failed(message: String(localized: .importFailedDetail)))
             }
         }
+    }
+
+    /// Names where the videos went, once any did.
+    private func completionTitle(for request: LibraryImportRequest, importedAny: Bool) -> String {
+        guard importedAny, let destination = request.destination else { return request.completionTitle }
+        return String(
+            localized: "import.completed.destination",
+            defaultValue: "Imported to “\(destination.name)”"
+        )
     }
 
     /// A collection removed while the import ran just doesn't get the videos.

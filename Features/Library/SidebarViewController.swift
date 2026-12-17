@@ -62,6 +62,8 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     var onExportToEditor: (VideoScope, NLEExportFormat) -> Void = { _, _ in }
     var onAddVideosToCollection: (CollectionRecord, [String]) -> Void = { _, _ in }
     var onImportDroppedItems: ([URL], ImportDestination?) -> Void = { _, _ in }
+    /// Checking dropped files reads the disk, so a drag checks them once, not on every move.
+    private var droppedImportURLsCache: (sequenceNumber: Int, urls: [URL])?
     /// Select All while the sidebar has focus selects the videos in the grid, as in Finder and Photos.
     var canSelectAllVideos: () -> Bool = { false }
     var onSelectAllVideos: () -> Void = {}
@@ -785,11 +787,16 @@ final class SidebarViewController: NSViewController, NSOutlineViewDataSource, NS
     }
 
     private func droppedImportURLs(from info: NSDraggingInfo) -> [URL] {
+        if let cached = droppedImportURLsCache, cached.sequenceNumber == info.draggingSequenceNumber {
+            return cached.urls
+        }
         let urls = info.draggingPasteboard.readObjects(
             forClasses: [NSURL.self],
             options: [.urlReadingFileURLsOnly: true]
         ) as? [URL] ?? []
-        return VideoFileDiscovery.importPlan(for: urls).acceptedRoots.map(\.url)
+        let accepted = VideoFileDiscovery.importPlan(for: urls).acceptedRoots.map(\.url)
+        droppedImportURLsCache = (info.draggingSequenceNumber, accepted)
+        return accepted
     }
 
     private func tagsInOutlineOrder() -> [TagRecord] {
