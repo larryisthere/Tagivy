@@ -4,6 +4,10 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ## [Unreleased]
 
+### Added
+
+- A Help menu opens the Tagivy website, lets you report an issue on GitHub, and has Support Tagivy, which opens the website's page on ways to support Tagivy. The About window has the same Support Tagivy link.
+
 ## [1.0.20] - 2026-12-17
 
 Tagivy 1.0.20 updates your library to a new format the first time it opens it, and going back to an earlier version isn't supported. Tagivy 1.0.19 still opens an updated library, but shows each collection as a smart collection that lists every video, and doesn't know about a video's other copies.

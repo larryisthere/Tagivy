@@ -772,23 +772,34 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
 
     @objc func showAbout() {
         let version = AppConfiguration.version
-        let credits = NSAttributedString(
-            string: String(localized: .aboutLocalReadOnly),
-            attributes: [
-                .font: NSFont.systemFont(ofSize: NSFont.smallSystemFontSize),
-                .foregroundColor: NSColor.secondaryLabelColor,
-                .paragraphStyle: { () -> NSParagraphStyle in
-                    let style = NSMutableParagraphStyle()
-                    style.alignment = .center
-                    return style
-                }(),
-            ]
+        let centered = NSMutableParagraphStyle()
+        centered.alignment = .center
+        let font = NSFont.systemFont(ofSize: NSFont.smallSystemFontSize)
+        let credits = NSMutableAttributedString(
+            string: String(localized: .aboutLocalReadOnly) + "\n",
+            attributes: [.font: font, .foregroundColor: NSColor.secondaryLabelColor, .paragraphStyle: centered]
         )
+        credits.append(NSAttributedString(
+            string: String(localized: .menuHelpSupport(AppConfiguration.displayName)),
+            attributes: [.font: font, .link: AppLinks.support(), .paragraphStyle: centered]
+        ))
         var options: [NSApplication.AboutPanelOptionKey: Any] = [.credits: credits]
         if let displayVersion = version.displayVersion { options[.applicationVersion] = displayVersion }
         if let build = version.build { options[.version] = build }
         NSApp.orderFrontStandardAboutPanel(options: options)
         NSApp.activate(ignoringOtherApps: true)
+    }
+
+    @objc func openWebsite() {
+        NSWorkspace.shared.open(AppLinks.website())
+    }
+
+    @objc func reportIssue() {
+        NSWorkspace.shared.open(AppLinks.issues)
+    }
+
+    @objc func openSupportPage() {
+        NSWorkspace.shared.open(AppLinks.support())
     }
 
     @objc func showLibraryWindow() {
@@ -1412,6 +1423,7 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             includesCheckForUpdates: AppUpdateController.isEnabledInThisBuild
         )
         NSApp.windowsMenu = MainMenu.windowMenu(in: mainMenu)
+        NSApp.helpMenu = MainMenu.helpMenu(in: mainMenu)
         NSApp.servicesMenu = MainMenu.servicesMenu(in: mainMenu)
         shortcutBindings().apply(to: mainMenu)
         NSApp.mainMenu = mainMenu

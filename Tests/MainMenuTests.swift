@@ -246,7 +246,7 @@ final class MainMenuTests: XCTestCase {
         let menu = MainMenu.make(target: nil, includesCheckForUpdates: false)
         let firstActions = menu.items.map { $0.submenu?.items.first(where: { $0.action != nil })?.action }
 
-        XCTAssertEqual(firstActions.count, 6)
+        XCTAssertEqual(firstActions.count, 7)
         XCTAssertEqual(firstActions[2], #selector(MainMenuActions.undoLastMutation))
         XCTAssertEqual(firstActions[3], #selector(MainMenuActions.openSelectedVideos))
         XCTAssertEqual(firstActions[4], #selector(MainMenuActions.showAllVideos))
@@ -270,6 +270,28 @@ final class MainMenuTests: XCTestCase {
             #selector(NSApplication.unhideAllApplications(_:)),
             #selector(NSApplication.terminate(_:)),
         ])
+    }
+
+    // The Help menu is last, as in other Mac apps, and asks for support only as its final item.
+    func testHelpMenuIsLastAndEndsWithSupport() throws {
+        let menu = MainMenu.make(target: nil, includesCheckForUpdates: false)
+        let helpMenu = try XCTUnwrap(MainMenu.helpMenu(in: menu))
+        XCTAssertEqual(helpMenu.title, String(localized: .menuHelp))
+        XCTAssertEqual(helpMenu.items.compactMap(\.action), [
+            #selector(MainMenuActions.openWebsite),
+            #selector(MainMenuActions.reportIssue),
+            #selector(MainMenuActions.openSupportPage),
+        ])
+        XCTAssertTrue(helpMenu.items.allSatisfy { $0.keyEquivalent.isEmpty })
+        XCTAssertNotEqual(MainMenu.windowMenu(in: menu), helpMenu)
+    }
+
+    func testWebsiteAndSupportPagesOpenInTheAppLanguage() {
+        XCTAssertEqual(AppLinks.website(language: "zh-Hans").absoluteString, "https://zhxl.me/zh/tagivy/")
+        XCTAssertEqual(AppLinks.website(language: "en").absoluteString, "https://zhxl.me/tagivy/")
+        XCTAssertEqual(AppLinks.website(language: "ja").absoluteString, "https://zhxl.me/tagivy/")
+        XCTAssertEqual(AppLinks.support(language: "zh-Hans").absoluteString, "https://zhxl.me/zh/tagivy/support/")
+        XCTAssertEqual(AppLinks.support(language: "ja").absoluteString, "https://zhxl.me/tagivy/support/")
     }
 
     func testWindowMenuShowsTheMainWindowWithoutAShortcut() throws {

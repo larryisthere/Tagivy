@@ -61,6 +61,10 @@ import AppKit
 
     func toggleFloatOnTop()
     func showLibraryWindow()
+
+    func openWebsite()
+    func reportIssue()
+    func openSupportPage()
 }
 
 /// Lists the manual collections in Video > Add to Collection each time it opens.
@@ -120,6 +124,7 @@ enum MainMenu {
             videoMenu(target: target),
             viewMenu(target: target),
             windowMenu(target: target),
+            helpMenu(target: target),
         ] {
             let item = NSMenuItem()
             item.submenu = submenu
@@ -135,6 +140,11 @@ enum MainMenu {
 
     /// The Window menu, which AppKit fills with the list of open windows.
     static func windowMenu(in mainMenu: NSMenu) -> NSMenu? {
+        mainMenu.items.dropLast().last?.submenu
+    }
+
+    /// The Help menu, which AppKit gives a search field for menu commands.
+    static func helpMenu(in mainMenu: NSMenu) -> NSMenu? {
         mainMenu.items.last?.submenu
     }
 
@@ -575,6 +585,27 @@ enum MainMenu {
             String(localized: "menu.window.bringAllToFront", defaultValue: "Bring All to Front"),
             #selector(NSApplication.arrangeInFront(_:)),
             target: nil
+        ))
+        return menu
+    }
+
+    private static func helpMenu(target: MainMenuActions?) -> NSMenu {
+        let menu = NSMenu(title: String(localized: .menuHelp))
+        menu.addItem(item(
+            String(localized: .menuHelpWebsite(AppConfiguration.displayName)),
+            #selector(MainMenuActions.openWebsite),
+            target: target
+        ))
+        menu.addItem(item(
+            String(localized: .menuHelpReportIssue),
+            #selector(MainMenuActions.reportIssue),
+            target: target
+        ))
+        menu.addItem(.separator())
+        menu.addItem(item(
+            String(localized: .menuHelpSupport(AppConfiguration.displayName)),
+            #selector(MainMenuActions.openSupportPage),
+            target: target
         ))
         return menu
     }
