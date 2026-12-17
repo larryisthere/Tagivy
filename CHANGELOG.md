@@ -2,7 +2,7 @@
 
 This file records user-visible changes across Tagivy and earlier FileFacet releases.
 
-## [Unreleased]
+## [1.0.21] - Unreleased
 
 ### Added
 
