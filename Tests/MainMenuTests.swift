@@ -170,7 +170,7 @@ final class MainMenuTests: XCTestCase {
     private func makeLibraryToolbarItems() -> (LibrarySplitViewController, [NSToolbarItem]) {
         let library = LibrarySplitViewController(
             onCancelImport: {},
-            onImportDroppedItems: { _ in },
+            onImportDroppedItems: { _, _ in },
             onScanForNewVideos: {},
             onChooseAdditionalScanFolders: {},
             onImportScannedVideos: { _ in },

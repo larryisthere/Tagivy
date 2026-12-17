@@ -41,6 +41,40 @@ struct LibraryImportSummary: Equatable, Sendable {
     let createdFolderTagCount: Int
 }
 
+/// The tag or manual collection that videos dropped from Finder go into, as files dropped into a
+/// Finder folder go there. Folder tags made by the import are created inside the tag.
+enum ImportDestination: Equatable, Sendable {
+    case tag(TagRecord)
+    case collection(CollectionRecord)
+
+    var name: String {
+        switch self {
+        case let .tag(tag): tag.name
+        case let .collection(collection): collection.name
+        }
+    }
+
+    /// Videos dropped onto the grid go into the one tag or manual collection it shows. With a search
+    /// or filter narrowing the grid, a smart collection, or anything else shown, they're only imported.
+    static func forGridDrop(
+        baseFilter: LibraryFilter,
+        tags: [TagRecord],
+        manualCollection: CollectionRecord?,
+        showsSmartCollectionOrScanResults: Bool,
+        narrowsResults: Bool
+    ) -> ImportDestination? {
+        guard showsSmartCollectionOrScanResults == false, narrowsResults == false else { return nil }
+        switch baseFilter {
+        case let .tag(tagID):
+            return tags.first { $0.id == tagID }.map(ImportDestination.tag)
+        case .collection:
+            return manualCollection.map(ImportDestination.collection)
+        case .all, .tags, .untagged, .recent, .unavailable, .duplicates:
+            return nil
+        }
+    }
+}
+
 /// Which videos a drag out of Tagivy or an export to an editing app is about.
 enum VideoScope: Equatable, Sendable {
     /// Tags chosen together; an export makes each its own bin.
@@ -161,6 +195,12 @@ private struct LibraryImportRequest {
     let inputCount: Int
     let folderCount: Int
     let method: FolderImportMethod
+    let destination: ImportDestination?
+
+    var destinationTagID: String? {
+        guard case let .tag(tag) = destination else { return nil }
+        return tag.id
+    }
 }
 
 private enum LibraryImportEntryPoint: Equatable {
@@ -705,9 +745,9 @@ final class LibraryAccessCoordinator {
         }
     }
 
-    func importDroppedItems(_ urls: [URL]) {
+    func importDroppedItems(_ urls: [URL], into destination: ImportDestination? = nil) {
         Task { [weak self] in
-            await self?.importItems(urls, entryPoint: .drop)
+            await self?.importItems(urls, entryPoint: .drop, destination: destination)
         }
     }
 
@@ -968,7 +1008,11 @@ final class LibraryAccessCoordinator {
         }
     }
 
-    private func importItems(_ urls: [URL], entryPoint: LibraryImportEntryPoint) async {
+    private func importItems(
+        _ urls: [URL],
+        entryPoint: LibraryImportEntryPoint,
+        destination: ImportDestination? = nil
+    ) async {
         let plan = VideoFileDiscovery.importPlan(for: urls)
         guard plan.roots.isEmpty == false else {
             discardVideoRemovalUndo()
@@ -1008,7 +1052,8 @@ final class LibraryAccessCoordinator {
             initialDetail: initialDetail,
             inputCount: plan.roots.count,
             folderCount: plan.roots.filter { $0.kind == .directory }.count,
-            method: method
+            method: method,
+            destination: destination
         ))
     }
 
@@ -1348,7 +1393,8 @@ final class LibraryAccessCoordinator {
                             sourceID: source.id,
                             discoveredVideos: discoveryResult.videos,
                             discoveryFailedCount: discoveryResult.failedCount,
-                            folderTagOptions: folderTagOptions
+                            folderTagOptions: folderTagOptions,
+                            destinationTagID: request.destinationTagID
                         )
                         addedCount += result.addedCount
                         existingCount += result.existingCount
@@ -1374,6 +1420,9 @@ final class LibraryAccessCoordinator {
                     detail: String(localized: .importProgressUpdating),
                     progress: 0.98
                 ))
+                if case let .collection(collection) = request.destination {
+                    await addImportedVideos(addedVideoIDs + existingVideoIDs, to: collection)
+                }
                 try await refreshTags(libraryID: LibraryRecord.primaryID)
                 try await refreshResolvedVideoURLs()
                 try await refreshVisibleVideosNow()
@@ -1387,7 +1436,10 @@ final class LibraryAccessCoordinator {
                 let uniqueExistingVideoIDs = stableUniqueVideoIDs(existingVideoIDs)
                     .filter { addedVideoIDSet.contains($0) == false }
                 onImportStateChanged?(.completed(LibraryImportSummary(
-                    title: request.completionTitle,
+                    title: completionTitle(
+                        for: request,
+                        importedAny: addedCount + existingCount > 0
+                    ),
                     addedCount: addedCount,
                     existingCount: existingCount,
                     failedVideoCount: failedVideoCount,
@@ -1411,6 +1463,29 @@ final class LibraryAccessCoordinator {
                 guard importRevision == revision else { return }
                 onImportStateChanged?(.failed(message: String(localized: .importFailedDetail)))
             }
+        }
+    }
+
+    /// Names where the videos went, once any did.
+    private func completionTitle(for request: LibraryImportRequest, importedAny: Bool) -> String {
+        guard importedAny, let destination = request.destination else { return request.completionTitle }
+        return String(
+            localized: "import.completed.destination",
+            defaultValue: "Imported to “\(destination.name)”"
+        )
+    }
+
+    /// A collection removed while the import ran just doesn't get the videos.
+    private func addImportedVideos(_ videoIDs: [String], to collection: CollectionRecord) async {
+        let videoIDs = stableUniqueVideoIDs(videoIDs)
+        guard videoIDs.isEmpty == false else { return }
+        do {
+            _ = try await database.addVideos(videoIDs, toCollection: collection.id)
+            try await refreshCollections(libraryID: LibraryRecord.primaryID)
+        } catch {
+            AppLogger.database.error(
+                "Adding imported videos to a collection failed with category: \(String(describing: type(of: error)), privacy: .public)"
+            )
         }
     }
 

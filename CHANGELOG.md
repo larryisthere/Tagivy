@@ -4,6 +4,10 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ## [Unreleased]
 
+### Added
+
+- Videos and folders dropped from Finder go where you drop them. Drop them onto the grid while a tag is shown, or onto a tag in the sidebar, and they get that tag; when you create tags from folders, the folder tags are created inside it. Videos already in Tagivy get the tag too. Dropping onto a manual collection, in the grid or the sidebar, adds the videos to it. With a search or filter narrowing the grid, or anywhere else such as All Videos or a smart collection, a drop just imports the videos as before. The import result names where the videos went.
+
 ### Changed
 
 - When you import a folder and create tags from its folders, the folder you chose now becomes a tag too by default, so videos directly inside it are tagged as well. The import sheet and Settings explain what happens to those videos when the option is off. If you already set this option, Tagivy keeps your choice.
