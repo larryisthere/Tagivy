@@ -87,6 +87,10 @@ final class SettingsTabViewController: NSTabViewController {
 }
 
 /// Every pane has the same width, so only the height changes when switching panes.
+enum SettingsPaneLayout {
+    static let width: CGFloat = 620
+}
+
 private struct SettingsPaneForm<Content: View>: View {
     @ViewBuilder let content: Content
 
@@ -94,7 +98,7 @@ private struct SettingsPaneForm<Content: View>: View {
         Form { content }
             .formStyle(.grouped)
             .scrollDisabled(true)
-            .frame(width: 500)
+            .frame(width: SettingsPaneLayout.width)
             .fixedSize(horizontal: false, vertical: true)
     }
 }

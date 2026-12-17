@@ -80,8 +80,8 @@ final class ShortcutsSettingsViewController: NSViewController, NSTableViewDataSo
         fitColumnsToWidth()
     }
 
-    /// Wider and taller than the other panes: the list of commands is long and its names need room.
-    static let paneSize = NSSize(width: 620, height: 600)
+    /// Taller than the other panes: the list of commands is long.
+    static let paneSize = NSSize(width: SettingsPaneLayout.width, height: 600)
 
     override func loadView() {
         let view = NSView(frame: NSRect(origin: .zero, size: Self.paneSize))
