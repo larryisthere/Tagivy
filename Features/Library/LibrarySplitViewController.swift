@@ -480,6 +480,10 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         ruleBarViewController.editNextFilterCondition()
     }
 
+    var isEditingFilterCondition: Bool {
+        ruleBarViewController.isEditingFilterCondition
+    }
+
     var canRemoveFilterCondition: Bool {
         canUseRuleCommands && ruleBarViewController.canRemoveFilterCondition
     }

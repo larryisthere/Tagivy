@@ -1402,7 +1402,8 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         ]
         if let action = menuItem.action, let available = ruleCommands[action] {
             // A filter editor's popover can have the keyboard; its commands still apply to the library.
-            let libraryOrEditorIsKey = libraryIsKey || NSApp.keyWindow?.parent === windowController.window
+            let libraryOrEditorIsKey = libraryIsKey
+                || (libraryViewController.isEditingFilterCondition && NSApp.keyWindow?.parent === windowController.window)
             return lockCoordinator.state == .unlocked && libraryOrEditorIsKey
                 && databaseStore != nil
                 && available

@@ -692,6 +692,10 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         }
     }
 
+    var isEditingFilterCondition: Bool {
+        activePopover != nil
+    }
+
     var canRemoveFilterCondition: Bool {
         isViewLoaded && activeEditorChipIndex != nil
     }
@@ -699,8 +703,11 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     /// Removes the condition whose editor is open.
     func removeEditedFilterCondition() {
         guard let index = activeEditorChipIndex else { return }
+        let chipCount = editableChips.count
         afterClosingEditor { [weak self] in
-            guard let self, self.editableChips.indices.contains(index) else { return }
+            // Closing drops a range left open at both ends, so the condition can be gone already and the
+            // chips after it moved.
+            guard let self, self.editableChips.count == chipCount else { return }
             let remove = self.editableChips[index].remove
             _ = remove.sendAction(remove.action, to: remove.target)
         }
