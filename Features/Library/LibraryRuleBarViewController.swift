@@ -57,7 +57,13 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     private weak var addFilterButton: NSButton?
     private weak var sortButton: NSButton?
     private weak var groupingButton: NSButton?
-    private weak var lastTagOperatorButton: NSButton?
+    private weak var matchModeButton: NSButton?
+    /// The tag conditions' relationship buttons, left to right.
+    private var tagOperatorButtons: [NSButton] = []
+    /// The chips that open an editor, left to right, with their remove buttons.
+    private var editableChips: [(edit: NSButton, remove: NSButton)] = []
+    /// The chip whose editor is open.
+    private weak var activeEditorAnchor: NSView?
 
     func refreshShortcutHints() {
         guard isViewLoaded, activePopover == nil else { return }
@@ -157,7 +163,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         actionStack.arrangedSubviews.forEach { $0.removeFromSuperview() }
         sortButton = nil
         groupingButton = nil
-        lastTagOperatorButton = nil
+        matchModeButton = nil
+        tagOperatorButtons = []
+        editableChips = []
 
         let heading = NSTextField(labelWithString: context.collection?.name
             ?? String(localized: "filter.heading", defaultValue: "Filter"))
@@ -224,7 +232,13 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             addConnectorIfNeeded(hasPreviousRule)
             let matchButton = chipButton(matchModeLabel(), style: .plain)
             matchButton.target = self
-            matchButton.action = #selector(editMatchMode(_:))
+            matchButton.action = #selector(showMatchModeMenu(_:))
+            matchButton.setAccessibilityRole(.popUpButton)
+            matchButton.toolTip = Self.toolTip(
+                String(localized: "menu.changeMatchCondition", defaultValue: "Change Match Condition"),
+                action: #selector(MainMenuActions.changeMatchCondition)
+            )
+            matchModeButton = matchButton
             chipStack.addArrangedSubview(matchButton)
             for (index, condition) in context.rule.conditions.enumerated() {
                 let conditionView = removableEditableChip(
@@ -455,7 +469,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             relationship.setAccessibilityRole(.popUpButton)
             relationship.setAccessibilityLabel(tagOperator.chipTitle)
             relationshipButton = relationship
-            lastTagOperatorButton = relationship
+            tagOperatorButtons.append(relationship)
             buttonTitle = joinedTagNames(tagIDs)
         }
         let button = chipButton(buttonTitle)
@@ -466,12 +480,14 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             button.toolTip = title
             button.setAccessibilityLabel(title)
         }
-        return removableChipView(
+        let view = removableChipParts(
             leadingButton: relationshipButton,
             mainButton: button,
             removeAction: removeAction,
             tag: tag
         )
+        editableChips.append((edit: button, remove: view.remove))
+        return view.chip
     }
 
     private func removableChipView(
@@ -482,6 +498,24 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         appearance: RuleBarChipContainer.Appearance = .neutral,
         removeTitle: String = String(localized: "filter.remove", defaultValue: "Remove")
     ) -> NSView {
+        removableChipParts(
+            leadingButton: leadingButton,
+            mainButton: mainButton,
+            removeAction: removeAction,
+            tag: tag,
+            appearance: appearance,
+            removeTitle: removeTitle
+        ).chip
+    }
+
+    private func removableChipParts(
+        leadingButton: NSButton? = nil,
+        mainButton: NSButton,
+        removeAction: Selector,
+        tag: Int? = nil,
+        appearance: RuleBarChipContainer.Appearance = .neutral,
+        removeTitle: String = String(localized: "filter.remove", defaultValue: "Remove")
+    ) -> (chip: NSView, remove: NSButton) {
         let remove = RuleBarIconButton(
             image: NSImage(
                 systemSymbolName: "xmark",
@@ -497,7 +531,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         stack.orientation = .horizontal
         stack.alignment = .centerY
         stack.spacing = 0
-        return RuleBarChipContainer(contentView: stack, appearance: appearance)
+        return (RuleBarChipContainer(contentView: stack, appearance: appearance), remove)
     }
 
     private func addConnectorIfNeeded(_ needed: Bool) {
@@ -611,16 +645,97 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         popUpMenu(of: \.groupingButton) { $0.showGroupingMenu($1) }
     }
 
-    /// The relationship menu of the last tag condition, the one nearest the rest of the bar's controls.
+    /// The relationship menu of the first tag condition; the command's shortcut, pressed again in the menu,
+    /// moves on to the next one, left to right.
     func presentTagRelationshipMenu() {
-        popUpMenu(of: \.lastTagOperatorButton) { _, button in
+        popUpTagOperatorMenu(at: 0)
+    }
+
+    private func popUpTagOperatorMenu(at index: Int) {
+        popUpMenu(of: \.tagOperatorButtons, at: index) { _, button in
             _ = button.sendAction(button.action, to: button.target)
         }
+    }
+
+    @objc private func showNextTagOperatorMenu(_ sender: NSMenuItem) {
+        guard let button = sender.representedObject as? NSButton,
+              let index = tagOperatorButtons.firstIndex(where: { $0 === button }) else { return }
+        // The menu is still closing; the next one pops up once it is gone.
+        DispatchQueue.main.async { [weak self] in
+            guard let self, self.tagOperatorButtons.isEmpty == false else { return }
+            self.popUpTagOperatorMenu(at: (index + 1) % self.tagOperatorButtons.count)
+        }
+    }
+
+    var canChangeMatchCondition: Bool {
+        isViewLoaded && matchModeButton != nil
+    }
+
+    func presentMatchConditionMenu() {
+        popUpMenu(of: \.matchModeButton) { $0.showMatchModeMenu($1) }
+    }
+
+    var canEditFilterCondition: Bool {
+        isViewLoaded && editableChips.isEmpty == false
+    }
+
+    /// Opens the first condition's editor, or with one open, the next one's, left to right.
+    func editNextFilterCondition() {
+        loadViewIfNeeded()
+        let next = activeEditorChipIndex.map { $0 + 1 } ?? 0
+        afterClosingEditor { [weak self] in
+            guard let self, self.editableChips.isEmpty == false else { return }
+            let button = self.editableChips[next % self.editableChips.count].edit
+            guard button.isEnabled else { return }
+            button.scrollToVisible(button.bounds)
+            _ = button.sendAction(button.action, to: button.target)
+        }
+    }
+
+    var isEditingFilterCondition: Bool {
+        activePopover != nil
+    }
+
+    var canRemoveFilterCondition: Bool {
+        isViewLoaded && activeEditorChipIndex != nil
+    }
+
+    /// Removes the condition whose editor is open.
+    func removeEditedFilterCondition() {
+        guard let index = activeEditorChipIndex else { return }
+        let chipCount = editableChips.count
+        afterClosingEditor { [weak self] in
+            // Closing drops a range left open at both ends, so the condition can be gone already and the
+            // chips after it moved.
+            guard let self, self.editableChips.count == chipCount else { return }
+            let remove = self.editableChips[index].remove
+            _ = remove.sendAction(remove.action, to: remove.target)
+        }
+    }
+
+    private var activeEditorChipIndex: Int? {
+        guard activePopover != nil, let activeEditorAnchor else { return nil }
+        return editableChips.firstIndex { $0.edit === activeEditorAnchor }
     }
 
     func clearSearchFiltersAndSort() {
         guard context.collection == nil, context.hasUserAddedConditions else { return }
         afterClosingEditor { [weak self] in self?.onClearRules?() }
+    }
+
+    private func popUpMenu(
+        of buttons: KeyPath<LibraryRuleBarViewController, [NSButton]>,
+        at index: Int,
+        _ show: @escaping (LibraryRuleBarViewController, NSButton) -> Void
+    ) {
+        loadViewIfNeeded()
+        afterClosingEditor { [weak self] in
+            guard let self, self[keyPath: buttons].indices.contains(index) else { return }
+            let target = self[keyPath: buttons][index]
+            guard target.isEnabled else { return }
+            target.scrollToVisible(target.bounds)
+            show(self, target)
+        }
     }
 
     /// Pops up the menu a rule bar button shows, as a click on it would, scrolling the bar to it first.
@@ -938,6 +1053,17 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             item.representedObject = TagOperatorChoice(mode: mode, condition: condition, tagOperator: tagOperator)
             menu.addItem(item)
         }
+        if tagOperatorButtons.count > 1,
+           let shortcut = ShortcutHints.current?(#selector(MainMenuActions.changeTagRelationship)),
+           shortcut.worksEverywhere {
+            let next = NSMenuItem(title: "", action: #selector(showNextTagOperatorMenu(_:)), keyEquivalent: shortcut.key)
+            next.keyEquivalentModifierMask = shortcut.modifierFlags
+            next.target = self
+            next.representedObject = button
+            next.isHidden = true
+            next.allowsKeyEquivalentWhenHidden = true
+            menu.addItem(next)
+        }
         menu.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.maxY + 4), in: button)
     }
 
@@ -969,8 +1095,33 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         presentEditor(.requiredCondition(sender.tag), relativeTo: sender)
     }
 
-    @objc private func editMatchMode(_ sender: NSButton) {
-        presentEditor(.matchMode, relativeTo: sender)
+    @objc private func showMatchModeMenu(_ sender: NSButton) {
+        // A click that closes an open editor only closes it, since closing redraws the bar under the click.
+        guard activePopover == nil else {
+            activePopover?.close()
+            return
+        }
+        guard sender.window != nil else { return }
+        let menu = NSMenu()
+        menu.autoenablesItems = false
+        for (matchMode, title) in [
+            (LibraryFilterMatchMode.all, String(localized: "filter.matchAll", defaultValue: "Match All Conditions")),
+            (LibraryFilterMatchMode.any, String(localized: "filter.matchAny", defaultValue: "Match Any Condition")),
+        ] {
+            let item = NSMenuItem(title: title, action: #selector(chooseMatchMode(_:)), keyEquivalent: "")
+            item.target = self
+            item.state = context.rule.matchMode == matchMode ? .on : .off
+            item.representedObject = matchMode.rawValue
+            menu.addItem(item)
+        }
+        menu.popUp(positioning: nil, at: NSPoint(x: 0, y: sender.bounds.maxY + 4), in: sender)
+    }
+
+    @objc private func chooseMatchMode(_ sender: NSMenuItem) {
+        guard let rawValue = sender.representedObject as? String,
+              let matchMode = LibraryFilterMatchMode(rawValue: rawValue),
+              matchMode != context.rule.matchMode else { return }
+        mutateRule { $0.matchMode = matchMode }
     }
 
     @objc private func editCondition(_ sender: NSButton) {
@@ -1007,6 +1158,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         actionAfterPopoverCloses = nil
         activePopover = popover
         activeEditor = editor
+        activeEditorAnchor = view
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
         // A new condition that is complete as offered, such as a default duration, filters right away.
         if isNew { editor.applyDraftIfValid() }
@@ -1058,7 +1210,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             return rule.conditions.enumerated().contains { otherIndex, condition in
                 otherIndex != index && conditionsAreEquivalent(condition, candidate)
             }
-        case .requiredTags, .matchMode:
+        case .requiredTags:
             return false
         }
     }
@@ -1391,7 +1543,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSSearchF
         case filename(Int)
         case requiredTags
         case requiredCondition(Int)
-        case matchMode
         case condition(Int)
     }
 
@@ -1535,8 +1686,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSSearchF
             )
         case .requiredCondition, .condition:
             addConditionEditor(to: stack)
-        case .matchMode:
-            addMatchModeEditor(to: stack)
         }
 
         let validation = NSTextField(wrappingLabelWithString: "")
@@ -1582,15 +1731,12 @@ private final class LibraryRuleEditorViewController: NSViewController, NSSearchF
             String(localized: "filter.editor.requiredTags", defaultValue: "Edit Required Tags")
         case .requiredCondition, .condition:
             String(localized: "filter.editor.condition", defaultValue: "Edit Filter")
-        case .matchMode:
-            String(localized: "filter.editor.match", defaultValue: "Filter Relationship")
         }
     }
 
     /// Editors whose message can appear while typing keep room for it so the popover doesn't jump.
     /// A range editor shows one only for a duplicate, so it keeps its bottom margin even.
     private var reservesValidationSpace: Bool {
-        if case .matchMode = mode { return false }
         if let editedCondition, NumericConditionKind(editedCondition)?.isRange == true { return false }
         return true
     }
@@ -1740,25 +1886,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSSearchF
             return false
         }
         return true
-    }
-
-    private func addMatchModeEditor(to stack: NSStackView) {
-        let all = NSButton(
-            radioButtonWithTitle: String(localized: "filter.matchAll", defaultValue: "Match All Conditions"),
-            target: self,
-            action: #selector(changeMatchMode(_:))
-        )
-        all.tag = 0
-        all.state = rule.matchMode == .all ? .on : .off
-        let any = NSButton(
-            radioButtonWithTitle: String(localized: "filter.matchAny", defaultValue: "Match Any Condition"),
-            target: self,
-            action: #selector(changeMatchMode(_:))
-        )
-        any.tag = 1
-        any.state = rule.matchMode == .any ? .on : .off
-        stack.addArrangedSubview(all)
-        stack.addArrangedSubview(any)
     }
 
     private func addConditionEditor(to stack: NSStackView) {
@@ -1935,7 +2062,7 @@ private final class LibraryRuleEditorViewController: NSViewController, NSSearchF
         switch mode {
         case let .requiredCondition(index): (true, index)
         case let .condition(index): (false, index)
-        case .filename, .requiredTags, .matchMode: nil
+        case .filename, .requiredTags: nil
         }
     }
 
@@ -2003,8 +2130,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSSearchF
                     defaultValue: "No videos have codec information yet."
                 )
             }
-        case .matchMode:
-            break
         }
         if isDuplicate(rule) {
             return String(
@@ -2047,11 +2172,6 @@ private final class LibraryRuleEditorViewController: NSViewController, NSSearchF
         if sender.state == .on { selected.insert(tagID) } else { selected.remove(tagID) }
         rule.requiredTagIDs = tags.map(\.id).filter { selected.contains($0) }
         draftDidChange()
-    }
-
-    @objc private func changeMatchMode(_ sender: NSButton) {
-        rule.matchMode = sender.tag == 0 ? .all : .any
-        draftDidChange(rebuild: true)
     }
 
     @objc private func changeConditionType(_ sender: NSPopUpButton) {
@@ -2225,7 +2345,7 @@ private extension LibraryQueryRule {
             requiredConditions.indices.contains(index) ? requiredConditions[index] : nil
         case let .condition(index):
             conditions.indices.contains(index) ? conditions[index] : nil
-        case .filename, .requiredTags, .matchMode:
+        case .filename, .requiredTags:
             nil
         }
     }

@@ -88,11 +88,14 @@ final class MainMenuTests: XCTestCase {
         let menu = MainMenu.make(target: nil, includesCheckForUpdates: false)
         let editItems = try XCTUnwrap(menu.items[2].submenu).items
         let addFilterIndex = try XCTUnwrap(editItems.firstIndex { $0.action == #selector(MainMenuActions.presentAddFilterMenu) })
-        let following = editItems[(addFilterIndex + 1)...].prefix(4)
+        let following = editItems[(addFilterIndex + 1)...].prefix(7)
         XCTAssertEqual(following.map(\.action), [
+            #selector(MainMenuActions.editFilterCondition),
+            #selector(MainMenuActions.removeFilterCondition),
             #selector(MainMenuActions.presentAddSortMenu),
             #selector(MainMenuActions.presentAddGroupingMenu),
             #selector(MainMenuActions.changeTagRelationship),
+            #selector(MainMenuActions.changeMatchCondition),
             #selector(MainMenuActions.clearSearchFiltersAndSort),
         ])
         XCTAssertTrue(following.allSatisfy { $0.keyEquivalent.isEmpty })

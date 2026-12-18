@@ -8,8 +8,13 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 - Videos and folders dropped from Finder go where you drop them. Drop them onto the grid while a tag is shown, or onto a tag in the sidebar, and they get that tag; when you create tags from folders, the folder tags are created inside it. Videos already in Tagivy get the tag too. Dropping onto a manual collection, in the grid or the sidebar, adds the videos to it. With a search or filter narrowing the grid, or anywhere else such as All Videos or a smart collection, a drop just imports the videos as before. The import result names where the videos went.
 
+- The Edit menu has Edit Filter Condition, Remove Filter Condition, and Change Match Condition, so every control in the filter bar can get a shortcut in Settings > Shortcuts. Edit Filter Condition opens the first condition's editor; choose it again to move to the next condition. Remove Filter Condition removes the condition whose editor is open. Change Match Condition opens the Match All Conditions / Match Any Condition menu.
+
 ### Changed
 
+- Tab in the search list always adds the highlighted tag to the filter bar's conditions, also after the search field was closed, so you can keep building on a search. Return still starts a new search.
+- Change Tag Relationship opens the menu of the first tag condition; with the menu open, its shortcut moves to the next tag condition, from left to right.
+- Match All Conditions and Match Any Condition in the filter bar switch from a menu instead of a pop-over.
 - When you import a folder and create tags from its folders, the folder you chose now becomes a tag too by default, so videos directly inside it are tagged as well. The import sheet and Settings explain what happens to those videos when the option is off. If you already set this option, Tagivy keeps your choice.
 
 ### Fixed

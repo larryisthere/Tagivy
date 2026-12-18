@@ -462,6 +462,37 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         ruleBarViewController.presentTagRelationshipMenu()
     }
 
+    var canChangeMatchCondition: Bool {
+        canUseRuleCommands && ruleBarViewController.canChangeMatchCondition
+    }
+
+    func changeMatchCondition() {
+        guard canChangeMatchCondition else { return }
+        ruleBarViewController.presentMatchConditionMenu()
+    }
+
+    var canEditFilterCondition: Bool {
+        canUseRuleCommands && ruleBarViewController.canEditFilterCondition
+    }
+
+    func editFilterCondition() {
+        guard canEditFilterCondition else { return }
+        ruleBarViewController.editNextFilterCondition()
+    }
+
+    var isEditingFilterCondition: Bool {
+        ruleBarViewController.isEditingFilterCondition
+    }
+
+    var canRemoveFilterCondition: Bool {
+        canUseRuleCommands && ruleBarViewController.canRemoveFilterCondition
+    }
+
+    func removeFilterCondition() {
+        guard canRemoveFilterCondition else { return }
+        ruleBarViewController.removeEditedFilterCondition()
+    }
+
     /// The same as the rule bar's clear button, which a smart collection's rule doesn't have.
     var canClearSearchFiltersAndSort: Bool {
         canUseRuleCommands && ruleBarContext.collection == nil && ruleBarContext.hasUserAddedConditions
@@ -2335,8 +2366,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             chooseSearchSuggestion(suggestion)
             return true
         case #selector(NSResponder.insertTab(_:)):
-            // While the list is open, Tab stays in the search: it adds a highlighted tag and keeps the search
-            // going, so more tags or filename words join it; on other rows it does nothing.
+            // While the list is open, Tab stays in the search: it adds a highlighted tag to the conditions shown,
+            // also those of a search ended earlier, and keeps the search going; on other rows it does nothing.
             guard searchSuggestions.isShown else { return false }
             if let suggestion = searchSuggestions.highlighted {
                 switch suggestion.action {
@@ -2488,10 +2519,12 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     }
 
     /// A new search replaces what the last one added, rather than narrowing it further, once it is chosen.
-    private func beginSearchIfNeeded() {
+    /// Continuing (Tab) adds to the conditions as they are, and the last search's tags become this one's,
+    /// so the next new search replaces them all.
+    private func beginSearchIfNeeded(continuing: Bool = false) {
         guard searchStartRule == nil else { return }
         let start = lastSearchConditions.ruleForNewSearch(from: currentRule)
-        if start != currentRule {
+        if continuing == false, start != currentRule {
             currentRule = start
             refreshRuleBar()
         }
@@ -2589,7 +2622,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         }
         searchPreview = nil
         switch suggestion.action {
-        case .tag, .tags, .filename: beginSearchIfNeeded()
+        case .tag, .tags, .filename: beginSearchIfNeeded(continuing: keepsSearching)
         case .goTo, .clearRecentSearches: break
         }
         switch suggestion.action {
