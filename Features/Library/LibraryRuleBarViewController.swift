@@ -64,6 +64,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     private var editableChips: [(edit: NSButton, remove: NSButton)] = []
     /// The chip whose editor is open.
     private weak var activeEditorAnchor: NSView?
+    private var showsNextEditorWithoutAnimation = false
 
     func refreshShortcutHints() {
         guard isViewLoaded, activePopover == nil else { return }
@@ -683,8 +684,15 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     func editNextFilterCondition() {
         loadViewIfNeeded()
         let next = activeEditorChipIndex.map { $0 + 1 } ?? 0
+        // Moving from one editor to the next replaces it at once rather than animating out and in.
+        if let activePopover {
+            activePopover.animates = false
+            showsNextEditorWithoutAnimation = true
+        }
         afterClosingEditor { [weak self] in
-            guard let self, self.editableChips.isEmpty == false else { return }
+            guard let self else { return }
+            defer { self.showsNextEditorWithoutAnimation = false }
+            guard self.editableChips.isEmpty == false else { return }
             let button = self.editableChips[next % self.editableChips.count].edit
             guard button.isEnabled else { return }
             button.scrollToVisible(button.bounds)
@@ -1159,7 +1167,10 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
         activePopover = popover
         activeEditor = editor
         activeEditorAnchor = view
+        popover.animates = showsNextEditorWithoutAnimation == false
+        showsNextEditorWithoutAnimation = false
         popover.show(relativeTo: view.bounds, of: view, preferredEdge: .maxY)
+        popover.animates = true
         // A new condition that is complete as offered, such as a default duration, filters right away.
         if isNew { editor.applyDraftIfValid() }
         // Codecs can change as videos are added or read; the editor takes the fresh list when it arrives.
