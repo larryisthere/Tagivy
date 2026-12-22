@@ -38,16 +38,17 @@ xcodebuild -project VideoTagManager.xcodeproj -scheme VideoTagManager -configura
 xcodebuild -project VideoTagManager.xcodeproj -scheme VideoTagManager -configuration Debug -derivedDataPath .build/DerivedData test
 ```
 
-- 全部测试在收尾时跑一次。PR 的 CI（GitHub Actions，Xcode 27 runner）会跑，算这一次；CI 排队或很慢时直接在 Mac 上跑。`github_release` 自己会跑全部测试，发布前不用另跑。
-- 失败后只重跑失败的测试；已经通过、代码没变的不重跑。没有要求时不做基准测试或新旧对比。
+- 全部测试在收尾时跑一次。PR 的 CI（GitHub Actions，Xcode 27 runner）会跑，算这一次；CI 排队或很慢时直接在 Mac 上跑。CI 不签名、没有沙盒，部分动画测试会直接返回；改到文件访问、路径或网格动画时，在 Mac 上跑相关测试类。`github_release` 自己会跑全部测试，发布前不用另跑。
+- 失败后只重跑失败的测试，修复动到其他功能共用的代码时加跑受影响的测试类；已经通过、代码没变的不重跑。没有要求时不做基准测试或新旧对比。
 - 数据格式迁移、文件访问和难复现的问题，按需要多查，不受上面两条限制。
-- 自动化测试只用合成数据，不碰已安装的正式 App、真实资料库和用户原始文件。
+- 任何时候都不修改用户的原始视频。测试和排查只用合成数据，不直接读写真实资料库；真实资料库只在启动 App 给用户试时打开。
 
 ## 用户验收
 
 - 测试只证明它断言的内容。产品逻辑、交互和 UI 由用户验收。
 - UI 和交互改动：在 Mac 上启动构建让用户自己试，并说明试哪几步，不用截图确认。启动前先退出其他测试构建，但不要打断用户正在试的那个。
-- 用户要在真实资料库上试时，退出正式版，启动 Developer ID 签名的 Debug 版，不用提醒备份；只有数据格式变化会影响已安装版本时才先说明。
+- Debug 版和正式版用同一个真实资料库，启动时会自动升级数据格式。给用户试的构建用 Developer ID 签名，启动前退出正式版，不用提醒备份；数据格式变化会影响已安装版本时，先说明再启动。
+- `script/build_and_run.sh` 用 ad-hoc 签名，还会先结束本目录正在运行的构建，不用来给用户试。
 
 发布流程见 `docs/release.md`。
 
