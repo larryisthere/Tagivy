@@ -11,7 +11,8 @@ enum LibraryImportState: Equatable, Sendable {
     case importing(title: String, detail: String, progress: Double?)
     case completed(LibraryImportSummary)
     case cancelled
-    case failed(message: String)
+    /// `othersRemain`: another import is running or waiting, so its progress shows next.
+    case failed(message: String, othersRemain: Bool = false)
 }
 
 enum LibraryOperationStatus: Equatable, Sendable {
@@ -39,6 +40,40 @@ struct LibraryImportSummary: Equatable, Sendable {
     let checkedInputCount: Int
     let checkedFolderCount: Int
     let createdFolderTagCount: Int
+}
+
+/// The tag or manual collection that videos dropped from Finder go into, as files dropped into a
+/// Finder folder go there. Folder tags made by the import are created inside the tag.
+enum ImportDestination: Equatable, Sendable {
+    case tag(TagRecord)
+    case collection(CollectionRecord)
+
+    var name: String {
+        switch self {
+        case let .tag(tag): tag.name
+        case let .collection(collection): collection.name
+        }
+    }
+
+    /// Videos dropped onto the grid go into the one tag or manual collection it shows. With a search
+    /// or filter narrowing the grid, a smart collection, or anything else shown, they're only imported.
+    static func forGridDrop(
+        baseFilter: LibraryFilter,
+        tags: [TagRecord],
+        manualCollection: CollectionRecord?,
+        showsSmartCollectionOrScanResults: Bool,
+        narrowsResults: Bool
+    ) -> ImportDestination? {
+        guard showsSmartCollectionOrScanResults == false, narrowsResults == false else { return nil }
+        switch baseFilter {
+        case let .tag(tagID):
+            return tags.first { $0.id == tagID }.map(ImportDestination.tag)
+        case .collection:
+            return manualCollection.map(ImportDestination.collection)
+        case .all, .tags, .untagged, .recent, .unavailable, .duplicates:
+            return nil
+        }
+    }
 }
 
 /// Which videos a drag out of Tagivy or an export to an editing app is about.
@@ -161,6 +196,17 @@ private struct LibraryImportRequest {
     let inputCount: Int
     let folderCount: Int
     let method: FolderImportMethod
+    let destination: ImportDestination?
+
+    var destinationTagID: String? {
+        guard case let .tag(tag) = destination else { return nil }
+        return tag.id
+    }
+
+    var destinationCollectionID: String? {
+        guard case let .collection(collection) = destination else { return nil }
+        return collection.id
+    }
 }
 
 private enum LibraryImportEntryPoint: Equatable {
@@ -458,7 +504,10 @@ final class LibraryAccessCoordinator {
     private var accessLostSourceNameByVideoID: [String: String] = [:]
     private var reachableSourceIDs = Set<String>()
     private let recoveryReadBudget = RecoveryReadBudget()
-    private var importTask: Task<Void, Never>?
+    /// The running import, then the ones waiting for it, in the order they were started.
+    private var importTasks: [Task<Void, Never>] = []
+    /// The import that finishes last; waiting for it waits for all of them.
+    private var importTask: Task<Void, Never>? { importTasks.last }
     private var scanTask: Task<Void, Never>?
     private var scanRevision = 0
     private var scanResults: LibraryScanResults?
@@ -473,7 +522,6 @@ final class LibraryAccessCoordinator {
     private var pendingRelinkVerifications: [RelinkedCopy] = []
     private var relinkVerificationUnlinkedCount = 0
     private var relinkVerificationUnlinkedSourceIDs = Set<String>()
-    private var importRevision = 0
     private var isRestoringLibrary = false
     private var sourceScopeGenerations: [String: UUID] = [:]
     private struct WatchedRelocation: Sendable {
@@ -705,9 +753,9 @@ final class LibraryAccessCoordinator {
         }
     }
 
-    func importDroppedItems(_ urls: [URL]) {
+    func importDroppedItems(_ urls: [URL], into destination: ImportDestination? = nil) {
         Task { [weak self] in
-            await self?.importItems(urls, entryPoint: .drop)
+            await self?.importItems(urls, entryPoint: .drop, destination: destination)
         }
     }
 
@@ -968,11 +1016,15 @@ final class LibraryAccessCoordinator {
         }
     }
 
-    private func importItems(_ urls: [URL], entryPoint: LibraryImportEntryPoint) async {
+    private func importItems(
+        _ urls: [URL],
+        entryPoint: LibraryImportEntryPoint,
+        destination: ImportDestination? = nil
+    ) async {
         let plan = VideoFileDiscovery.importPlan(for: urls)
         guard plan.roots.isEmpty == false else {
             discardVideoRemovalUndo()
-            onImportStateChanged?(.failed(message: entryPoint.emptyMessage))
+            onImportStateChanged?(.failed(message: entryPoint.emptyMessage, othersRemain: importTasks.isEmpty == false))
             return
         }
         let method: FolderImportMethod
@@ -1008,7 +1060,8 @@ final class LibraryAccessCoordinator {
             initialDetail: initialDetail,
             inputCount: plan.roots.count,
             folderCount: plan.roots.filter { $0.kind == .directory }.count,
-            method: method
+            method: method,
+            destination: destination
         ))
     }
 
@@ -1045,14 +1098,11 @@ final class LibraryAccessCoordinator {
         onImportStateChanged?(.importing(title: title, detail: detail, progress: nil))
         let database = self.database
         let grouped = Dictionary(grouping: candidates, by: \.sourceID)
-        importTask = Task { [weak self] in
+        enqueueImport { [weak self] in
             _ = await previousMutationTask?.value
             _ = await previousCleanupTask?.value
             guard let self else { return }
             discardVideoRemovalUndo()
-            defer {
-                if scanRevision == revision { importTask = nil }
-            }
             var addedCount = 0
             var existingCount = 0
             var failedInputCount = 0
@@ -1229,37 +1279,48 @@ final class LibraryAccessCoordinator {
         }
     }
 
+    /// Imports run one at a time, so starting another never cuts the running one short.
+    private func enqueueImport(_ operation: @escaping @MainActor () async -> Void) {
+        let previousImportTask = importTask
+        importTasks.append(Task { [weak self] in
+            _ = await previousImportTask?.value
+            await operation()
+            self?.importTasks.removeFirst()
+        })
+    }
+
     private func runImport(_ request: LibraryImportRequest) {
-        var preparationFailedCount = 0
-        var sources: [PendingImportSource] = []
-        for (index, root) in request.roots.enumerated() {
-            do {
-                sources.append(try prepareImportSource(for: root, requestIndex: index))
-            } catch {
-                preparationFailedCount += 1
-            }
-        }
-        guard let initialSource = sources.first else {
-            onImportStateChanged?(.failed(message: String(localized: .importPermission)))
-            return
-        }
-        importTask?.cancel()
-        importRevision += 1
-        let revision = importRevision
         let previousMutationTask = tagMutationTask
         let previousCleanupTask = artifactCleanupTask
-        onImportStateChanged?(.importing(title: request.title, detail: request.initialDetail, progress: nil))
+        let started = LibraryImportState.importing(title: request.title, detail: request.initialDetail, progress: nil)
+        if importTasks.isEmpty { onImportStateChanged?(started) }
         let discovery = self.discovery
         let database = self.database
-        importTask = Task { [weak self] in
+        enqueueImport { [weak self] in
+            // Shown before waiting for tag changes, which can take a moment.
+            self?.onImportStateChanged?(started)
             _ = await previousMutationTask?.value
             _ = await previousCleanupTask?.value
             guard let self else { return }
             discardVideoRemovalUndo()
-            var persistedSourceIDs = Set<String>()
-            defer {
-                if importRevision == revision { importTask = nil }
+            // Prepared once its turn comes: the import before it can add or drop the same folder.
+            var preparationFailedCount = 0
+            var sources: [PendingImportSource] = []
+            for (index, root) in request.roots.enumerated() {
+                do {
+                    sources.append(try prepareImportSource(for: root, requestIndex: index))
+                } catch {
+                    preparationFailedCount += 1
+                }
             }
+            guard let initialSource = sources.first else {
+                onImportStateChanged?(.failed(
+                    message: String(localized: .importPermission),
+                    othersRemain: importTasks.count > 1
+                ))
+                return
+            }
+            var persistedSourceIDs = Set<String>()
             do {
                 if try await database.fetchPrimaryLibrary() == nil {
                     try await database.saveLibrary(LibraryRecord(
@@ -1348,7 +1409,9 @@ final class LibraryAccessCoordinator {
                             sourceID: source.id,
                             discoveredVideos: discoveryResult.videos,
                             discoveryFailedCount: discoveryResult.failedCount,
-                            folderTagOptions: folderTagOptions
+                            folderTagOptions: folderTagOptions,
+                            destinationTagID: request.destinationTagID,
+                            destinationCollectionID: request.destinationCollectionID
                         )
                         addedCount += result.addedCount
                         existingCount += result.existingCount
@@ -1374,6 +1437,9 @@ final class LibraryAccessCoordinator {
                     detail: String(localized: .importProgressUpdating),
                     progress: 0.98
                 ))
+                if request.destinationCollectionID != nil {
+                    try await refreshCollections(libraryID: LibraryRecord.primaryID)
+                }
                 try await refreshTags(libraryID: LibraryRecord.primaryID)
                 try await refreshResolvedVideoURLs()
                 try await refreshVisibleVideosNow()
@@ -1381,13 +1447,15 @@ final class LibraryAccessCoordinator {
                 tagStateRevision += 1
                 invalidateUndoHistoryUnlessVideoRemoval()
                 startMediaProcessing(videos: importedVideos, explicitIntent: true)
-                guard importRevision == revision else { return }
                 let uniqueAddedVideoIDs = stableUniqueVideoIDs(addedVideoIDs)
                 let addedVideoIDSet = Set(uniqueAddedVideoIDs)
                 let uniqueExistingVideoIDs = stableUniqueVideoIDs(existingVideoIDs)
                     .filter { addedVideoIDSet.contains($0) == false }
                 onImportStateChanged?(.completed(LibraryImportSummary(
-                    title: request.completionTitle,
+                    title: completionTitle(
+                        for: request,
+                        importedAny: addedCount + existingCount > 0
+                    ),
                     addedCount: addedCount,
                     existingCount: existingCount,
                     failedVideoCount: failedVideoCount,
@@ -1402,16 +1470,26 @@ final class LibraryAccessCoordinator {
             } catch is CancellationError {
                 disconnectUnpersistedNewSources(sources, persistedSourceIDs: persistedSourceIDs)
                 await refreshAfterInterruptedImportInFreshTask()
-                guard importRevision == revision else { return }
                 onImportStateChanged?(.cancelled)
             } catch {
                 disconnectUnpersistedNewSources(sources, persistedSourceIDs: persistedSourceIDs)
                 AppLogger.library.error("Manual import failed with category: \(String(describing: type(of: error)), privacy: .public)")
                 await refreshAfterInterruptedImportInFreshTask()
-                guard importRevision == revision else { return }
-                onImportStateChanged?(.failed(message: String(localized: .importFailedDetail)))
+                onImportStateChanged?(.failed(
+                    message: String(localized: .importFailedDetail),
+                    othersRemain: importTasks.count > 1
+                ))
             }
         }
+    }
+
+    /// Names where the videos went, once any did.
+    private func completionTitle(for request: LibraryImportRequest, importedAny: Bool) -> String {
+        guard importedAny, let destination = request.destination else { return request.completionTitle }
+        return String(
+            localized: "import.completed.destination",
+            defaultValue: "Imported to “\(destination.name)”"
+        )
     }
 
     private func stableUniqueVideoIDs(_ videoIDs: [String]) -> [String] {
@@ -1428,8 +1506,9 @@ final class LibraryAccessCoordinator {
         }
     }
 
+    /// Stops the running import; the ones waiting for it still run.
     func cancelImport() {
-        importTask?.cancel()
+        importTasks.first?.cancel()
     }
 
     private func refreshAfterInterruptedImportInFreshTask() async {
@@ -1441,6 +1520,7 @@ final class LibraryAccessCoordinator {
 
     private func refreshAfterInterruptedImport() async {
         do {
+            try await refreshCollections(libraryID: LibraryRecord.primaryID)
             try await refreshTags(libraryID: LibraryRecord.primaryID)
             try await refreshResolvedVideoURLs()
             try await refreshVisibleVideosNow()

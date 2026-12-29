@@ -622,10 +622,13 @@ actor DatabaseStore {
         discoveredVideos: [DiscoveredVideo],
         discoveryFailedCount: Int = 0,
         folderTagOptions: FolderTagImportOptions? = nil,
+        destinationTagID: String? = nil,
+        destinationCollectionID: String? = nil,
         importedAt: Date = Date()
     ) async throws -> VideoImportResult {
         try prepareIfNeeded()
         try Task.checkCancellation()
+        let existingDestinationTagID = try destinationTagID.flatMap { try tagExists($0) ? $0 : nil }
         let runID = UUID().uuidString
         var recoveryBlockedCount = 0
         var addedCount = 0
@@ -691,12 +694,22 @@ actor DatabaseStore {
                                 videoID: videoID,
                                 relativePath: video.relativePath,
                                 options: folderTagOptions,
+                                underTagID: existingDestinationTagID,
                                 importedAt: importedAt,
                                 cache: &folderTagCache
                             ))
+                        } else if let existingDestinationTagID {
+                            try assignImportedTag(existingDestinationTagID, to: videoID, importedAt: importedAt)
                         }
                     }
                     try repairMissingPrimaryLocations()
+                    if let destinationCollectionID {
+                        _ = try appendVideos(
+                            batchAddedVideoIDs + batchExistingVideoIDs,
+                            toCollection: destinationCollectionID,
+                            now: importedAt
+                        )
+                    }
                     try execute("COMMIT")
                 } catch {
                     try? execute("ROLLBACK")
@@ -1438,6 +1451,7 @@ actor DatabaseStore {
         videoID: String,
         relativePath: String,
         options: FolderTagImportOptions,
+        underTagID rootParentID: String?,
         importedAt: Date,
         cache: inout [FolderTagLookupKey: String]
     ) throws -> Set<String> {
@@ -1452,9 +1466,7 @@ actor DatabaseStore {
             let name = component.trimmingCharacters(in: .whitespacesAndNewlines)
             return name.isEmpty ? nil : name
         }
-        guard tagNames.isEmpty == false else { return [] }
-
-        var parentID: String?
+        var parentID = rootParentID
         var createdTagIDs = Set<String>()
         for name in tagNames {
             let key = FolderTagLookupKey(
@@ -1484,17 +1496,28 @@ actor DatabaseStore {
         }
 
         guard let leafTagID = parentID else { return createdTagIDs }
+        try assignImportedTag(leafTagID, to: videoID, importedAt: importedAt)
+        return createdTagIDs
+    }
+
+    private func assignImportedTag(_ tagID: String, to videoID: String, importedAt: Date) throws {
         let relation = try prepare(
             "INSERT OR IGNORE INTO video_tags (video_id, tag_id, created_at) VALUES (?, ?, ?)"
         )
         defer { sqlite3_finalize(relation) }
         bindText(videoID, to: 1, in: relation)
-        bindText(leafTagID, to: 2, in: relation)
+        bindText(tagID, to: 2, in: relation)
         sqlite3_bind_double(relation, 3, importedAt.timeIntervalSince1970)
         guard sqlite3_step(relation) == SQLITE_DONE else {
             throw DatabaseError.statementFailed
         }
-        return createdTagIDs
+    }
+
+    private func tagExists(_ tagID: String) throws -> Bool {
+        let statement = try prepare("SELECT 1 FROM tags WHERE id = ? LIMIT 1")
+        defer { sqlite3_finalize(statement) }
+        bindText(tagID, to: 1, in: statement)
+        return sqlite3_step(statement) == SQLITE_ROW
     }
 
     private func folderTagID(
@@ -2942,36 +2965,45 @@ actor DatabaseStore {
         try prepareIfNeeded()
         try execute("BEGIN IMMEDIATE")
         do {
-            let lastPosition = try prepare(
-                "SELECT COALESCE(MAX(position), -1) FROM collection_videos WHERE collection_id = ?"
-            )
-            bindText(collectionID, to: 1, in: lastPosition)
-            guard sqlite3_step(lastPosition) == SQLITE_ROW else {
-                sqlite3_finalize(lastPosition)
-                throw DatabaseError.statementFailed
-            }
-            var position = sqlite3_column_double(lastPosition, 0)
-            sqlite3_finalize(lastPosition)
-
-            let existing = try Set(collectionMemberships(where: "collection_id = ?", binding: collectionID).map(\.videoID))
-            var seen = existing
-            var added: [CollectionMembership] = []
-            for videoID in videoIDs where seen.insert(videoID).inserted {
-                position += 1
-                added.append(CollectionMembership(
-                    collectionID: collectionID,
-                    videoID: videoID,
-                    position: position,
-                    addedAt: now
-                ))
-            }
-            let inserted = try insertCollectionMemberships(added)
+            let inserted = try appendVideos(videoIDs, toCollection: collectionID, now: now)
             try execute("COMMIT")
             return inserted.map(\.videoID)
         } catch {
             try? execute("ROLLBACK")
             throw error
         }
+    }
+
+    /// Adds videos to the end of a manual collection inside the caller's transaction; ones already in it stay where they are.
+    private func appendVideos(
+        _ videoIDs: [String],
+        toCollection collectionID: String,
+        now: Date
+    ) throws -> [CollectionMembership] {
+        let lastPosition = try prepare(
+            "SELECT COALESCE(MAX(position), -1) FROM collection_videos WHERE collection_id = ?"
+        )
+        bindText(collectionID, to: 1, in: lastPosition)
+        guard sqlite3_step(lastPosition) == SQLITE_ROW else {
+            sqlite3_finalize(lastPosition)
+            throw DatabaseError.statementFailed
+        }
+        var position = sqlite3_column_double(lastPosition, 0)
+        sqlite3_finalize(lastPosition)
+
+        let existing = try Set(collectionMemberships(where: "collection_id = ?", binding: collectionID).map(\.videoID))
+        var seen = existing
+        var added: [CollectionMembership] = []
+        for videoID in videoIDs where seen.insert(videoID).inserted {
+            position += 1
+            added.append(CollectionMembership(
+                collectionID: collectionID,
+                videoID: videoID,
+                position: position,
+                addedAt: now
+            ))
+        }
+        return try insertCollectionMemberships(added)
     }
 
     /// Takes videos out of a manual collection and returns where they were, so they can be put back.

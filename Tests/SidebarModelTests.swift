@@ -11,6 +11,35 @@ final class SidebarModelTests: XCTestCase {
         XCTAssertEqual(LibraryFilter.tags(["one", "two"]), .tags(["one", "two"]))
     }
 
+    func testGridDropGoesIntoTheOneTagOrManualCollectionShown() {
+        let tag = TagRecord(
+            id: "tag", libraryID: LibraryRecord.primaryID, name: "Trips", parentID: nil,
+            color: nil, sortOrder: 0, source: "user", videoCount: 0
+        )
+        let collection = CollectionRecord(
+            id: "collection", libraryID: LibraryRecord.primaryID, name: "Picks", kind: .manual,
+            rule: .standard, sortOrder: 0, createdAt: Date(), updatedAt: Date()
+        )
+        func destination(
+            _ filter: LibraryFilter, manual: CollectionRecord? = nil,
+            smartOrScan: Bool = false, narrows: Bool = false
+        ) -> ImportDestination? {
+            ImportDestination.forGridDrop(
+                baseFilter: filter, tags: [tag], manualCollection: manual,
+                showsSmartCollectionOrScanResults: smartOrScan, narrowsResults: narrows
+            )
+        }
+        XCTAssertEqual(destination(.tag("tag")), .tag(tag))
+        XCTAssertEqual(destination(.collection("collection"), manual: collection), .collection(collection))
+        XCTAssertNil(destination(.tag("tag"), narrows: true))
+        XCTAssertNil(destination(.collection("collection"), manual: collection, narrows: true))
+        XCTAssertNil(destination(.tag("tag"), smartOrScan: true))
+        XCTAssertNil(destination(.tag("removed")))
+        for filter in [LibraryFilter.all, .tags(["tag", "other"]), .untagged, .recent, .unavailable, .duplicates] {
+            XCTAssertNil(destination(filter), "\(filter)")
+        }
+    }
+
     // Clips finishing processing during an import update the sidebar counts; a New Tag name being
     // typed keeps its focus, its text and its insertion point.
     @MainActor

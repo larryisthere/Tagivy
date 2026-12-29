@@ -116,19 +116,23 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
     }
 
     enum EmptyContent: Equatable {
-        case importVideos, noMatches, emptyCollection, hidden
+        case importVideos, noMatches, noVideos, emptyCollection, hidden
 
-        /// - Parameter showsWholeManualCollection: a manual collection is shown with no search or filter
-        ///   narrowing it, so an empty grid means nothing was put in it yet.
+        /// - Parameters:
+        ///   - showsAllVideos: All Videos is shown, not a tag, collection, or other sidebar item.
+        ///   - narrowsResults: a search or a filter bar condition is narrowing what the grid shows.
+        ///   - showsManualCollection: a manual collection is shown.
         static func resolve(
             libraryAvailable: Bool,
-            hasConstraints: Bool,
             libraryCount: Int,
-            showsWholeManualCollection: Bool = false
+            showsAllVideos: Bool,
+            narrowsResults: Bool,
+            showsManualCollection: Bool = false
         ) -> Self {
             guard libraryAvailable else { return .hidden }
-            if showsWholeManualCollection { return .emptyCollection }
-            return !hasConstraints && libraryCount == 0 ? .importVideos : .noMatches
+            if narrowsResults { return .noMatches }
+            if showsManualCollection { return .emptyCollection }
+            return showsAllVideos && libraryCount == 0 ? .importVideos : .noVideos
         }
     }
     private var emptyContent: EmptyContent = .importVideos
@@ -795,6 +799,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     func setImportState(_ state: LibraryImportState) {
         loadViewIfNeeded()
+        // The banner keeps the other import's progress and its Cancel button, so this appears as a notice.
+        if case let .failed(message, othersRemain: true) = state {
+            showImportNotice(title: String(localized: .importFailedTitle), detail: message)
+            return
+        }
         importState = state
         renderImportState(state)
     }
@@ -815,7 +824,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 title: String(localized: .importCancelledTitle),
                 detail: String(localized: .importCancelledDetail)
             )
-        case let .failed(message):
+        case let .failed(message, _):
             importStatusView.configureFinished(
                 title: String(localized: .importFailedTitle),
                 detail: message
@@ -1555,6 +1564,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     private func updateEmptyState() {
         emptyState.isHidden = !videos.isEmpty || emptyContent == .hidden
+        emptyDetailLabel.isHidden = emptyContent == .noVideos
         switch emptyContent {
         case .importVideos, .hidden:
             emptyTitleLabel.stringValue = String(localized: .importEmptyTitle)
@@ -1563,6 +1573,9 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
             emptyTitleLabel.stringValue = String(localized: "library.noMatches", defaultValue: "No Matching Videos")
             emptyDetailLabel.stringValue = String(localized: "library.noMatches.detail",
                                                   defaultValue: "Try a different search or change the filters.")
+        case .noVideos:
+            emptyTitleLabel.stringValue = String(localized: "library.noVideos", defaultValue: "No Videos")
+            emptyDetailLabel.stringValue = ""
         case .emptyCollection:
             emptyTitleLabel.stringValue = String(localized: "collection.empty", defaultValue: "No Videos in This Collection")
             emptyDetailLabel.stringValue = String(

@@ -13,7 +13,7 @@ Xcode 当前配置：
 - Team：`Q554G4S79A`
 - Bundle ID：`com.larryisthere.tagivy`
 - 版本：由 Xcode 的 `MARKETING_VERSION` 和 `CURRENT_PROJECT_VERSION` 统一提供
-- App Sandbox、用户所选文件只读权限、App-scoped Bookmark 和 Hardened Runtime 保持启用
+- App Sandbox、用户所选文件读写权限、App-scoped Bookmark 和 Hardened Runtime 保持启用
 
 ## 准备正式版本
 

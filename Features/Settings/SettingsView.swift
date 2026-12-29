@@ -219,7 +219,7 @@ struct ImportSettingsView: View {
 
                 Toggle(isOn: $preferences.includeSelectedFolderAsRootTag) {
                     Text(String(localized: .folderImportIncludeRoot))
-                    Text(String(localized: .settingsIncludeSelectedFolderHelp))
+                    Text(String(localized: .folderImportIncludeRootDetail))
                 }
                 .disabled(preferences.folderImportPreference == .direct)
             }

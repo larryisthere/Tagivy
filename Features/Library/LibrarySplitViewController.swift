@@ -175,7 +175,7 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     }()
     init(
         onCancelImport: @escaping () -> Void,
-        onImportDroppedItems: @escaping ([URL]) -> Void,
+        onImportDroppedItems: @escaping ([URL], ImportDestination?) -> Void,
         onScanForNewVideos: @escaping () -> Void,
         onChooseAdditionalScanFolders: @escaping () -> Void,
         onImportScannedVideos: @escaping ([String]) -> Void,
@@ -229,11 +229,11 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         self.onClearScanResults = onClearScanResults
         // Removed videos leave the grid as soon as the removal is confirmed, while the library
         // deletes them, and come back if the removal fails.
-        let removalLibrary = RemovalLibraryReference()
+        let libraryReference = LibraryReference()
         let onRemoveVideos: ([String], @escaping (Bool) -> Void) -> Void = { videoIDs, completion in
-            removalLibrary.library?.beginRemovingVideos(ids: videoIDs)
+            libraryReference.library?.beginRemovingVideos(ids: videoIDs)
             onRemoveVideos(videoIDs) { succeeded in
-                removalLibrary.library?.endRemovingVideos(ids: videoIDs, succeeded: succeeded)
+                libraryReference.library?.endRemovingVideos(ids: videoIDs, succeeded: succeeded)
                 completion(succeeded)
             }
         }
@@ -273,7 +273,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             resolveVideos: resolveVideos,
             onAssignTagID: onAssignTagID,
             onCancelImport: onCancelImport,
-            onImportDroppedItems: onImportDroppedItems,
+            onImportDroppedItems: { urls in
+                onImportDroppedItems(urls, libraryReference.library?.gridDropDestination)
+            },
             onRemoveVideos: onRemoveVideos,
             onUndoLastMutation: onUndoLastMutation,
             onDismissNotification: onEndVideoRemovalUndo
@@ -286,8 +288,9 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             scanResultsViewController: scanResults
         )
         super.init(nibName: nil, bundle: nil)
-        removalLibrary.library = self
+        libraryReference.library = self
         sidebarViewController.resolveVideosInScopes = resolveVideosInScopes
+        sidebarViewController.onImportDroppedItems = onImportDroppedItems
         sidebarViewController.canSelectAllVideos = { [weak self] in
             guard let self else { return false }
             return showsLibraryGrid && videoGridViewController.hasVisibleVideos
@@ -457,6 +460,37 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
     func changeTagRelationship() {
         guard canChangeTagRelationship else { return }
         ruleBarViewController.presentTagRelationshipMenu()
+    }
+
+    var canChangeMatchCondition: Bool {
+        canUseRuleCommands && ruleBarViewController.canChangeMatchCondition
+    }
+
+    func changeMatchCondition() {
+        guard canChangeMatchCondition else { return }
+        ruleBarViewController.presentMatchConditionMenu()
+    }
+
+    var canEditFilterCondition: Bool {
+        canUseRuleCommands && ruleBarViewController.canEditFilterCondition
+    }
+
+    func editFilterCondition() {
+        guard canEditFilterCondition else { return }
+        ruleBarViewController.editNextFilterCondition()
+    }
+
+    var isEditingFilterCondition: Bool {
+        ruleBarViewController.isEditingFilterCondition
+    }
+
+    var canRemoveFilterCondition: Bool {
+        canUseRuleCommands && ruleBarViewController.canRemoveFilterCondition
+    }
+
+    func removeFilterCondition() {
+        guard canRemoveFilterCondition else { return }
+        ruleBarViewController.removeEditedFilterCondition()
     }
 
     /// The same as the rule bar's clear button, which a smart collection's rule doesn't have.
@@ -1027,16 +1061,31 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
         refreshRuleBar()
     }
 
-    private func updateGridEmptyContent() {
+    /// A search or a filter bar condition is narrowing what the grid shows.
+    private var narrowsResults: Bool {
         let rule = currentRule.normalized()
-        let narrowsResults = !temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        return !temporaryFilenameSearch.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
             || !rule.conditions.isEmpty || !rule.requiredConditions.isEmpty
             || !rule.requiredTagIDs.isEmpty || !rule.filenameContains.isEmpty
-        let hasConstraints = currentBaseFilter != .all || selectedCollection != nil || narrowsResults
+    }
+
+    var gridDropDestination: ImportDestination? {
+        ImportDestination.forGridDrop(
+            baseFilter: currentBaseFilter,
+            tags: tags,
+            manualCollection: currentManualCollection,
+            showsSmartCollectionOrScanResults: selectedCollection != nil || isShowingScanResults,
+            narrowsResults: narrowsResults
+        )
+    }
+
+    private func updateGridEmptyContent() {
         videoGridViewController.setEmptyContent(
-            .resolve(libraryAvailable: isLibraryAvailable, hasConstraints: hasConstraints,
+            .resolve(libraryAvailable: isLibraryAvailable,
                      libraryCount: libraryVideoCount,
-                     showsWholeManualCollection: currentManualCollection != nil && narrowsResults == false)
+                     showsAllVideos: currentBaseFilter == .all && selectedCollection == nil,
+                     narrowsResults: narrowsResults,
+                     showsManualCollection: currentManualCollection != nil)
         )
     }
 
@@ -1611,6 +1660,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             if isShowingScanResults == false {
                 clearSearchForImport()
             }
+        case .failed(_, othersRemain: true):
+            break
         case .completed, .cancelled, .failed:
             isImporting = false
         }
@@ -2259,7 +2310,7 @@ private final class ToolbarTitleView: NSView {
 }
 
 @MainActor
-private final class RemovalLibraryReference {
+private final class LibraryReference {
     weak var library: LibrarySplitViewController?
 }
 
@@ -2317,8 +2368,8 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
             chooseSearchSuggestion(suggestion)
             return true
         case #selector(NSResponder.insertTab(_:)):
-            // While the list is open, Tab stays in the search: it adds a highlighted tag and keeps the search
-            // going, so more tags or filename words join it; on other rows it does nothing.
+            // While the list is open, Tab stays in the search: it adds a highlighted tag to the conditions shown,
+            // also those of a search ended earlier, and keeps the search going; on other rows it does nothing.
             guard searchSuggestions.isShown else { return false }
             if let suggestion = searchSuggestions.highlighted {
                 switch suggestion.action {
@@ -2470,10 +2521,12 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
     }
 
     /// A new search replaces what the last one added, rather than narrowing it further, once it is chosen.
-    private func beginSearchIfNeeded() {
+    /// Continuing (Tab) adds to the conditions as they are, and the last search's tags become this one's,
+    /// so the next new search replaces them all.
+    private func beginSearchIfNeeded(continuing: Bool = false) {
         guard searchStartRule == nil else { return }
         let start = lastSearchConditions.ruleForNewSearch(from: currentRule)
-        if start != currentRule {
+        if continuing == false, start != currentRule {
             currentRule = start
             refreshRuleBar()
         }
@@ -2571,7 +2624,7 @@ extension LibrarySplitViewController: NSSearchFieldDelegate {
         }
         searchPreview = nil
         switch suggestion.action {
-        case .tag, .tags, .filename: beginSearchIfNeeded()
+        case .tag, .tags, .filename: beginSearchIfNeeded(continuing: keepsSearching)
         case .goTo, .clearRecentSearches: break
         }
         switch suggestion.action {

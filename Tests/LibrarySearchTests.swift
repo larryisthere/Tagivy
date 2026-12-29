@@ -210,6 +210,19 @@ final class LibrarySearchTests: XCTestCase {
         )
     }
 
+    func testASearchContinuedWithTabTakesOnTheLastSearchsTags() {
+        let byHand = LibraryQueryRule(requiredConditions: [.tags(operator: .any, tagIDs: ["x"])])
+        let searched = byHand.addingSearchTag("a", isExcluded: false, joiningAny: false)
+        var last = LastSearchConditions()
+        last.searchEnded(startedFrom: byHand, endedWith: searched)
+
+        // Tab after reopening the field adds to what is shown, and starts from what the last search started from.
+        let continuedStart = last.ruleForNewSearch(from: searched)
+        let continued = searched.addingSearchTag("b", isExcluded: false, joiningAny: false)
+        last.searchEnded(startedFrom: continuedStart, endedWith: continued)
+        XCTAssertEqual(last.ruleForNewSearch(from: continued), byHand)
+    }
+
     func testANewSearchDropsTheLastSearchsTagsAfterTheirRelationshipChanged() {
         let byHand = LibraryQueryRule(requiredConditions: [.tags(operator: .exclude, tagIDs: ["x"])])
         let searched = byHand.addingSearchTag("a", isExcluded: false).addingSearchTag("b", isExcluded: false)

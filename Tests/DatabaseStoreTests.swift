@@ -1150,6 +1150,96 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual(nestedStates[tokyo.id], .on)
     }
 
+    func testImportIntoTagNestsFolderTagsUnderIt() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "Travel"))
+        let destinationID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Trips", parentID: nil)
+        let existingJapanID = try await store.createTag(
+            libraryID: LibraryRecord.primaryID, name: "Japan", parentID: destinationID
+        )
+        let discovered = [
+            makeDiscoveredVideo(path: "Root.mp4", size: 10),
+            makeDiscoveredVideo(path: "Japan/Tokyo/Clip.mp4", size: 20),
+        ]
+
+        let withoutRoot = try await store.importVideos(
+            sourceID: "source-a",
+            discoveredVideos: discovered,
+            folderTagOptions: FolderTagImportOptions(selectedRootName: nil),
+            destinationTagID: destinationID
+        )
+        var tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
+        let tokyo = try XCTUnwrap(tags.first(where: { $0.name == "Tokyo" }))
+        let rootVideo = try XCTUnwrap(withoutRoot.importedVideos.first(where: { $0.filename == "Root.mp4" }))
+        let nestedVideo = try XCTUnwrap(withoutRoot.importedVideos.first(where: { $0.filename == "Clip.mp4" }))
+        XCTAssertEqual(withoutRoot.createdFolderTagIDs, [tokyo.id])
+        XCTAssertEqual(tokyo.parentID, existingJapanID)
+        XCTAssertEqual(tags.filter { $0.parentID == nil }.map(\.id), [destinationID])
+        var rootStates = try await store.tagAssignmentStates(videoIDs: [rootVideo.id], tags: tags)
+        let nestedStates = try await store.tagAssignmentStates(videoIDs: [nestedVideo.id], tags: tags)
+        XCTAssertEqual(rootStates[destinationID], .on)
+        XCTAssertEqual(nestedStates[tokyo.id], .on)
+        XCTAssertEqual(nestedStates[destinationID], .off)
+
+        _ = try await store.importVideos(
+            sourceID: "source-a",
+            discoveredVideos: discovered,
+            folderTagOptions: FolderTagImportOptions(selectedRootName: "Travel"),
+            destinationTagID: destinationID
+        )
+        tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
+        let travel = try XCTUnwrap(tags.first(where: { $0.name == "Travel" }))
+        XCTAssertEqual(travel.parentID, destinationID)
+        rootStates = try await store.tagAssignmentStates(videoIDs: [rootVideo.id], tags: tags)
+        XCTAssertEqual(rootStates[travel.id], .on)
+    }
+
+    func testImportIntoTagTagsVideosAlreadyInTheLibraryToo() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "Clips"))
+        let discovered = [makeDiscoveredVideo(path: "A.mp4", size: 10)]
+        let first = try await store.importVideos(sourceID: "source-a", discoveredVideos: discovered)
+        let destinationID = try await store.createTag(libraryID: LibraryRecord.primaryID, name: "Picks", parentID: nil)
+
+        let again = try await store.importVideos(
+            sourceID: "source-a",
+            discoveredVideos: discovered + [makeDiscoveredVideo(path: "B.mp4", size: 20)],
+            destinationTagID: destinationID
+        )
+
+        let tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
+        let states = try await store.tagAssignmentStates(
+            videoIDs: again.addedVideoIDs + again.existingVideoIDs, tags: tags
+        )
+        XCTAssertEqual(again.existingVideoIDs, first.addedVideoIDs)
+        XCTAssertEqual(again.addedVideoIDs.count, 1)
+        XCTAssertEqual(states[destinationID], .on)
+    }
+
+    func testImportIntoRemovedTagImportsWithoutTagging() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "Clips"))
+
+        let result = try await store.importVideos(
+            sourceID: "source-a",
+            discoveredVideos: [makeDiscoveredVideo(path: "A.mp4", size: 10)],
+            destinationTagID: "removed-tag"
+        )
+
+        XCTAssertEqual(result.addedCount, 1)
+        let tags = try await store.fetchTags(libraryID: LibraryRecord.primaryID)
+        XCTAssertTrue(tags.isEmpty)
+    }
+
     func testFolderTagImportReusesNormalizedSiblingsAcrossPaths() async throws {
         let fixture = try DatabaseFixture()
         defer { fixture.remove() }
@@ -2554,6 +2644,137 @@ final class DatabaseStoreTests: XCTestCase {
         XCTAssertEqual([first?.name, second?.name], ["Selects 2", "Selects 3"])
     }
 
+    func testImportIntoCollectionAddsNewAndExistingVideosOnce() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        try await store.saveSourceAuthorization(makeSource(id: "source-a", name: "Clips"))
+        let existing = makeDiscoveredVideo(path: "A.mp4", size: 10)
+        let first = try await store.importVideos(sourceID: "source-a", discoveredVideos: [existing])
+        let collection = makeManualCollection("Selects")
+        try await store.saveCollection(collection, memberships: [])
+        let collectionID = collection.id
+        let discovered = [existing, makeDiscoveredVideo(path: "B.mp4", size: 20)]
+
+        for _ in 0..<2 {
+            _ = try await store.importVideos(
+                sourceID: "source-a", discoveredVideos: discovered, destinationCollectionID: collectionID
+            )
+        }
+        let elsewhere = try await store.importVideos(
+            sourceID: "source-a", discoveredVideos: discovered, destinationCollectionID: "removed-collection"
+        )
+
+        let members = try await store.fetchVideos(
+            libraryID: LibraryRecord.primaryID,
+            query: LibraryQueryRequest(
+                baseFilter: .collection(collectionID), temporaryFilenameSearch: "", rule: LibraryQueryRule()
+            )
+        )
+        XCTAssertEqual(members.map(\.filename).sorted(), ["A.mp4", "B.mp4"])
+        XCTAssertTrue(members.map(\.id).contains(try XCTUnwrap(first.addedVideoIDs.first)))
+        XCTAssertEqual(elsewhere.existingCount, 2)
+    }
+
+    @MainActor
+    func testImportStartedDuringAnotherWaitsForIt() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let folders = try ["First", "Second"].map { try fixture.makeVideoFolder(named: $0) }
+        let discovery = HeldVideoDiscovery(holding: "First")
+        let coordinator = LibraryAccessCoordinator(database: store, discovery: discovery, mediaService: nil)
+        var completions: [LibraryImportSummary] = []
+        coordinator.onImportStateChanged = { if case let .completed(summary) = $0 { completions.append(summary) } }
+
+        coordinator.importDroppedItems([folders[0]])
+        try await waitUntil { discovery.startedFolders == ["First"] }
+        coordinator.importDroppedItems([folders[1]])
+        try await Task.sleep(for: .milliseconds(200))
+        XCTAssertEqual(discovery.startedFolders, ["First"])
+        discovery.release()
+        try await waitUntil { completions.count == 2 }
+
+        XCTAssertEqual(discovery.startedFolders, ["First", "Second"])
+        XCTAssertEqual(completions.map(\.addedCount), [1, 1])
+        let filenames = try await store.fetchVideos(libraryID: LibraryRecord.primaryID).map(\.filename)
+        XCTAssertEqual(filenames.sorted(), ["First.mp4", "Second.mp4"])
+    }
+
+    @MainActor
+    func testCancellingAnImportKeepsWhatItAddedInTheCollectionAndRunsTheNextOne() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        try await store.saveLibrary(makeLibraryRecord())
+        let collection = makeManualCollection("Selects")
+        try await store.saveCollection(collection, memberships: [])
+        let folders = try ["Done", "Held", "Next"].map { try fixture.makeVideoFolder(named: $0) }
+        let discovery = HeldVideoDiscovery(holding: "Held")
+        let coordinator = LibraryAccessCoordinator(database: store, discovery: discovery, mediaService: nil)
+        var cancelled = false
+        var completed = false
+        coordinator.onImportStateChanged = {
+            if case .cancelled = $0 { cancelled = true }
+            if case .completed = $0 { completed = true }
+        }
+
+        coordinator.importDroppedItems([folders[0], folders[1]], into: .collection(collection))
+        try await waitUntil { discovery.startedFolders.contains("Held") }
+        coordinator.importDroppedItems([folders[2]])
+        try await Task.sleep(for: .milliseconds(200))
+        coordinator.cancelImport()
+        try await waitUntil { cancelled && completed }
+
+        let members = try await store.fetchVideos(
+            libraryID: LibraryRecord.primaryID,
+            query: LibraryQueryRequest(
+                baseFilter: .collection(collection.id), temporaryFilenameSearch: "", rule: LibraryQueryRule()
+            )
+        )
+        XCTAssertEqual(members.map(\.filename), ["Done.mp4"])
+        let filenames = try await store.fetchVideos(libraryID: LibraryRecord.primaryID).map(\.filename)
+        XCTAssertEqual(filenames.sorted(), ["Done.mp4", "Next.mp4"])
+    }
+
+    @MainActor
+    func testFailedImportSaysWhetherAnotherIsStillRunning() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let folder = try fixture.makeVideoFolder(named: "Held")
+        let discovery = HeldVideoDiscovery(holding: "Held")
+        let coordinator = LibraryAccessCoordinator(database: store, discovery: discovery, mediaService: nil)
+        var othersRemained: [Bool] = []
+        var completed = false
+        coordinator.onImportStateChanged = {
+            if case let .failed(_, othersRemain) = $0 { othersRemained.append(othersRemain) }
+            if case .completed = $0 { completed = true }
+        }
+
+        coordinator.importDroppedItems([folder])
+        try await waitUntil { discovery.startedFolders == ["Held"] }
+        coordinator.importDroppedItems([])
+        try await waitUntil { othersRemained.count == 1 }
+        discovery.release()
+        try await waitUntil { completed }
+        coordinator.importDroppedItems([])
+        try await waitUntil { othersRemained.count == 2 }
+
+        XCTAssertEqual(othersRemained, [true, false])
+    }
+
+    @MainActor
+    private func waitUntil(_ condition: () -> Bool) async throws {
+        var attempts = 0
+        while condition() == false, attempts < 500 {
+            attempts += 1
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        XCTAssertTrue(condition())
+    }
+
     private func makeLibraryRecord(name: String = "Videos") -> LibraryRecord {
         LibraryRecord(
             id: LibraryRecord.primaryID,
@@ -2871,7 +3092,45 @@ private struct DatabaseFixture {
         databaseURL = directoryURL.appendingPathComponent("test.sqlite3")
     }
 
+    /// A folder with one video named after it.
+    func makeVideoFolder(named name: String) throws -> URL {
+        let folder = directoryURL.appendingPathComponent(name, isDirectory: true)
+        try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+        try Data(name.utf8).write(to: folder.appendingPathComponent("\(name).mp4"))
+        return folder
+    }
+
     func remove() {
         try? FileManager.default.removeItem(at: directoryURL)
+    }
+}
+
+/// Finds videos as the app does, but holds one folder's search until it is released or cancelled.
+private final class HeldVideoDiscovery: VideoFileDiscovering, @unchecked Sendable {
+    private let lock = NSLock()
+    private let heldFolder: String
+    private var isReleased = false
+    private var started: [String] = []
+
+    init(holding folder: String) {
+        heldFolder = folder
+    }
+
+    var startedFolders: [String] {
+        lock.withLock { started }
+    }
+
+    func release() {
+        lock.withLock { isReleased = true }
+    }
+
+    func discoverVideoResult(at rootURL: URL) throws -> VideoDiscoveryResult {
+        let folder = rootURL.lastPathComponent
+        lock.withLock { started.append(folder) }
+        while folder == heldFolder, lock.withLock({ isReleased }) == false {
+            try Task.checkCancellation()
+            Thread.sleep(forTimeInterval: 0.01)
+        }
+        return try VideoFileDiscovery().discoverVideoResult(at: rootURL)
     }
 }

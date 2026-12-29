@@ -58,7 +58,9 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
 
     private lazy var libraryViewController = LibrarySplitViewController(
         onCancelImport: { [weak self] in self?.libraryAccessCoordinator?.cancelImport() },
-        onImportDroppedItems: { [weak self] urls in self?.libraryAccessCoordinator?.importDroppedItems(urls) },
+        onImportDroppedItems: { [weak self] urls, destination in
+            self?.libraryAccessCoordinator?.importDroppedItems(urls, into: destination)
+        },
         onScanForNewVideos: { [weak self] in self?.libraryAccessCoordinator?.scanForNewVideos() },
         onChooseAdditionalScanFolders: { [weak self] in
             self?.libraryAccessCoordinator?.chooseAdditionalScanFolders()
@@ -1195,6 +1197,21 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
         libraryViewController.changeTagRelationship()
     }
 
+    @objc func changeMatchCondition() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.changeMatchCondition()
+    }
+
+    @objc func editFilterCondition() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.editFilterCondition()
+    }
+
+    @objc func removeFilterCondition() {
+        guard lockCoordinator.state == .unlocked else { return }
+        libraryViewController.removeFilterCondition()
+    }
+
     @objc func clearSearchFiltersAndSort() {
         guard lockCoordinator.state == .unlocked else { return }
         libraryViewController.clearSearchFiltersAndSort()
@@ -1378,10 +1395,16 @@ final class ApplicationCoordinator: NSObject, NSMenuItemValidation, MainMenuActi
             #selector(presentAddSortMenu): libraryViewController.canAddSort,
             #selector(presentAddGroupingMenu): libraryViewController.canUseRuleCommands,
             #selector(changeTagRelationship): libraryViewController.canChangeTagRelationship,
+            #selector(changeMatchCondition): libraryViewController.canChangeMatchCondition,
+            #selector(editFilterCondition): libraryViewController.canEditFilterCondition,
+            #selector(removeFilterCondition): libraryViewController.canRemoveFilterCondition,
             #selector(clearSearchFiltersAndSort): libraryViewController.canClearSearchFiltersAndSort,
         ]
         if let action = menuItem.action, let available = ruleCommands[action] {
-            return lockCoordinator.state == .unlocked && libraryIsKey
+            // A filter editor's popover can have the keyboard; its commands still apply to the library.
+            let libraryOrEditorIsKey = libraryIsKey
+                || (libraryViewController.isEditingFilterCondition && NSApp.keyWindow?.parent === windowController.window)
+            return lockCoordinator.state == .unlocked && libraryOrEditorIsKey
                 && databaseStore != nil
                 && available
         }

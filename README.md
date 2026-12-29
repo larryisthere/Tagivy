@@ -161,7 +161,7 @@ No. Finder tags are read once when a video first enters the library. Imported ta
 
 ### Can I import from multiple folders?
 
-Yes. Videos, folders, and mixed selections share one library, tag tree, search scope, and filtering space. Folder imports can remain direct or create hierarchical tags from their directory structure. The selected folder itself is excluded from the tag tree by default and can optionally become a root tag.
+Yes. Videos, folders, and mixed selections share one library, tag tree, search scope, and filtering space. Folder imports can remain direct or create hierarchical tags from their directory structure. By default the selected folder itself becomes the root tag; you can leave it out.
 
 ### Does Tagivy upload library data?
 

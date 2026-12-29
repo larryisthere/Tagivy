@@ -12,7 +12,6 @@ final class FolderImportMethodPresenter: NSObject {
     private weak var directButton: NSButton?
     private weak var folderTagsButton: NSButton?
     private weak var includeRootButton: NSButton?
-    private weak var mappingLabel: NSTextField?
 
     func present(
         on window: NSWindow,
@@ -56,16 +55,13 @@ final class FolderImportMethodPresenter: NSObject {
 
         let includeRootButton = NSButton(
             checkboxWithTitle: String(localized: .folderImportIncludeRoot),
-            target: self,
-            action: #selector(toggleIncludeRoot)
+            target: nil,
+            action: nil
         )
         includeRootButton.state = includeSelectedRootByDefault ? .on : .off
         includeRootButton.isEnabled = false
         let includeRootDetail = detailLabel(String(localized: .folderImportIncludeRootDetail))
         includeRootDetail.textColor = .tertiaryLabelColor
-
-        let mappingLabel = detailLabel(String(localized: .folderImportMappingDirect))
-        mappingLabel.textColor = .secondaryLabelColor
 
         let stack = NSStackView(views: [
             directButton,
@@ -76,15 +72,13 @@ final class FolderImportMethodPresenter: NSObject {
             spacer(height: 2),
             includeRootButton,
             includeRootDetail,
-            spacer(height: 4),
-            mappingLabel,
         ])
         stack.orientation = .vertical
         stack.alignment = .leading
         stack.spacing = 4
         let accessoryWidth: CGFloat = 440
         let detailWidth: CGFloat = 416
-        [directButton, folderTagsButton, includeRootButton, mappingLabel].forEach {
+        [directButton, folderTagsButton, includeRootButton].forEach {
             $0.widthAnchor.constraint(equalToConstant: accessoryWidth).isActive = true
         }
         [directDetail, folderTagsDetail, includeRootDetail].forEach {
@@ -108,7 +102,6 @@ final class FolderImportMethodPresenter: NSObject {
         self.directButton = directButton
         self.folderTagsButton = folderTagsButton
         self.includeRootButton = includeRootButton
-        self.mappingLabel = mappingLabel
         return alert
     }
 
@@ -133,24 +126,12 @@ final class FolderImportMethodPresenter: NSObject {
         directButton?.state = .on
         folderTagsButton?.state = .off
         includeRootButton?.isEnabled = false
-        mappingLabel?.stringValue = String(localized: .folderImportMappingDirect)
     }
 
     @objc private func selectFolderTags() {
         directButton?.state = .off
         folderTagsButton?.state = .on
         includeRootButton?.isEnabled = true
-        updateFolderTagMapping()
-    }
-
-    @objc private func toggleIncludeRoot() {
-        updateFolderTagMapping()
-    }
-
-    private func updateFolderTagMapping() {
-        mappingLabel?.stringValue = includeRootButton?.state == .on
-            ? String(localized: .folderImportMappingIncludeRoot)
-            : String(localized: .folderImportMappingExcludeRoot)
     }
 
     private func finish(response: NSApplication.ModalResponse) {
@@ -173,7 +154,6 @@ final class FolderImportMethodPresenter: NSObject {
         directButton = nil
         folderTagsButton = nil
         includeRootButton = nil
-        mappingLabel = nil
         continuation?.resume(returning: result)
     }
 }
