@@ -623,6 +623,7 @@ actor DatabaseStore {
         discoveryFailedCount: Int = 0,
         folderTagOptions: FolderTagImportOptions? = nil,
         destinationTagID: String? = nil,
+        destinationCollectionID: String? = nil,
         importedAt: Date = Date()
     ) async throws -> VideoImportResult {
         try prepareIfNeeded()
@@ -702,6 +703,13 @@ actor DatabaseStore {
                         }
                     }
                     try repairMissingPrimaryLocations()
+                    if let destinationCollectionID {
+                        _ = try appendVideos(
+                            batchAddedVideoIDs + batchExistingVideoIDs,
+                            toCollection: destinationCollectionID,
+                            now: importedAt
+                        )
+                    }
                     try execute("COMMIT")
                 } catch {
                     try? execute("ROLLBACK")
@@ -2957,36 +2965,45 @@ actor DatabaseStore {
         try prepareIfNeeded()
         try execute("BEGIN IMMEDIATE")
         do {
-            let lastPosition = try prepare(
-                "SELECT COALESCE(MAX(position), -1) FROM collection_videos WHERE collection_id = ?"
-            )
-            bindText(collectionID, to: 1, in: lastPosition)
-            guard sqlite3_step(lastPosition) == SQLITE_ROW else {
-                sqlite3_finalize(lastPosition)
-                throw DatabaseError.statementFailed
-            }
-            var position = sqlite3_column_double(lastPosition, 0)
-            sqlite3_finalize(lastPosition)
-
-            let existing = try Set(collectionMemberships(where: "collection_id = ?", binding: collectionID).map(\.videoID))
-            var seen = existing
-            var added: [CollectionMembership] = []
-            for videoID in videoIDs where seen.insert(videoID).inserted {
-                position += 1
-                added.append(CollectionMembership(
-                    collectionID: collectionID,
-                    videoID: videoID,
-                    position: position,
-                    addedAt: now
-                ))
-            }
-            let inserted = try insertCollectionMemberships(added)
+            let inserted = try appendVideos(videoIDs, toCollection: collectionID, now: now)
             try execute("COMMIT")
             return inserted.map(\.videoID)
         } catch {
             try? execute("ROLLBACK")
             throw error
         }
+    }
+
+    /// Adds videos to the end of a manual collection inside the caller's transaction; ones already in it stay where they are.
+    private func appendVideos(
+        _ videoIDs: [String],
+        toCollection collectionID: String,
+        now: Date
+    ) throws -> [CollectionMembership] {
+        let lastPosition = try prepare(
+            "SELECT COALESCE(MAX(position), -1) FROM collection_videos WHERE collection_id = ?"
+        )
+        bindText(collectionID, to: 1, in: lastPosition)
+        guard sqlite3_step(lastPosition) == SQLITE_ROW else {
+            sqlite3_finalize(lastPosition)
+            throw DatabaseError.statementFailed
+        }
+        var position = sqlite3_column_double(lastPosition, 0)
+        sqlite3_finalize(lastPosition)
+
+        let existing = try Set(collectionMemberships(where: "collection_id = ?", binding: collectionID).map(\.videoID))
+        var seen = existing
+        var added: [CollectionMembership] = []
+        for videoID in videoIDs where seen.insert(videoID).inserted {
+            position += 1
+            added.append(CollectionMembership(
+                collectionID: collectionID,
+                videoID: videoID,
+                position: position,
+                addedAt: now
+            ))
+        }
+        return try insertCollectionMemberships(added)
     }
 
     /// Takes videos out of a manual collection and returns where they were, so they can be put back.
