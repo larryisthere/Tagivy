@@ -1660,6 +1660,8 @@ final class LibrarySplitViewController: NSSplitViewController, NSToolbarDelegate
             if isShowingScanResults == false {
                 clearSearchForImport()
             }
+        case .failed(_, othersRemain: true):
+            break
         case .completed, .cancelled, .failed:
             isImporting = false
         }
