@@ -19,6 +19,7 @@ This file records user-visible changes across Tagivy and earlier FileFacet relea
 
 ### Fixed
 
+- Starting an import while another is running no longer stops the first one partway. The new import waits and starts when the running one finishes. Cancel stops the import that's running.
 - An empty tag, or an empty item such as Untagged, now shows No Videos instead of No Matching Videos with a hint to change your search or filters. That hint now appears only when a search or filter is narrowing what you see.
 
 ## [1.0.20] - 2026-12-17

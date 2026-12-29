@@ -684,6 +684,7 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
     func editNextFilterCondition() {
         loadViewIfNeeded()
         let next = activeEditorChipIndex.map { $0 + 1 } ?? 0
+        let chipCount = editableChips.count
         // Moving from one editor to the next replaces it at once rather than animating out and in.
         if let activePopover {
             activePopover.animates = false
@@ -693,7 +694,9 @@ final class LibraryRuleBarViewController: NSViewController, NSPopoverDelegate, N
             guard let self else { return }
             defer { self.showsNextEditorWithoutAnimation = false }
             guard self.editableChips.isEmpty == false else { return }
-            let button = self.editableChips[next % self.editableChips.count].edit
+            // Closing drops a range left open at both ends, which moves the chips after it.
+            let removedCount = chipCount - self.editableChips.count
+            let button = self.editableChips[max(0, next - removedCount) % self.editableChips.count].edit
             guard button.isEnabled else { return }
             button.scrollToVisible(button.bounds)
             _ = button.sendAction(button.action, to: button.target)

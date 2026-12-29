@@ -799,6 +799,11 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
 
     func setImportState(_ state: LibraryImportState) {
         loadViewIfNeeded()
+        // The banner keeps the other import's progress and its Cancel button, so this appears as a notice.
+        if case let .failed(message, othersRemain: true) = state {
+            showImportNotice(title: String(localized: .importFailedTitle), detail: message)
+            return
+        }
         importState = state
         renderImportState(state)
     }
@@ -819,7 +824,7 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 title: String(localized: .importCancelledTitle),
                 detail: String(localized: .importCancelledDetail)
             )
-        case let .failed(message):
+        case let .failed(message, _):
             importStatusView.configureFinished(
                 title: String(localized: .importFailedTitle),
                 detail: message
