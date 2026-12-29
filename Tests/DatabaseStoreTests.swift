@@ -2739,6 +2739,33 @@ final class DatabaseStoreTests: XCTestCase {
     }
 
     @MainActor
+    func testFailedImportSaysWhetherAnotherIsStillRunning() async throws {
+        let fixture = try DatabaseFixture()
+        defer { fixture.remove() }
+        let store = try DatabaseStore(databaseURL: fixture.databaseURL)
+        let folder = try fixture.makeVideoFolder(named: "Held")
+        let discovery = HeldVideoDiscovery(holding: "Held")
+        let coordinator = LibraryAccessCoordinator(database: store, discovery: discovery, mediaService: nil)
+        var othersRemained: [Bool] = []
+        var completed = false
+        coordinator.onImportStateChanged = {
+            if case let .failed(_, othersRemain) = $0 { othersRemained.append(othersRemain) }
+            if case .completed = $0 { completed = true }
+        }
+
+        coordinator.importDroppedItems([folder])
+        try await waitUntil { discovery.startedFolders == ["Held"] }
+        coordinator.importDroppedItems([])
+        try await waitUntil { othersRemained.count == 1 }
+        discovery.release()
+        try await waitUntil { completed }
+        coordinator.importDroppedItems([])
+        try await waitUntil { othersRemained.count == 2 }
+
+        XCTAssertEqual(othersRemained, [true, false])
+    }
+
+    @MainActor
     private func waitUntil(_ condition: () -> Bool) async throws {
         var attempts = 0
         while condition() == false, attempts < 500 {

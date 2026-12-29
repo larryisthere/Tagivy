@@ -819,7 +819,10 @@ final class VideoGridViewController: NSViewController, NSCollectionViewDataSourc
                 title: String(localized: .importCancelledTitle),
                 detail: String(localized: .importCancelledDetail)
             )
-        case let .failed(message):
+        case let .failed(message, othersRemain: true):
+            // The banner shows the other import's progress, so this appears as a notice.
+            showImportNotice(title: String(localized: .importFailedTitle), detail: message)
+        case let .failed(message, othersRemain: false):
             importStatusView.configureFinished(
                 title: String(localized: .importFailedTitle),
                 detail: message

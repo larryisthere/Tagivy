@@ -11,7 +11,8 @@ enum LibraryImportState: Equatable, Sendable {
     case importing(title: String, detail: String, progress: Double?)
     case completed(LibraryImportSummary)
     case cancelled
-    case failed(message: String)
+    /// `othersRemain`: another import is running or waiting, so its progress shows next.
+    case failed(message: String, othersRemain: Bool = false)
 }
 
 enum LibraryOperationStatus: Equatable, Sendable {
@@ -1023,7 +1024,7 @@ final class LibraryAccessCoordinator {
         let plan = VideoFileDiscovery.importPlan(for: urls)
         guard plan.roots.isEmpty == false else {
             discardVideoRemovalUndo()
-            onImportStateChanged?(.failed(message: entryPoint.emptyMessage))
+            onImportStateChanged?(.failed(message: entryPoint.emptyMessage, othersRemain: importTasks.isEmpty == false))
             return
         }
         let method: FolderImportMethod
@@ -1313,7 +1314,10 @@ final class LibraryAccessCoordinator {
                 }
             }
             guard let initialSource = sources.first else {
-                onImportStateChanged?(.failed(message: String(localized: .importPermission)))
+                onImportStateChanged?(.failed(
+                    message: String(localized: .importPermission),
+                    othersRemain: importTasks.count > 1
+                ))
                 return
             }
             var persistedSourceIDs = Set<String>()
@@ -1471,7 +1475,10 @@ final class LibraryAccessCoordinator {
                 disconnectUnpersistedNewSources(sources, persistedSourceIDs: persistedSourceIDs)
                 AppLogger.library.error("Manual import failed with category: \(String(describing: type(of: error)), privacy: .public)")
                 await refreshAfterInterruptedImportInFreshTask()
-                onImportStateChanged?(.failed(message: String(localized: .importFailedDetail)))
+                onImportStateChanged?(.failed(
+                    message: String(localized: .importFailedDetail),
+                    othersRemain: importTasks.count > 1
+                ))
             }
         }
     }
